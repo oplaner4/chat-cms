@@ -1,0 +1,201 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Auth;
+
+use ChatCms\Auth\FetchResult;
+use ChatCms\Auth\SafeFetcher;
+use ChatCms\Error\FetchRefused;
+use PHPUnit\Framework\TestCase;
+
+final class SafeFetcherTest extends TestCase
+{
+    /** @var list<array{url: string, ip: string, port: int, options: array<string, mixed>}> */
+    private array $calls = [];
+
+    /**
+     * @param array<string, list<string>> $dns
+     * @param list<FetchResult|\Closure> $responses served in order by the fake transport
+     */
+    private function fetcher(array $dns, array $responses = []): SafeFetcher
+    {
+        $resolver = static fn (string $host): array => $dns[$host] ?? [];
+        $transport = function (string $url, string $ip, int $port, array $options) use (&$responses): FetchResult {
+            $this->calls[] = ['url' => $url, 'ip' => $ip, 'port' => $port, 'options' => $options];
+            $next = array_shift($responses);
+            if ($next === null) {
+                self::fail("unexpected request to $url");
+            }
+            return $next instanceof \Closure ? $next() : $next;
+        };
+        return new SafeFetcher($resolver, $transport);
+    }
+
+    private static function refusedWith(string $reason, callable $f): void
+    {
+        try {
+            $f();
+            self::fail("expected FetchRefused: $reason");
+        } catch (FetchRefused $e) {
+            self::assertStringContainsString($reason, $e->getMessage());
+            self::assertSame($reason, $e->reason);
+        }
+    }
+
+    public function test_ssrf_cases(): void
+    {
+        $dns = ['internal.test' => ['10.0.0.1'], 'example.com' => ['93.184.216.34']];
+        foreach ([
+            'http://example.com/' => 'only https',
+            'https://user:pw@example.com/' => 'credentials',
+            'https://user@example.com/' => 'credentials',
+            'https://internal.test/' => 'private address',
+            'ftp://example.com/' => 'only https',
+            'file:///etc/passwd' => 'only https',
+            'gopher://example.com/' => 'only https',
+            'https://127.0.0.1/' => 'private address',
+            'https://[::1]/' => 'private address',
+            'https://[::ffff:127.0.0.1]/' => 'private address',
+            'https://unknown.test/' => 'could not resolve host',
+            'https://2130706433/' => 'invalid url',
+            'https://0x7f.0.0.1/' => 'invalid url',
+            'https://127.1/' => 'invalid url',
+            'https://example.com\\@internal.test/' => 'invalid url',
+            "https://example.com/\r\nX: y" => 'invalid url',
+            'https://example.com:0/' => 'invalid url',
+            'https:///nohost' => 'invalid url',
+            'not a url' => 'invalid url',
+        ] as $url => $reason) {
+            self::refusedWith($reason, fn () => $this->fetcher($dns)->get($url, 1000, 2));
+        }
+        self::assertSame([], $this->calls, 'no connection may be attempted for a refused URL');
+    }
+
+    public function test_mixed_public_and_private_answers_are_refused(): void
+    {
+        self::refusedWith('private address', fn () => $this->fetcher(['mixed.test' => ['93.184.216.34', '127.0.0.1']])
+            ->get('https://mixed.test/', 1000, 2));
+        self::assertSame([], $this->calls);
+    }
+
+    public function test_fetch_is_pinned_to_the_checked_address(): void
+    {
+        $r = $this->fetcher(['example.com' => ['2606:4700::1111', '93.184.216.34']], [new FetchResult(200, ['content-type' => 'application/json'], '{}')])
+            ->get('https://Example.com:8443/a/b?x=1#frag', 1000, 2);
+        self::assertSame(200, $r->status);
+        self::assertSame('{}', $r->body);
+        self::assertCount(1, $this->calls);
+        self::assertSame('https://example.com:8443/a/b?x=1', $this->calls[0]['url']);
+        self::assertSame('93.184.216.34', $this->calls[0]['ip']);
+        self::assertSame(8443, $this->calls[0]['port']);
+        self::assertSame('example.com', $this->calls[0]['options']['host']);
+        self::assertSame(1000, $this->calls[0]['options']['max_bytes']);
+        self::assertFalse($this->calls[0]['options']['allow_http']);
+    }
+
+    public function test_http_only_when_allowed(): void
+    {
+        $r = $this->fetcher(['example.com' => ['93.184.216.34']], [new FetchResult(200, [], 'ok')])
+            ->get('http://example.com/', 1000, 2, allowHttp: true);
+        self::assertSame('ok', $r->body);
+        self::assertSame(80, $this->calls[0]['port']);
+        self::assertTrue($this->calls[0]['options']['allow_http']);
+    }
+
+    public function test_redirect_to_private_address_is_refused(): void
+    {
+        $dns = ['example.com' => ['93.184.216.34'], 'internal.test' => ['10.0.0.1']];
+        self::refusedWith('private address', fn () => $this->fetcher($dns, [new FetchResult(302, ['location' => 'https://internal.test/meta'], '')])
+            ->get('https://example.com/', 1000, 2));
+        self::assertCount(1, $this->calls);
+
+        $this->calls = [];
+        self::refusedWith('private address', fn () => $this->fetcher($dns, [new FetchResult(301, ['location' => 'https://169.254.169.254/latest'], '')])
+            ->get('https://example.com/', 1000, 2));
+        self::assertCount(1, $this->calls);
+    }
+
+    public function test_redirect_is_revalidated(): void
+    {
+        $dns = ['example.com' => ['93.184.216.34']];
+        foreach (['http://example.com/' => 'only https', 'https://a:b@example.com/' => 'credentials', 'file:///etc/passwd' => 'only https'] as $loc => $reason) {
+            self::refusedWith($reason, fn () => $this->fetcher($dns, [new FetchResult(307, ['location' => $loc], '')])
+                ->get('https://example.com/', 1000, 2));
+        }
+    }
+
+    public function test_more_than_three_redirects_are_refused(): void
+    {
+        $hop = new FetchResult(302, ['location' => '/next'], '');
+        self::refusedWith('too many redirects', fn () => $this->fetcher(['example.com' => ['93.184.216.34']], [$hop, $hop, $hop, $hop, new FetchResult(200, [], 'x')])
+            ->get('https://example.com/', 1000, 2));
+        self::assertCount(4, $this->calls);
+    }
+
+    public function test_three_redirects_are_followed(): void
+    {
+        $hop = new FetchResult(308, ['location' => '/next'], '');
+        $r = $this->fetcher(['example.com' => ['93.184.216.34']], [$hop, $hop, $hop, new FetchResult(200, [], 'done')])
+            ->get('https://example.com/', 1000, 2);
+        self::assertSame('done', $r->body);
+        self::assertCount(4, $this->calls);
+    }
+
+    public function test_relative_redirect_is_resolved_and_repinned(): void
+    {
+        $dns = ['a.example' => ['93.184.216.34'], 'b.example' => ['93.184.216.35']];
+        $r = $this->fetcher($dns, [
+            new FetchResult(302, ['location' => '../c/d?q=1'], ''),
+            new FetchResult(303, ['location' => '//b.example/x'], ''),
+            new FetchResult(301, ['location' => 'y/./z'], ''),
+            new FetchResult(200, [], 'ok'),
+        ])->get('https://a.example/p/q/r', 1000, 2);
+        self::assertSame('ok', $r->body);
+        self::assertSame(
+            ['https://a.example/p/q/r', 'https://a.example/p/c/d?q=1', 'https://b.example/x', 'https://b.example/y/z'],
+            array_column($this->calls, 'url'),
+        );
+        self::assertSame(['93.184.216.34', '93.184.216.34', '93.184.216.35', '93.184.216.35'], array_column($this->calls, 'ip'));
+    }
+
+    public function test_redirect_without_location_is_returned_as_is(): void
+    {
+        $r = $this->fetcher(['example.com' => ['93.184.216.34']], [new FetchResult(302, [], 'moved')])->get('https://example.com/', 1000, 2);
+        self::assertSame(302, $r->status);
+    }
+
+    public function test_body_over_max_bytes_is_refused(): void
+    {
+        self::refusedWith('response too large', fn () => $this->fetcher(['example.com' => ['93.184.216.34']], [new FetchResult(200, [], str_repeat('a', 1001))])
+            ->get('https://example.com/', 1000, 2));
+        $r = $this->fetcher(['example.com' => ['93.184.216.34']], [new FetchResult(200, [], str_repeat('a', 1000))])
+            ->get('https://example.com/', 1000, 2);
+        self::assertSame(1000, strlen($r->body));
+    }
+
+    public function test_time_budget_spans_all_redirects(): void
+    {
+        $slowHop = function (): FetchResult {
+            usleep(1_100_000);
+            return new FetchResult(302, ['location' => '/next'], '');
+        };
+        self::refusedWith('timed out', fn () => $this->fetcher(['example.com' => ['93.184.216.34']], [$slowHop, new FetchResult(200, [], 'late')])
+            ->get('https://example.com/', 1000, 1));
+        self::assertCount(1, $this->calls);
+        self::assertLessThanOrEqual(1000, $this->calls[0]['options']['timeout_ms']);
+    }
+
+    public function test_real_network_fetch(): void
+    {
+        if (getenv('CHATCMS_NETWORK_TESTS') !== '1') {
+            self::markTestSkipped('set CHATCMS_NETWORK_TESTS=1 to run');
+        }
+        $f = new SafeFetcher();
+        $r = $f->get('https://example.com/', 200_000, 10);
+        self::assertSame(200, $r->status);
+        self::assertStringContainsString('text/html', $r->headers['content-type'] ?? '');
+        self::refusedWith('response too large', fn () => $f->get('https://example.com/', 10, 10));
+        self::refusedWith('private address', fn () => $f->get('https://127.0.0.1/', 1000, 5));
+    }
+}
