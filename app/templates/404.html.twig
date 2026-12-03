@@ -1,0 +1,7 @@
+{% extends 'layout.html.twig' %}
+{% block title %}Page not found{% if settings.siteName ?? '' %} | {{ settings.siteName }}{% endif %}{% endblock %}
+{% block content %}
+<h1>Page not found</h1>
+<p>The page you are looking for does not exist or has moved.</p>
+<p><a href="{{ url('/') }}">Go to the home page</a></p>
+{% endblock %}

@@ -1,0 +1,97 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// chat-cms command line. Works from any directory.
+// Paths: app/ is the parent of this script's folder; data/ and public_html/ sit next to app/
+// unless CHATCMS_DATA / CHATCMS_PUBLIC say otherwise. Config: app/config.php.
+
+use ChatCms\Actor;
+use ChatCms\App;
+use ChatCms\Config;
+use ChatCms\Draft\Change;
+use ChatCms\Error\ContentInvalid;
+use ChatCms\Error\DomainError;
+use ChatCms\Error\DraftHasChanges;
+use ChatCms\Error\RenderFailed;
+use ChatCms\Error\StaleDraft;
+use ChatCms\Error\ValidationFailed;
+use ChatCms\Paths;
+use ChatCms\Role;
+use ChatCms\Schema\FieldError;
+
+$appDir = dirname(__DIR__);
+require $appDir . '/vendor/autoload.php';
+
+const USAGE = <<<'TXT'
+    Usage: cms <command>
+
+    Commands:
+      init     Seed the demo content and publish the first release
+      render   Re-render the live release (after changing templates or the schema)
+      status   Show the live release, pointer mode, draft state and code changes
+
+    TXT;
+
+/** @return list<string> */
+function payloadLines(DomainError $e): array
+{
+    $field = static fn (FieldError $f): string => ($f->path === '' ? '(root)' : $f->path) . ' ' . $f->message;
+    $change = static fn (Change $c): string => "  $c->kind $c->key" . ($c->byName !== null ? " by $c->byName" : '');
+    return match (true) {
+        $e instanceof ContentInvalid => array_map(
+            static fn (string $entry, array $errors): string => "  $entry: " . implode(', ', array_map($field, $errors)),
+            array_map('strval', array_keys($e->byEntry)),
+            array_values($e->byEntry),
+        ),
+        $e instanceof RenderFailed => array_map(static fn (string $p): string => "  $p", $e->problems),
+        $e instanceof ValidationFailed => array_map(static fn (FieldError $f): string => '  ' . $field($f), $e->errors),
+        $e instanceof StaleDraft => array_map($change, $e->changesSince),
+        $e instanceof DraftHasChanges => array_map($change, $e->changes),
+        default => [],
+    };
+}
+
+$command = $argv[1] ?? null;
+if (in_array($command, ['help', '-h', '--help'], true)) {
+    fwrite(STDOUT, USAGE);
+    exit(0);
+}
+if (!in_array($command, ['init', 'render', 'status'], true) || count($argv) > 2) {
+    fwrite(STDERR, USAGE);
+    exit(2);
+}
+
+$root = dirname($appDir);
+$env = static fn (string $name, string $default): string => (($v = getenv($name)) !== false && $v !== '') ? rtrim($v, '/') : $default;
+$paths = new Paths($appDir, $env('CHATCMS_DATA', "$root/data"), $env('CHATCMS_PUBLIC', "$root/public_html"));
+
+try {
+    $app = App::boot($paths, Config::fromFile("$appDir/config.php"));
+    switch ($command) {
+        case 'init':
+            $release = $app->installer->install();
+            echo "Installed. Live release: {$release->id}\n";
+            break;
+        case 'render':
+            $release = $app->releases->rerender(new Actor('system', 'CLI', Role::Publisher, 'cli'));
+            echo "Rendered. Live release: {$release->id}\n";
+            break;
+        case 'status':
+            echo 'Live release: ' . ($app->live->liveId() ?? 'none') . "\n";
+            echo 'Pointer: ' . $app->live->mode() . "\n";
+            echo 'Draft revision: ' . $app->manifests->draft()->revision . "\n";
+            echo 'Unpublished changes: ' . count($app->draft->changes()->changes) . "\n";
+            echo 'Code changed: ' . ($app->releases->codeChanged() ? 'yes' : 'no') . "\n";
+            break;
+    }
+} catch (DomainError|\LogicException $e) {
+    $lines = ['Error: ' . $e->getMessage()];
+    if ($e instanceof DomainError) {
+        array_push($lines, ...payloadLines($e));
+    }
+    fwrite(STDERR, implode("\n", $lines) . "\n");
+    exit(1);
+}
+exit(0);

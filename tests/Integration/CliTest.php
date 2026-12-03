@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration;
+
+use ChatCms\Tests\Support\TempSite;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Runs a copy of app/bin/cms in a temp app/ (shipped schema and templates, its own config.php,
+ * vendor/ linked to the repository's) with CHATCMS_DATA/CHATCMS_PUBLIC pointing into the temp site.
+ */
+final class CliTest extends TestCase
+{
+    private TempSite $site;
+    private string $tmpData;
+    private string $tmpPublic;
+
+    protected function setUp(): void
+    {
+        $this->site = TempSite::createFromShipped();
+        $app = $this->site->paths->app;
+        $repoApp = dirname(__DIR__, 2) . '/app';
+        mkdir("$app/bin");
+        copy("$repoApp/bin/cms", "$app/bin/cms");
+        symlink("$repoApp/vendor", "$app/vendor");
+        file_put_contents("$app/config.php", "<?php return ['base_url' => 'http://localhost:8080'];\n");
+        // Env overrides point somewhere other than the defaults next to app/, to prove they are honoured.
+        $this->tmpData = $this->site->root() . '/elsewhere/data';
+        $this->tmpPublic = $this->site->root() . '/elsewhere/public_html';
+        mkdir($this->tmpPublic, 0777, true);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->site->destroy();
+    }
+
+    public function test_init_then_status_then_render(): void
+    {
+        [$code, $out, $err] = $this->cms('init');
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('Installed. Live release: r_0001', $out);
+        self::assertFileExists($this->tmpData . '/installed');
+        self::assertFileExists($this->tmpPublic . '/releases/r_0001/index.html');
+        self::assertDirectoryDoesNotExist($this->site->paths->data . '/releases');
+
+        [$code, $out] = $this->cms('status');
+        self::assertSame(0, $code);
+        self::assertSame(
+            "Live release: r_0001\nPointer: symlink\nDraft revision: 4\nUnpublished changes: 0\nCode changed: no\n",
+            $out,
+        );
+
+        [$code, $out, $err] = $this->cms('render');
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('r_0002', $out);
+        self::assertStringContainsString('Live release: r_0002', $this->cms('status')[1]);
+    }
+
+    public function test_status_before_install_and_after_code_change(): void
+    {
+        [$code, $out] = $this->cms('status');
+        self::assertSame(0, $code);
+        self::assertStringContainsString("Live release: none\n", $out);
+        self::assertStringContainsString("Code changed: no\n", $out);
+
+        $this->cms('init');
+        file_put_contents($this->site->paths->templates() . '/404.html.twig', "{% extends 'layout.html.twig' %}\n{% block content %}<h1>Gone</h1>{% endblock %}\n");
+        self::assertStringContainsString("Code changed: yes\n", $this->cms('status')[1]);
+    }
+
+    public function test_errors_exit_non_zero(): void
+    {
+        $this->cms('init');
+        [$code, $out, $err] = $this->cms('init');
+        self::assertSame(1, $code);
+        self::assertStringContainsString('Error: Already installed', $err);
+        self::assertSame('', $out);
+
+        [$code, , $err] = $this->cms('nope');
+        self::assertSame(2, $code);
+        self::assertStringContainsString('Usage:', $err);
+        self::assertSame(2, $this->cms()[0]);
+    }
+
+    public function test_render_failure_lists_payload_lines(): void
+    {
+        $this->cms('init');
+        // Remove the 'columns' block from the schema: the seeded about page no longer validates.
+        $schemaFile = $this->site->paths->schemaFile();
+        $schema = require $schemaFile;
+        unset($schema['blocks']['columns']);
+        $schema['types']['page']['fields']['blocks']['items']['blocks'] = ['hero', 'text', 'gallery', 'cta'];
+        file_put_contents($schemaFile, '<?php return ' . var_export($schema, true) . ';');
+
+        [$code, , $err] = $this->cms('render');
+        self::assertSame(1, $code);
+        $lines = explode("\n", trim($err));
+        self::assertStringStartsWith('Error: ', $lines[0]);
+        self::assertStringStartsWith('  page/about: ', $lines[1]);
+    }
+
+    /** @return array{int, string, string} exit code, stdout, stderr */
+    private function cms(string ...$args): array
+    {
+        $env = getenv();
+        $env['CHATCMS_DATA'] = $this->tmpData;
+        $env['CHATCMS_PUBLIC'] = $this->tmpPublic;
+        $proc = proc_open(
+            [PHP_BINARY, $this->site->paths->app . '/bin/cms', ...$args],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            sys_get_temp_dir(),   // any cwd works
+            $env,
+        );
+        self::assertIsResource($proc);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return [proc_close($proc), $out, $err];
+    }
+}

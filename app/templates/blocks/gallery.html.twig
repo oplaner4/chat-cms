@@ -1,0 +1,10 @@
+<section class="block block-gallery gallery">
+{% for id in block.images %}
+{% set image = media(id) %}
+{% if image %}
+<figure>
+<img src="{{ image.url }}" alt="{{ image.alt }}" loading="lazy"{% if image.width %} width="{{ image.width }}"{% endif %}{% if image.height %} height="{{ image.height }}"{% endif %}{% if image.variants %} srcset="{% for w, u in image.variants %}{{ u }} {{ w }}w{{ loop.last ? '' : ', ' }}{% endfor %}" sizes="(min-width: 40rem) 33vw, 100vw"{% endif %}>
+</figure>
+{% endif %}
+{% endfor %}
+</section>

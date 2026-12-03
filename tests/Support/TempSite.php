@@ -22,6 +22,24 @@ final class TempSite
         return new self(new Paths("$root/app", "$root/data", "$root/public_html"), $root);
     }
 
+    /** Like create(), but with the shipped app/schema.php and app/templates/ instead of the fixtures. */
+    public static function createFromShipped(): self
+    {
+        $root = sys_get_temp_dir() . '/chatcms-' . bin2hex(random_bytes(8));
+        foreach (['app/templates', 'data', 'public_html'] as $d) {
+            mkdir("$root/$d", 0777, true);
+        }
+        $app = dirname(__DIR__, 2) . '/app';
+        copy("$app/schema.php", "$root/app/schema.php");
+        self::copyTree("$app/templates", "$root/app/templates");
+        return new self(new Paths("$root/app", "$root/data", "$root/public_html"), $root);
+    }
+
+    public function root(): string
+    {
+        return $this->root;
+    }
+
     public function writeSchema(array $schema): void
     {
         file_put_contents($this->paths->schemaFile(), '<?php return ' . var_export($schema, true) . ';');

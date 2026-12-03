@@ -1,0 +1,62 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms;
+
+use ChatCms\Draft\DraftService;
+use ChatCms\Install\Installer;
+use ChatCms\Release\LiveSwitch;
+use ChatCms\Release\PreviewService;
+use ChatCms\Release\ReleaseService;
+use ChatCms\Release\Retention;
+use ChatCms\Render\FixedRoutes;
+use ChatCms\Render\PageRoutes;
+use ChatCms\Render\Renderer;
+use ChatCms\Render\TwigFactory;
+use ChatCms\Schema\ContentValidator;
+use ChatCms\Schema\SchemaRegistry;
+use ChatCms\Store\AuditLog;
+use ChatCms\Store\EntryStore;
+use ChatCms\Store\ManifestStore;
+use ChatCms\Store\PublishLock;
+use ChatCms\Store\WriteLock;
+
+/** Wires every service. The schema is read once, at boot. */
+final class App
+{
+    private function __construct(
+        public readonly Paths $paths,
+        public readonly Config $config,
+        public readonly SchemaRegistry $schema,
+        public readonly DraftService $draft,
+        public readonly ReleaseService $releases,
+        public readonly PreviewService $preview,
+        public readonly ManifestStore $manifests,
+        public readonly EntryStore $entries,
+        public readonly AuditLog $audit,
+        public readonly LiveSwitch $live,
+        public readonly Installer $installer,
+    ) {
+    }
+
+    public static function boot(Paths $p, Config $c, ?Clock $clock = null): self
+    {
+        $clock ??= new SystemClock();
+        $schema = SchemaRegistry::fromFile($p->schemaFile());
+        $validator = new ContentValidator($schema);
+        $entries = new EntryStore($p);
+        $manifests = new ManifestStore($p);
+        $writeLock = new WriteLock($p);
+        $publishLock = new PublishLock($p);
+        $audit = new AuditLog($p, $clock);
+        $draft = new DraftService($schema, $validator, $entries, $manifests, $writeLock, $audit, $clock);
+        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes()], $c->baseUrl);
+        $live = new LiveSwitch($p, $manifests);
+        $retention = new Retention($p, $manifests, $live);
+        $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);
+        $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
+        $installer = new Installer($draft, $releases, $manifests, $p, $clock);
+        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer);
+    }
+}

@@ -1,0 +1,9 @@
+<section class="block block-columns columns columns-{{ block.columns|length }}">
+{% for column in block.columns %}
+<div>
+{% if column.heading ?? '' %}<h3>{{ column.heading }}</h3>
+{% endif %}
+{{ column.body|markdown }}
+</div>
+{% endfor %}
+</section>
