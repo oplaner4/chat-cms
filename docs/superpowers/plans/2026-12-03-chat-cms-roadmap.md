@@ -32,3 +32,20 @@ The spec covers five subsystems. Each gets its own plan, and each plan ends with
 **Plan 4: Media.** Upload tickets and the upload page; `SafeFetcher` (also used by CIMD in plan 3, so its interface is fixed in plan 3 and its SSRF tests live there); type detection and allow-list; pixel limit; re-encode, orientation, variants with `intervention/image`; dedupe by sha256; media tools; `delete_media` and `purge_media`; abandoned-upload rule.
 
 **Plan 5: Operations and hardening.** `allow_setup` gate and installed marker; health checks; `export_site`; hourly clean-up at end of request; audit-log rotation; `.htaccess` set verified under mod_php and PHP-FPM; canonical host enforcement; CLI parity; README; end-to-end run with Claude Code.
+
+### Hand-off from Plan 3
+
+Sign-in work deliberately left for Plan 5:
+
+- **Clean-up:** opportunistic `AuthStore::purgeExpired()` (taking each kind's lock) that also removes stray `*.tmp.*` files.
+- **`cms revoke-user`:** `TokenFamilies::revokeByUser()` plus ending that person's browser sessions (scan kind `sessions`).
+- **Health checks:** `data/auth/keys` writable and key files mode 0600; openssl and curl present; upstream reachable; `signin` configured; dev provider or `CHATCMS_DEV_AUTH` with a non-localhost `base_url` is a hard failure; the `Authorization` header reaches PHP; DNS timeout via `RES_OPTIONS`.
+- **`.htaccess`:** HSTS and the static security headers.
+- **Backups:** exclude `data/auth`; document that keys are regenerated (everyone signs in again).
+- **Client IP:** proxy-aware client IP (opt-in only) and IPv6 rate-limit buckets per /64.
+- **Audit:** more events (revoke, auth-code reuse, consent given).
+- **CIMD:** negative cache for documents that failed to load.
+- **OIDC:** tie the identity to the issuer, not only `sub`.
+- **CORS** for browser-based MCP clients.
+- **HEAD** handling on the auth and preview routes.
+- **Known limitation:** one sign-in flow per browser at a time (the flow cookie); document it.
