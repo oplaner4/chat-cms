@@ -31,4 +31,25 @@ final class RateLimiterTest extends TestCase
             $site->destroy();
         }
     }
+
+    public function test_parallel_burst_allows_exactly_the_limit(): void
+    {
+        $site = TempSite::create();
+        try {
+            $p = $site->paths;
+            $procs = [];
+            for ($i = 0; $i < 6; $i++) {
+                $procs[] = proc_open([PHP_BINARY, __DIR__ . '/../../Support/rate_hit.php', $p->app, $p->data, $p->public, '10'], [1 => ['pipe', 'w']], $pipes);
+                $pipesAll[] = $pipes;
+            }
+            $allowed = 0;
+            foreach ($procs as $i => $proc) {
+                $allowed += (int) stream_get_contents($pipesAll[$i][1]);
+                proc_close($proc);
+            }
+            self::assertSame(5, $allowed);
+        } finally {
+            $site->destroy();
+        }
+    }
 }

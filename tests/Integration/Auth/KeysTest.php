@@ -20,6 +20,7 @@ final class KeysTest extends TestCase
             self::assertSame(0600, fileperms($priv) & 0777);
             self::assertSame(0644, fileperms($k->publicKeyPath()) & 0777);
             self::assertSame(0700, fileperms($p->data . '/auth/keys') & 0777);
+            self::assertSame(0770, fileperms($p->data . '/auth') & 0777);
             self::assertSame(0600, fileperms($p->data . '/auth/keys/encryption.key') & 0777);
             self::assertSame(file_get_contents($priv), file_get_contents((new Keys($p))->privateKeyPath()));
             self::assertSame(32, strlen(base64_decode($k->encryptionKey(), true)));

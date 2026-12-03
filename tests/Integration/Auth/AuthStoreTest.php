@@ -48,6 +48,16 @@ final class AuthStoreTest extends TestCase
         self::assertSame(0770, fileperms($p->data . '/auth/sessions') & 0777);
     }
 
+    public function test_update_is_read_modify_write(): void
+    {
+        $inc = fn (?array $c): array => ['n' => ($c['n'] ?? 0) + 1];
+        self::assertSame(['n' => 1], $this->s->update('counters', 'k', $inc, 60));
+        self::assertSame(['n' => 2], $this->s->update('counters', 'k', $inc, 60));
+        $this->clock->advance('PT61S');
+        self::assertSame(['n' => 1], $this->s->update('counters', 'k', $inc, 60));
+        self::assertSame(0660, fileperms($this->site->paths->data . '/auth/counters/' . hash('sha256', 'k') . '.json') & 0777);
+    }
+
     public function test_take_is_single_use(): void
     {
         $this->s->put('states', 'abc', ['x' => 1], 60);

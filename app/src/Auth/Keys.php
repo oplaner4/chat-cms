@@ -65,7 +65,11 @@ final class Keys
             if (!is_dir($d)) {
                 $old = umask(0);
                 try {
-                    if (!@mkdir($d, 0700, true) && !is_dir($d)) {
+                    $auth = dirname($d);
+                    if (!is_dir($auth) && !@mkdir($auth, 0770, true) && !is_dir($auth)) {
+                        throw new \RuntimeException("Cannot create directory $auth");
+                    }
+                    if (!@mkdir($d, 0700) && !is_dir($d)) {
                         throw new \RuntimeException("Cannot create directory $d");
                     }
                 } finally {

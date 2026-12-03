@@ -25,8 +25,58 @@ final class AuthStore
         $dir = $this->dir($kind);
         $this->ensureDir($dir);
         $file = $this->file($kind, $key);
-        JsonFile::writeAtomic($file, ['expires_at' => $this->now() + $ttlSeconds, 'data' => $data]);
-        @chmod($file, 0660);
+        $this->write($file, $data, $ttlSeconds);
+    }
+
+    /**
+     * Read-modify-write under the kind's exclusive lock.
+     *
+     * @param callable(?array<mixed>): array<mixed> $fn receives the unexpired record data or null
+     * @return array<mixed> the data written
+     */
+    public function update(string $kind, string $key, callable $fn, int $ttlSeconds): array
+    {
+        $file = $this->file($kind, $key);
+        $this->ensureDir($this->dir($kind));
+        return $this->locked($kind, function () use ($file, $fn, $ttlSeconds): array {
+            $new = $fn($this->load($file));
+            $this->write($file, $new, $ttlSeconds);
+            return $new;
+        });
+    }
+
+    /** @param array<mixed> $data */
+    private function write(string $file, array $data, int $ttlSeconds): void
+    {
+        $old = umask(0117);
+        try {
+            JsonFile::writeAtomic($file, ['expires_at' => $this->now() + $ttlSeconds, 'data' => $data]);
+        } finally {
+            umask($old);
+        }
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function locked(string $kind, callable $fn): mixed
+    {
+        $this->ensureDir($this->p->locks(), 0775);
+        $h = LockFile::open($this->p->locks() . "/auth-$kind.lock");
+        try {
+            if (!flock($h, LOCK_EX)) {
+                throw new \RuntimeException('Cannot lock auth store');
+            }
+            try {
+                return $fn();
+            } finally {
+                flock($h, LOCK_UN);
+            }
+        } finally {
+            fclose($h);
+        }
     }
 
     /** @return array<mixed>|null */
@@ -39,22 +89,11 @@ final class AuthStore
     public function take(string $kind, string $key): ?array
     {
         $file = $this->file($kind, $key);
-        $this->ensureDir($this->p->locks(), 0775);
-        $h = LockFile::open($this->p->locks() . "/auth-$kind.lock");
-        try {
-            if (!flock($h, LOCK_EX)) {
-                throw new \RuntimeException('Cannot lock auth store');
-            }
-            try {
-                $data = $this->load($file);
-                @unlink($file);
-                return $data;
-            } finally {
-                flock($h, LOCK_UN);
-            }
-        } finally {
-            fclose($h);
-        }
+        return $this->locked($kind, function () use ($file): ?array {
+            $data = $this->load($file);
+            @unlink($file);
+            return $data;
+        });
     }
 
     public function delete(string $kind, string $key): void
