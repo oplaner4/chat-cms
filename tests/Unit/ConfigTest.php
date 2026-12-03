@@ -141,4 +141,47 @@ final class ConfigTest extends TestCase
         $ok = 'Ab0-._~+/' . str_repeat('z', 30) . '==';
         self::assertArrayHasKey($ok, Config::fromFile($this->cfg(['base_url' => 'http://localhost:8080', 'dev_tokens' => [$ok => ['provider' => 'github', 'id' => 7]]]))->devTokens);
     }
+
+    public function test_signin_absent_is_null(): void
+    {
+        self::assertNull(Config::fromFile($this->cfg(['base_url' => 'https://example.com']))->signin);
+    }
+
+    public function test_signin_variants(): void
+    {
+        $base = ['base_url' => 'https://example.com'];
+        $gh = ['provider' => 'github', 'client_id' => 'id', 'client_secret' => 's3cret'];
+        self::assertSame($gh, Config::fromFile($this->cfg($base + ['signin' => $gh]))->signin);
+
+        $oidc = ['provider' => 'oidc', 'discovery_url' => 'https://idp.example/.well-known/openid-configuration', 'client_id' => 'id', 'client_secret' => 's3cret'];
+        self::assertSame($oidc + ['require_verified_email' => true], Config::fromFile($this->cfg($base + ['signin' => $oidc]))->signin);
+        self::assertFalse(Config::fromFile($this->cfg($base + ['signin' => $oidc + ['require_verified_email' => false]]))->signin['require_verified_email']);
+
+        self::assertSame(['provider' => 'dev'], Config::fromFile($this->cfg($base + ['signin' => ['provider' => 'dev']]))->signin);
+    }
+
+    /** @param array<string,mixed> $signin */
+    #[DataProvider('badSignin')]
+    public function test_signin_rejects(array $signin, string $field): void
+    {
+        try {
+            Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'signin' => $signin]));
+            self::fail('expected SchemaError');
+        } catch (SchemaError $e) {
+            self::assertStringContainsString($field, $e->getMessage());
+            self::assertStringNotContainsString('TOPSECRET', $e->getMessage());
+        }
+    }
+
+    /** @return iterable<string, array{array<string,mixed>, string}> */
+    public static function badSignin(): iterable
+    {
+        yield 'missing secret' => [['provider' => 'github', 'client_id' => 'id'], 'client_secret'];
+        yield 'empty id' => [['provider' => 'github', 'client_id' => '', 'client_secret' => 'TOPSECRET'], 'client_id'];
+        yield 'non-string secret' => [['provider' => 'github', 'client_id' => 'id', 'client_secret' => 5], 'client_secret'];
+        yield 'http discovery' => [['provider' => 'oidc', 'discovery_url' => 'http://idp.example/x', 'client_id' => 'id', 'client_secret' => 'TOPSECRET'], 'discovery_url'];
+        yield 'missing discovery' => [['provider' => 'oidc', 'client_id' => 'id', 'client_secret' => 'TOPSECRET'], 'discovery_url'];
+        yield 'unknown provider' => [['provider' => 'facebook', 'client_id' => 'id', 'client_secret' => 'TOPSECRET'], 'provider'];
+        yield 'bad verified flag' => [['provider' => 'oidc', 'discovery_url' => 'https://i.example/x', 'client_id' => 'id', 'client_secret' => 'TOPSECRET', 'require_verified_email' => 'yes'], 'require_verified_email'];
+    }
 }

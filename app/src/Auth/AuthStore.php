@@ -1,0 +1,158 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Auth;
+
+use ChatCms\Clock;
+use ChatCms\Paths;
+use ChatCms\Store\JsonFile;
+use ChatCms\Store\LockFile;
+
+/**
+ * File-backed records with a TTL: {data}/auth/{kind}/{sha256(key)}.json holding
+ * {"expires_at": unix, "data": {...}}. Keys never appear in file names.
+ */
+final class AuthStore
+{
+    public function __construct(private Paths $p, private Clock $clock)
+    {
+    }
+
+    /** @param array<mixed> $data */
+    public function put(string $kind, string $key, array $data, int $ttlSeconds): void
+    {
+        $dir = $this->dir($kind);
+        $this->ensureDir($dir);
+        $file = $this->file($kind, $key);
+        JsonFile::writeAtomic($file, ['expires_at' => $this->now() + $ttlSeconds, 'data' => $data]);
+        @chmod($file, 0660);
+    }
+
+    /** @return array<mixed>|null */
+    public function get(string $kind, string $key): ?array
+    {
+        return $this->load($this->file($kind, $key));
+    }
+
+    /** @return array<mixed>|null */
+    public function take(string $kind, string $key): ?array
+    {
+        $file = $this->file($kind, $key);
+        $this->ensureDir($this->p->locks(), 0775);
+        $h = LockFile::open($this->p->locks() . "/auth-$kind.lock");
+        try {
+            if (!flock($h, LOCK_EX)) {
+                throw new \RuntimeException('Cannot lock auth store');
+            }
+            try {
+                $data = $this->load($file);
+                @unlink($file);
+                return $data;
+            } finally {
+                flock($h, LOCK_UN);
+            }
+        } finally {
+            fclose($h);
+        }
+    }
+
+    public function delete(string $kind, string $key): void
+    {
+        @unlink($this->file($kind, $key));
+    }
+
+    public function count(string $kind): int
+    {
+        $n = 0;
+        foreach ($this->all($kind) as $_) {
+            $n++;
+        }
+        return $n;
+    }
+
+    /** @return iterable<array<mixed>> */
+    public function all(string $kind): iterable
+    {
+        foreach (glob($this->dir($kind) . '/*.json') ?: [] as $file) {
+            $data = $this->load($file);
+            if ($data !== null) {
+                yield $data;
+            }
+        }
+    }
+
+    public function purgeExpired(): int
+    {
+        $n = 0;
+        $now = $this->now();
+        foreach (glob($this->p->data . '/auth/*', GLOB_ONLYDIR) ?: [] as $dir) {
+            if (preg_match('/^[a-z_]{1,32}$/D', basename($dir)) !== 1) {
+                continue; // e.g. keys/
+            }
+            foreach (glob($dir . '/*.json') ?: [] as $file) {
+                if ($this->expiresAt($file) <= $now && @unlink($file)) {
+                    $n++;
+                }
+            }
+        }
+        return $n;
+    }
+
+    private function now(): int
+    {
+        return $this->clock->now()->getTimestamp();
+    }
+
+    private function dir(string $kind): string
+    {
+        if (preg_match('/^[a-z_]{1,32}$/D', $kind) !== 1) {
+            throw new \InvalidArgumentException('Invalid auth store kind');
+        }
+        return $this->p->data . '/auth/' . $kind;
+    }
+
+    private function file(string $kind, string $key): string
+    {
+        return $this->dir($kind) . '/' . hash('sha256', $key) . '.json';
+    }
+
+    private function ensureDir(string $dir, int $mode = 0770): void
+    {
+        if (is_dir($dir)) {
+            return;
+        }
+        $old = umask(0);
+        try {
+            if (!@mkdir($dir, $mode, true) && !is_dir($dir)) {
+                throw new \RuntimeException("Cannot create directory $dir");
+            }
+        } finally {
+            umask($old);
+        }
+    }
+
+    private function expiresAt(string $file): int
+    {
+        try {
+            $rec = JsonFile::read($file);
+        } catch (\RuntimeException) {
+            return 0; // corrupt: treat as expired
+        }
+        return is_int($rec['expires_at'] ?? null) ? $rec['expires_at'] : 0;
+    }
+
+    /** @return array<mixed>|null */
+    private function load(string $file): ?array
+    {
+        try {
+            $rec = JsonFile::read($file);
+        } catch (\RuntimeException) {
+            return null;
+        }
+        if ($rec === null || !is_int($rec['expires_at'] ?? null) || !is_array($rec['data'] ?? null)) {
+            return null;
+        }
+        return $rec['expires_at'] > $this->now() ? $rec['data'] : null;
+    }
+}

@@ -11,6 +11,7 @@ final readonly class Config
     /**
      * @param list<array{provider:string,id:string|int,name:string,role:string}> $users
      * @param array<string, array{provider:string, id:string|int, client:string}> $devTokens token => identity
+     * @param array{provider:string, client_id?:string, client_secret?:string, discovery_url?:string, require_verified_email?:bool}|null $signin
      */
     public function __construct(
         public string $baseUrl,
@@ -18,6 +19,7 @@ final readonly class Config
         public int $retention,
         public array $users,
         public array $devTokens = [],
+        public ?array $signin = null,
     ) {
     }
 
@@ -47,7 +49,7 @@ final readonly class Config
         if (!is_array($users)) {
             throw new SchemaError('Config: users must be a list');
         }
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []));
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null));
     }
 
     /**
@@ -114,6 +116,47 @@ final readonly class Config
                 throw new SchemaError('Config: dev_tokens client must be a string');
             }
             $out[$token] = ['provider' => $provider, 'id' => $id, 'client' => $client];
+        }
+        return $out;
+    }
+
+    /** @return array<string, mixed>|null */
+    private static function signin(mixed $raw): ?array
+    {
+        if ($raw === null) {
+            return null;
+        }
+        if (!is_array($raw)) {
+            throw new SchemaError('Config: signin must be an array');
+        }
+        $provider = $raw['provider'] ?? null;
+        if ($provider === 'dev') {
+            return ['provider' => 'dev'];
+        }
+        if ($provider !== 'github' && $provider !== 'oidc') {
+            throw new SchemaError("Config: signin.provider must be 'github', 'oidc' or 'dev'");
+        }
+        $out = ['provider' => $provider];
+        if ($provider === 'oidc') {
+            $url = $raw['discovery_url'] ?? null;
+            if (!is_string($url) || preg_match('#^https://[^\s/]+\S*$#D', $url) !== 1) {
+                throw new SchemaError('Config: signin.discovery_url must be an https:// URL');
+            }
+            $out['discovery_url'] = $url;
+        }
+        foreach (['client_id', 'client_secret'] as $f) {
+            $v = $raw[$f] ?? null;
+            if (!is_string($v) || $v === '') {
+                throw new SchemaError("Config: signin.$f must be a non-empty string");
+            }
+            $out[$f] = $v;
+        }
+        if ($provider === 'oidc') {
+            $verified = $raw['require_verified_email'] ?? true;
+            if (!is_bool($verified)) {
+                throw new SchemaError('Config: signin.require_verified_email must be true or false');
+            }
+            $out['require_verified_email'] = $verified;
         }
         return $out;
     }
