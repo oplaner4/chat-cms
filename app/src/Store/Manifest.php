@@ -12,6 +12,8 @@ final class Manifest
     public array $entries = [];
     /** @var array<string,string> old path => new path */
     public array $redirects = [];
+    /** @var array<string,int> draft only: "type/id" => draft revision at which it last changed (kept for deletions) */
+    public array $changedAt = [];
     public ?string $note = null;
     public ?string $by = null;
     public ?string $byName = null;
@@ -22,7 +24,7 @@ final class Manifest
     /** @return array<string,mixed> empty maps are objects so they serialise as {} */
     public function toArray(): array
     {
-        return [
+        $out = [
             'id' => $this->id,
             'revision' => $this->revision,
             'entries' => (object) $this->entries,
@@ -34,6 +36,10 @@ final class Manifest
             'status' => $this->status,
             'codeHash' => $this->codeHash,
         ];
+        if ($this->id === 'draft') {
+            $out['changedAt'] = (object) $this->changedAt;
+        }
+        return $out;
     }
 
     /** @param array<string,mixed> $a */
@@ -44,6 +50,7 @@ final class Manifest
         $m->revision = (int) ($a['revision'] ?? 0);
         $m->entries = array_map('intval', (array) ($a['entries'] ?? []));
         $m->redirects = array_map('strval', (array) ($a['redirects'] ?? []));
+        $m->changedAt = array_map('intval', (array) ($a['changedAt'] ?? []));
         foreach (['note', 'by', 'byName', 'at', 'status', 'codeHash'] as $k) {
             $m->$k = isset($a[$k]) ? (string) $a[$k] : null;
         }

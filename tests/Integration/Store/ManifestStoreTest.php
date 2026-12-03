@@ -109,4 +109,13 @@ final class ManifestStoreTest extends TestCase
         $this->expectException(\RuntimeException::class);
         (new ManifestStore($this->site->paths))->currentId();
     }
+
+    public function test_changed_at_is_draft_only_and_round_trips(): void
+    {
+        $m = new Manifest();
+        $m->changedAt = ['page/a' => 3];
+        self::assertSame(['page/a' => 3], Manifest::fromArray(json_decode(json_encode($m->toArray()), true))->changedAt);
+        $m->id = 'r_0001';
+        self::assertArrayNotHasKey('changedAt', $m->toArray());
+    }
 }
