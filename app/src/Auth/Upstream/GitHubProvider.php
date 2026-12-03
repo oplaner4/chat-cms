@@ -42,7 +42,8 @@ final class GitHubProvider implements UpstreamProvider
         }
         $id = $user['id'] ?? null;
         $login = $user['login'] ?? null;
-        if ((!is_int($id) && !(is_string($id) && $id !== '')) || !is_string($login) || $login === '') {
+        $numeric = (is_int($id) && $id > 0) || (is_string($id) && preg_match('/^[1-9][0-9]*$/D', $id) === 1);
+        if (!$numeric || !is_string($login) || $login === '') {
             throw new UpstreamFailed();
         }
         $email = $user['email'] ?? null;

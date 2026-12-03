@@ -72,4 +72,37 @@ final class GitHubProviderTest extends TestCase
         $this->expectException(UpstreamFailed::class);
         $p->identity('code', 'v', 'https://cms.test/cb');
     }
+
+    /** @return array<string, array{string}> */
+    public static function badIds(): array
+    {
+        return [
+            'missing' => ['{"login":"alice"}'],
+            'non-numeric string' => ['{"id":"alice","login":"alice"}'],
+            'zero' => ['{"id":0,"login":"alice"}'],
+            'negative' => ['{"id":-5,"login":"alice"}'],
+            'zero string' => ['{"id":"0","login":"alice"}'],
+            'leading zero' => ['{"id":"012","login":"alice"}'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('badIds')]
+    public function test_non_positive_or_non_numeric_id_refused(string $user): void
+    {
+        $p = $this->provider([
+            new Response(200, ['Content-Type' => 'application/json'], '{"access_token":"t","token_type":"bearer"}'),
+            new Response(200, ['Content-Type' => 'application/json'], $user),
+        ]);
+        $this->expectException(UpstreamFailed::class);
+        $p->identity('code', 'v', 'https://cms.test/cb');
+    }
+
+    public function test_numeric_string_id_accepted(): void
+    {
+        $p = $this->provider([
+            new Response(200, ['Content-Type' => 'application/json'], '{"access_token":"t","token_type":"bearer"}'),
+            new Response(200, ['Content-Type' => 'application/json'], '{"id":"1234567","login":"alice"}'),
+        ]);
+        self::assertSame('1234567', $p->identity('code', 'v', 'https://cms.test/cb')->uid);
+    }
 }
