@@ -31,7 +31,7 @@ final class ContentValidator
         $def = $this->schema->type($type);
         $uri = $this->register($def);
         $root = $this->schemas[$type];
-        $value = json_decode(json_encode($data, JSON_THROW_ON_ERROR), false);
+        $value = self::objectify($root, json_decode(json_encode($data, JSON_THROW_ON_ERROR), false));
 
         $errors = [];
         $result = $this->validator->validate($value, $uri);
@@ -64,6 +64,37 @@ final class ContentValidator
             $this->validator->resolver()->registerRaw(self::stripFormats(json_decode(json_encode($def->jsonSchema, JSON_THROW_ON_ERROR), false)), $uri);
         }
         return $uri;
+    }
+
+    /** An empty PHP array is `[]` after decoding; where the schema wants an object it must be `{}`. */
+    private static function objectify(object $schema, mixed $data): mixed
+    {
+        if (is_array($data)) {
+            if ($data === [] && (($schema->type ?? null) === 'object' || isset($schema->properties))) {
+                return new \stdClass();
+            }
+            if (isset($schema->items) && is_object($schema->items)) {
+                foreach ($data as $i => $item) {
+                    $data[$i] = self::objectify($schema->items, $item);
+                }
+            }
+            return $data;
+        }
+        if (is_object($data)) {
+            foreach ((array) ($schema->properties ?? []) as $name => $sub) {
+                if (is_object($sub) && property_exists($data, (string) $name)) {
+                    $data->{$name} = self::objectify($sub, $data->{$name});
+                }
+            }
+            if (isset($schema->oneOf) && is_string($data->type ?? null)) {
+                foreach ($schema->oneOf as $branch) {
+                    if (($branch->properties->type->const ?? null) === $data->type) {
+                        $data = self::objectify($branch, $data);
+                    }
+                }
+            }
+        }
+        return $data;
     }
 
     private static function stripFormats(object $schema): object

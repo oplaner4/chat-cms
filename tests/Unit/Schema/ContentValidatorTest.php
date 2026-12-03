@@ -113,4 +113,23 @@ final class ContentValidatorTest extends TestCase
         sort($sorted);
         self::assertSame($sorted, $paths);
     }
+
+    public function test_empty_array_becomes_object_where_schema_says_object(): void
+    {
+        $v = new ContentValidator($this->registry);
+        $media = ['file' => 'f.jpg', 'variants' => [], 'mime' => 'image/jpeg', 'bytes' => 1, 'sha256' => 'x', 'alt' => ''];
+        self::assertSame([], $v->validate('media', $media, fn () => true));
+    }
+
+    public function test_empty_list_stays_a_list(): void
+    {
+        self::assertSame([], $this->v($this->page([])));
+    }
+
+    public function test_nested_object_with_optional_properties_accepts_empty(): void
+    {
+        $r = SchemaRegistry::fromArray(['types' => ['settings' => ['kind' => 'singleton',
+            'fields' => ['meta' => ['type' => 'object', 'fields' => ['a' => ['type' => 'string']]]], 'required' => ['meta']]]]);
+        self::assertSame([], (new ContentValidator($r))->validate('settings', ['meta' => []], fn () => true));
+    }
 }
