@@ -1,0 +1,24 @@
+{
+    "name": "chat-cms/chat-cms",
+    "type": "project",
+    "require": {
+        "php": "^8.3",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "twig/twig": "^3.31",
+        "league/commonmark": "^2.10",
+        "opis/json-schema": "^2.6"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12"
+    },
+    "config": {
+        "vendor-dir": "app/vendor"
+    },
+    "autoload": {
+        "psr-4": { "ChatCms\\": "app/src/" }
+    },
+    "autoload-dev": {
+        "psr-4": { "ChatCms\\Tests\\": "tests/" }
+    }
+}

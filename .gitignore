@@ -1,1 +1,7 @@
 /.superpowers/
+/data/
+/public_html/releases/
+/public_html/media/
+/app/config.php
+/app/vendor/
+/.phpunit.result.cache
