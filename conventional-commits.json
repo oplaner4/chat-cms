@@ -1,0 +1,12 @@
+{
+    "typeCase": "lower",
+    "types": ["build", "chore", "ci", "docs", "perf", "refactor", "revert", "style", "test"],
+    "scopeCase": "kebab",
+    "scopeRequired": false,
+    "scopes": [],
+    "descriptionCase": null,
+    "descriptionEndMark": "",
+    "bodyRequired": false,
+    "bodyWrapWidth": null,
+    "requiredFooters": []
+}

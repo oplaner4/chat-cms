@@ -1,0 +1,22 @@
+{
+    "config": {
+        "bootstrap": "app/vendor/autoload.php",
+        "run": {
+            "mode": "docker",
+            "exec": "docker compose run --rm -T dev",
+            "path": "app/vendor/bin/captainhook",
+            "git": "/repo/.git"
+        }
+    },
+    "commit-msg": {
+        "enabled": true,
+        "actions": [
+            {
+                "action": "\\Ramsey\\CaptainHook\\ValidateConventionalCommit",
+                "options": {
+                    "configFile": "conventional-commits.json"
+                }
+            }
+        ]
+    }
+}

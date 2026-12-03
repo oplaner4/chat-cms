@@ -14,7 +14,9 @@
         "php-http/discovery": "^1.21"
     },
     "require-dev": {
-        "phpunit/phpunit": "^12"
+        "phpunit/phpunit": "^12",
+        "captainhook/captainhook": "^5.29",
+        "ramsey/conventional-commits": "^1.7"
     },
     "config": {
         "vendor-dir": "app/vendor"
