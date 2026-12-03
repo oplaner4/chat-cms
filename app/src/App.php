@@ -6,6 +6,9 @@ namespace ChatCms;
 
 use ChatCms\Draft\DraftService;
 use ChatCms\Install\Installer;
+use ChatCms\Auth\AuthApp;
+use ChatCms\Auth\OAuthTokenValidator;
+use ChatCms\Mcp\Auth\CompositeTokenValidator;
 use ChatCms\Mcp\Auth\DevTokenValidator;
 use ChatCms\Mcp\McpEndpoint;
 use ChatCms\Release\LiveSwitch;
@@ -63,9 +66,29 @@ final class App
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock);
     }
 
-    /** The /mcp endpoint for one request. Development tokens count only when $devAuth (CHATCMS_DEV_AUTH=1). */
+    /**
+     * The /mcp endpoint for one request. Development tokens count only when $devAuth (CHATCMS_DEV_AUTH=1);
+     * OAuth access tokens only when sign-in is configured.
+     */
     public function mcp(bool $devAuth): McpEndpoint
     {
-        return new McpEndpoint($this, new DevTokenValidator($this->config, $devAuth));
+        $validators = [];
+        if ($devAuth) {
+            $validators[] = new DevTokenValidator($this->config, true);
+        }
+        if (($oauth = $this->oauthTokens($devAuth)) !== null) {
+            $validators[] = $oauth;
+        }
+        return new McpEndpoint($this, new CompositeTokenValidator(...$validators));
+    }
+
+    /** Null without a signin section: then no token was ever issued, and no key pair is generated for /mcp. */
+    private function oauthTokens(bool $devAuth): ?OAuthTokenValidator
+    {
+        if ($this->config->signin === null) {
+            return null;
+        }
+        $auth = AuthApp::boot($this, $devAuth);
+        return new OAuthTokenValidator($auth->server->publicKeyPath(), $auth->families, $auth->clients, $this->config, $this->clock);
     }
 }

@@ -33,7 +33,7 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface
 
     public function getNewToken(ClientEntityInterface $clientEntity, array $scopes, ?string $userIdentifier = null): AccessTokenEntityInterface
     {
-        $token = new AccessTokenEntity();
+        $token = new AccessTokenEntity($this->clock);
         $token->setClient($clientEntity);
         foreach ($scopes as $scope) {
             $token->addScope($scope);
