@@ -8,15 +8,22 @@ use Psr\Http\Message\ResponseInterface;
 
 final class SecurityHeaders
 {
-    public static function apply(ResponseInterface $r, ?string $formActionOrigin = null): ResponseInterface
+    /**
+     * @param string|list<string>|null $formActionOrigin origins a form on the page may reach, also through
+     *                                                   the redirect that answers its POST (Chrome checks those)
+     */
+    public static function apply(ResponseInterface $r, string|array|null $formActionOrigin = null): ResponseInterface
     {
-        $formAction = "'self'";
-        if ($formActionOrigin !== null) {
-            if (preg_match('#^https?://[A-Za-z0-9.\-\[\]:]+$#D', $formActionOrigin) !== 1) {
+        $sources = ["'self'"];
+        foreach ((array) $formActionOrigin as $origin) {
+            if (!is_string($origin) || preg_match('#^https?://[A-Za-z0-9.\-\[\]:]+$#D', $origin) !== 1) {
                 throw new \InvalidArgumentException('Invalid form-action origin');
             }
-            $formAction .= ' ' . $formActionOrigin;
+            if (!in_array($origin, $sources, true)) {
+                $sources[] = $origin;
+            }
         }
+        $formAction = implode(' ', $sources);
         return $r
             ->withHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action $formAction; frame-ancestors 'none'; base-uri 'none'")
             ->withHeader('X-Frame-Options', 'DENY')

@@ -23,8 +23,11 @@ final class Html
         ]);
     }
 
-    /** @param array<string, mixed> $context */
-    public function page(string $template, array $context, int $status = 200, ?string $formActionOrigin = null): ResponseInterface
+    /**
+     * @param array<string, mixed> $context
+     * @param string|list<string>|null $formActionOrigin see SecurityHeaders::apply()
+     */
+    public function page(string $template, array $context, int $status = 200, string|array|null $formActionOrigin = null): ResponseInterface
     {
         $f = new Psr17Factory();
         $r = $f->createResponse($status)

@@ -39,6 +39,7 @@ final class App
         public readonly AuditLog $audit,
         public readonly LiveSwitch $live,
         public readonly Installer $installer,
+        public readonly Clock $clock,
     ) {
     }
 
@@ -59,7 +60,7 @@ final class App
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);
         $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
         $installer = new Installer($draft, $releases, $manifests, $p, $clock);
-        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer);
+        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock);
     }
 
     /** The /mcp endpoint for one request. Development tokens count only when $devAuth (CHATCMS_DEV_AUTH=1). */

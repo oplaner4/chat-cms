@@ -36,6 +36,14 @@ final class HtmlTest extends TestCase
         $this->html()->page('denied.html.twig', ['title' => 'T', 'message' => 'M'], 403, "https://x.com; script-src *");
     }
 
+    public function test_several_form_action_origins(): void
+    {
+        $r = $this->html()->page('denied.html.twig', ['title' => 'T', 'message' => 'M'], 200, ['https://github.com', 'http://127.0.0.1:3000', 'https://github.com']);
+        self::assertStringContainsString("form-action 'self' https://github.com http://127.0.0.1:3000;", $r->getHeaderLine('Content-Security-Policy'));
+        $this->expectException(\InvalidArgumentException::class);
+        $this->html()->page('denied.html.twig', ['title' => 'T', 'message' => 'M'], 200, ['https://ok.example', 'https://x.com/path']);
+    }
+
     public function test_context_is_escaped_and_error_incident_optional(): void
     {
         $body = (string) $this->html()->page('error.html.twig', ['title' => '<b>x</b>', 'message' => '<script>1</script>'])->getBody();
