@@ -18,4 +18,10 @@ return [
     'users' => [
         // ['provider' => 'github', 'id' => 1234567, 'name' => 'alice', 'role' => 'publisher'],
     ],
+
+    // Development only: honoured only when the environment variable CHATCMS_DEV_AUTH=1.
+    // Static bearer tokens (at least 32 characters each) mapped to a user from 'users' above.
+    // 'dev_tokens' => [
+    //     'replace-with-a-long-random-string-of-32+chars' => ['provider' => 'github', 'id' => 1234567, 'client' => 'dev'],
+    // ],
 ];

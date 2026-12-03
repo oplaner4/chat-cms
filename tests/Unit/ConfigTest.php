@@ -58,4 +58,36 @@ final class ConfigTest extends TestCase
     {
         self::assertSame('http://localhost:8000', Config::fromFile($this->cfg(['base_url' => 'http://localhost:8000']))->baseUrl);
     }
+
+    public function test_dev_tokens_default_empty_and_validated(): void
+    {
+        self::assertSame([], Config::fromFile($this->cfg(['base_url' => 'http://localhost:8080']))->devTokens);
+        $t = str_repeat('a', 32);
+        $c = Config::fromFile($this->cfg(['base_url' => 'http://localhost:8080', 'dev_tokens' => [$t => ['provider' => 'github', 'id' => 7]]]));
+        self::assertSame(['provider' => 'github', 'id' => 7, 'client' => 'dev'], $c->devTokens[$t]);
+    }
+
+    public function test_short_dev_token_rejected_without_echoing_it(): void
+    {
+        try {
+            Config::fromFile($this->cfg(['base_url' => 'http://localhost:8080', 'dev_tokens' => ['short-secret' => ['provider' => 'github', 'id' => 7]]]));
+            self::fail();
+        } catch (SchemaError $e) {
+            self::assertStringContainsString('at least 32 characters', $e->getMessage());
+            self::assertStringNotContainsString('short-secret', $e->getMessage());
+        }
+    }
+
+    public function test_bad_dev_token_entry_rejected_without_echoing_it(): void
+    {
+        $t = 'tok-' . str_repeat('z', 40);
+        foreach ([['provider' => '', 'id' => 7], ['provider' => 'github', 'id' => ''], ['provider' => 'github', 'id' => 1.5], ['provider' => 'github', 'id' => 7, 'client' => 3], 'x'] as $v) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'http://localhost:8080', 'dev_tokens' => [$t => $v]]));
+                self::fail();
+            } catch (SchemaError $e) {
+                self::assertStringNotContainsString($t, $e->getMessage());
+            }
+        }
+    }
 }

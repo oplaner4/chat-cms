@@ -7,7 +7,10 @@
         "ext-mbstring": "*",
         "twig/twig": "^3.31",
         "league/commonmark": "^2.10",
-        "opis/json-schema": "^2.6"
+        "opis/json-schema": "^2.6",
+        "mcp/sdk": "^0.10",
+        "nyholm/psr7": "^1.8",
+        "laminas/laminas-httphandlerrunner": "^2.15"
     },
     "require-dev": {
         "phpunit/phpunit": "^12"

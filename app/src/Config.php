@@ -8,12 +8,16 @@ use ChatCms\Error\SchemaError;
 
 final readonly class Config
 {
-    /** @param list<array{provider:string,id:string|int,name:string,role:string}> $users */
+    /**
+     * @param list<array{provider:string,id:string|int,name:string,role:string}> $users
+     * @param array<string, array{provider:string, id:string|int, client:string}> $devTokens token => identity
+     */
     public function __construct(
         public string $baseUrl,
         public bool $allowSetup,
         public int $retention,
         public array $users,
+        public array $devTokens = [],
     ) {
     }
 
@@ -43,6 +47,38 @@ final readonly class Config
         if (!is_array($users)) {
             throw new SchemaError('Config: users must be a list');
         }
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, array_values($users));
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, array_values($users), self::devTokens($raw['dev_tokens'] ?? []));
+    }
+
+    /** @return array<string, array{provider:string, id:string|int, client:string}> */
+    private static function devTokens(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            throw new SchemaError('Config: dev_tokens must be an array of token => identity');
+        }
+        $out = [];
+        foreach ($raw as $token => $v) {
+            $token = (string) $token;
+            if (strlen($token) < 32) {
+                throw new SchemaError('Config: every dev_tokens key must be at least 32 characters');
+            }
+            if (!is_array($v)) {
+                throw new SchemaError('Config: every dev_tokens value must be an array with provider and id');
+            }
+            $provider = $v['provider'] ?? null;
+            if (!is_string($provider) || $provider === '') {
+                throw new SchemaError('Config: dev_tokens provider must be a non-empty string');
+            }
+            $id = $v['id'] ?? null;
+            if (!(is_int($id) || (is_string($id) && $id !== ''))) {
+                throw new SchemaError('Config: dev_tokens id must be an integer or a non-empty string');
+            }
+            $client = $v['client'] ?? 'dev';
+            if (!is_string($client)) {
+                throw new SchemaError('Config: dev_tokens client must be a string');
+            }
+            $out[$token] = ['provider' => $provider, 'id' => $id, 'client' => $client];
+        }
+        return $out;
     }
 }
