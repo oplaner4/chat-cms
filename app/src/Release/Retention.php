@@ -10,7 +10,7 @@ use ChatCms\Store\ManifestStore;
 
 final class Retention
 {
-    public function __construct(private Paths $p, private ManifestStore $m)
+    public function __construct(private Paths $p, private ManifestStore $m, private LiveSwitch $live)
     {
     }
 
@@ -20,16 +20,36 @@ final class Retention
         $keepCount = max(1, $keepCount);
         $ready = [];
         $status = [];
-        foreach ($this->m->releases() as $r) {
-            $status[$r->id] = $r->status;
+        $unreadable = [];
+        $files = glob($this->p->releases() . '/r_*.json') ?: [];
+        $nums = [];
+        foreach ($files as $f) {
+            $id = basename($f, '.json');
+            if (preg_match('/^r_\d{4,}$/D', $id) === 1) {
+                $nums[Ids::releaseNumber($id)] = $id;
+            }
+        }
+        ksort($nums);
+        foreach ($nums as $id) {
+            try {
+                $r = $this->m->release($id);
+            } catch (\Throwable) {
+                $unreadable[$id] = true;
+                continue;
+            }
+            if ($r === null) {
+                continue;
+            }
+            $status[$id] = $r->status;
             if ($r->status === 'ready') {
-                $ready[] = $r->id;
+                $ready[] = $id;
             }
         }
         $keep = array_flip(array_slice($ready, -$keepCount));
-        $current = $this->m->currentId();
-        if ($current !== null) {
-            $keep[$current] = true;
+        foreach ([$this->m->currentId(), $this->live->liveId()] as $protected) {
+            if ($protected !== null) {
+                $keep[$protected] = true;
+            }
         }
 
         $found = [];
@@ -43,11 +63,13 @@ final class Retention
 
         $deleted = [];
         foreach ($found as $id) {
-            if (isset($keep[$id]) || ($status[$id] ?? null) === 'rendering') {
+            if (isset($keep[$id]) || isset($unreadable[$id]) || ($status[$id] ?? null) === 'rendering') {
                 continue;
             }
             $this->removeTree($this->p->rendered($id));
-            $deleted[] = $id;
+            if (!file_exists($this->p->rendered($id)) && !is_link($this->p->rendered($id))) {
+                $deleted[] = $id;
+            }
         }
         return $deleted;
     }
@@ -63,6 +85,6 @@ final class Retention
                 $this->removeTree("$path/$f");
             }
         }
-        rmdir($path);
+        @rmdir($path);
     }
 }

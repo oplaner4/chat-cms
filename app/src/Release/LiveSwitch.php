@@ -100,14 +100,21 @@ final class LiveSwitch
         $dir = $this->releasesDir();
         $tmp = $dir . '/.current.tmp.' . bin2hex(random_bytes(6));
         try {
-            $ok = ($this->symlink)($id, $tmp) && is_link($tmp) && rename($tmp, $dir . '/current');
+            $made = ($this->symlink)($id, $tmp) && is_link($tmp);
         } catch (\Throwable) {
-            $ok = false;
+            $made = false;
         }
-        if (!$ok && is_link($tmp)) {
+        if (!$made) {
+            if (is_link($tmp)) {
+                @unlink($tmp);
+            }
+            return false;
+        }
+        if (!@rename($tmp, $dir . '/current')) {
             @unlink($tmp);
+            throw new \RuntimeException('Cannot switch ' . $dir . '/current');
         }
-        return $ok;
+        return true;
     }
 
     private function writeMode(): void

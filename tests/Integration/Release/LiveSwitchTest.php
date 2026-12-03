@@ -152,4 +152,22 @@ final class LiveSwitchTest extends TestCase
         $this->expectException(NotFound::class);
         $sw->repair();
     }
+
+    public function test_rename_failure_throws_and_keeps_symlink_mode(): void
+    {
+        $this->fakeRendered('r_0001');
+        $releases = $this->p->public . '/releases';
+        mkdir("$releases/current");
+        file_put_contents("$releases/current/f", 'x');
+        $sw = new LiveSwitch($this->p, $this->ms);
+        try {
+            $sw->point('r_0001');
+            self::fail('expected RuntimeException');
+        } catch (\RuntimeException) {
+        }
+        self::assertSame('symlink', $sw->mode());
+        self::assertFileDoesNotExist($this->p->data . '/live-mode');
+        self::assertSame([], glob("$releases/.current.tmp.*", GLOB_NOSORT));
+        self::assertFileExists("$releases/current/f");
+    }
 }

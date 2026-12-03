@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Release;
 
 use ChatCms\Paths;
+use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\Retention;
 use ChatCms\Store\Manifest;
 use ChatCms\Store\ManifestStore;
@@ -33,6 +34,11 @@ final class RetentionTest extends TestCase
         $this->site->destroy();
     }
 
+    private function retention(): Retention
+    {
+        return new Retention($this->p, $this->ms, new LiveSwitch($this->p, $this->ms));
+    }
+
     private function release(string $id, string $status): void
     {
         $m = new Manifest();
@@ -45,7 +51,7 @@ final class RetentionTest extends TestCase
 
     public function test_keeps_newest_and_current(): void
     {
-        self::assertSame(['r_0001', 'r_0003'], (new Retention($this->p, $this->ms))->prune(2));
+        self::assertSame(['r_0001', 'r_0003'], ($this->retention())->prune(2));
         foreach (['r_0002', 'r_0004', 'r_0005'] as $id) {
             self::assertDirectoryExists($this->p->rendered($id));
         }
@@ -55,7 +61,7 @@ final class RetentionTest extends TestCase
 
     public function test_keep_below_one_means_one(): void
     {
-        self::assertSame(['r_0001', 'r_0003', 'r_0004'], (new Retention($this->p, $this->ms))->prune(0));
+        self::assertSame(['r_0001', 'r_0003', 'r_0004'], ($this->retention())->prune(0));
         self::assertDirectoryExists($this->p->rendered('r_0005'));
     }
 
@@ -68,7 +74,7 @@ final class RetentionTest extends TestCase
         file_put_contents("$releases/.htaccess", 'x');
         mkdir("$releases/other");
         mkdir("$releases/r_abc");
-        $ids = (new Retention($this->p, $this->ms))->prune(5);
+        $ids = ($this->retention())->prune(5);
         self::assertSame(['r_0006'], $ids);
         self::assertDirectoryExists($this->p->rendered('r_0007'));
         self::assertTrue(is_link("$releases/current"));
@@ -83,7 +89,7 @@ final class RetentionTest extends TestCase
         mkdir($outside);
         file_put_contents("$outside/keep.txt", 'k');
         symlink($outside, $this->p->rendered('r_0001') . '/link');
-        (new Retention($this->p, $this->ms))->prune(1);
+        ($this->retention())->prune(1);
         self::assertDirectoryDoesNotExist($this->p->rendered('r_0001'));
         self::assertFileExists("$outside/keep.txt");
         unlink("$outside/keep.txt");
@@ -96,10 +102,40 @@ final class RetentionTest extends TestCase
         mkdir($outside);
         file_put_contents("$outside/keep.txt", 'k');
         symlink($outside, $this->p->public . '/releases/r_0099');
-        self::assertSame([], (new Retention($this->p, $this->ms))->prune(5));
+        self::assertSame([], ($this->retention())->prune(5));
         self::assertFileExists("$outside/keep.txt");
         unlink($this->p->public . '/releases/r_0099');
         unlink("$outside/keep.txt");
         rmdir($outside);
+    }
+
+    public function test_live_pointer_survives_when_current_json_disagrees(): void
+    {
+        symlink('r_0001', $this->p->public . '/releases/current');
+        $this->ms->setCurrentId('r_0005');
+        self::assertSame(['r_0002', 'r_0003', 'r_0004'], $this->retention()->prune(1));
+        self::assertDirectoryExists($this->p->rendered('r_0001'));
+    }
+
+    public function test_corrupt_manifest_keeps_folder_but_orphan_folder_deleted(): void
+    {
+        file_put_contents($this->p->releases() . '/r_0003.json', '{broken');
+        mkdir($this->p->rendered('r_0008'));
+        $ids = $this->retention()->prune(1);
+        self::assertSame(['r_0001', 'r_0004', 'r_0008'], $ids);
+        self::assertDirectoryExists($this->p->rendered('r_0003'));
+    }
+
+    public function test_reports_only_actually_removed(): void
+    {
+        $dir = $this->p->rendered('r_0001');
+        chmod($dir, 0555);
+        $ids = $this->retention()->prune(1);
+        chmod($dir, 0755);
+        if (posix_geteuid() === 0) {
+            self::markTestSkipped('root ignores permissions');
+        }
+        self::assertNotContains('r_0001', $ids);
+        self::assertDirectoryExists($dir);
     }
 }
