@@ -530,6 +530,58 @@ final class ReleaseServiceTest extends TestCase
         self::assertSame(['r_0001', 'r_0002'], array_map(static fn ($r) => $r['details']['release'], $this->audit->read(50, null, 'release.repair')));
     }
 
+    public function test_publish_recovers_when_the_current_release_folder_is_missing(): void
+    {
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->wipeRendered('r_0001');
+
+        $m = $this->rel->publish(Actors::publisher(), 'two', $this->rev());
+
+        self::assertSame('r_0002', $m->id);
+        self::assertSame('r_0002', $this->switch->liveId());
+        $rows = $this->audit->read(50, null, 'release.repair_failed');
+        self::assertCount(1, $rows);
+        self::assertSame('r_0001', $rows[0]['details']['release']);
+        self::assertIsString($rows[0]['details']['error']);
+    }
+
+    public function test_rollback_works_when_the_current_release_folder_is_missing(): void
+    {
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->put('page', 'home', $this->page('', 'Home 2', [['type' => 'text', 'body' => 'Two']]));
+        $this->rel->publish(Actors::publisher(), 'two', $this->rev());
+        $this->wipeRendered('r_0002');
+
+        $m = $this->rel->rollback(Actors::publisher(), 'r_0001');
+
+        self::assertSame('r_0001', $m->id);
+        self::assertSame('r_0001', $this->switch->liveId());
+        self::assertCount(1, $this->audit->read(50, null, 'release.repair_failed'));
+    }
+
+    public function test_rerender_works_when_the_current_release_folder_is_missing(): void
+    {
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->wipeRendered('r_0001');
+
+        $m = $this->rel->rerender(Actors::publisher());
+
+        self::assertSame('r_0002', $m->id);
+        self::assertSame('r_0002', $this->switch->liveId());
+        self::assertDirectoryExists($this->site->paths->rendered('r_0002'));
+        self::assertCount(1, $this->audit->read(50, null, 'release.repair_failed'));
+    }
+
+    private function wipeRendered(string $id): void
+    {
+        $dir = $this->site->paths->rendered($id);
+        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($it as $f) {
+            $f->isDir() && !$f->isLink() ? rmdir($f->getPathname()) : unlink($f->getPathname());
+        }
+        rmdir($dir);
+    }
+
     public function test_prune_failure_does_not_fail_the_publish(): void
     {
         $p = $this->site->paths;

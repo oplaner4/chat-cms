@@ -218,8 +218,13 @@ final class ReleaseService
     /** Caller holds the publish lock. current.json is the truth; a pointer left behind by a failed switch is re-pointed. */
     private function repairPointer(Actor $a): void
     {
-        if ($this->sw->repair()) {
-            $this->audit->append($a, 'release.repair', ['release' => $this->m->currentId()]);
+        try {
+            if ($this->sw->repair()) {
+                $this->audit->append($a, 'release.repair', ['release' => $this->m->currentId()]);
+            }
+        } catch (NotFound $e) {
+            // The live release's folder is gone: publish/rerender render a new one, rollback re-renders or uses its target.
+            $this->audit->append($a, 'release.repair_failed', ['release' => $this->m->currentId(), 'error' => $e->getMessage()]);
         }
     }
 
