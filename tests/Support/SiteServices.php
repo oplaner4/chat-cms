@@ -55,16 +55,26 @@ final class SiteServices
         $this->retention = new Retention($p, $this->manifests, $this->switch);
     }
 
-    public function releases(int $keep = 20): ReleaseService
+    /** Optional collaborators replace the real ones (e.g. a failing pointer switch or renderer). */
+    public function releases(int $keep = 20, ?LiveSwitch $switch = null, ?Retention $retention = null, ?Renderer $renderer = null): ReleaseService
     {
+        $switch ??= $this->switch;
         return new ReleaseService(
-            $this->site->paths, $this->manifests, $this->draft, $this->renderer, $this->switch, $this->retention,
+            $this->site->paths, $this->manifests, $this->draft, $renderer ?? $this->renderer, $switch,
+            $retention ?? new Retention($this->site->paths, $this->manifests, $switch),
             $this->writeLock, $this->publishLock, $this->audit, $this->clock, $keep,
         );
     }
 
-    public function preview(): PreviewService
+    /** A renderer with the real routes plus the given extra providers. */
+    public function rendererWith(\ChatCms\Render\RouteProvider ...$extra): Renderer
     {
-        return new PreviewService($this->site->paths, $this->manifests, $this->renderer, $this->writeLock);
+        return new Renderer($this->site->paths, $this->schema, $this->validator, $this->entries, new TwigFactory($this->site->paths), [new PageRoutes(), new FixedRoutes(), ...$extra], 'https://example.com');
     }
+
+    public function preview(?Renderer $renderer = null): PreviewService
+    {
+        return new PreviewService($this->site->paths, $this->manifests, $renderer ?? $this->renderer, $this->writeLock);
+    }
+
 }

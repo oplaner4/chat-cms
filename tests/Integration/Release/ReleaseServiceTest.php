@@ -16,6 +16,11 @@ use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\ReleaseService;
+use ChatCms\Release\Retention;
+use ChatCms\Render\ContentSnapshot;
+use ChatCms\Render\RenderMode;
+use ChatCms\Render\Route;
+use ChatCms\Render\RouteProvider;
 use ChatCms\Role;
 use ChatCms\Store\AuditLog;
 use ChatCms\Store\EntryStore;
@@ -248,11 +253,13 @@ final class ReleaseServiceTest extends TestCase
         } catch (DraftHasChanges $e) {
             self::assertSame('page/wip', $e->changes[0]->key);
             self::assertSame('eve', $e->changes[0]->byName);
+            self::assertSame($this->rev(), $e->revision);
+            $confirmed = $e->revision;
         }
         self::assertSame('r_0002', $this->switch->liveId());
         self::assertNotNull($this->manifests->draft()->version('page', 'wip'));
 
-        $this->rel->rollback(Actors::publisher(), 'r_0001', discardDraft: true);
+        $this->rel->rollback(Actors::publisher(), 'r_0001', discardDraft: true, draftRevision: $confirmed);
         self::assertSame('r_0001', $this->switch->liveId());
         self::assertNull($this->manifests->draft()->version('page', 'wip'));
         self::assertSame([1], $this->entries->versions('page', 'wip'));
@@ -423,6 +430,209 @@ final class ReleaseServiceTest extends TestCase
         self::assertDirectoryExists($this->site->paths->rendered('r_0002'));
         self::assertDirectoryExists($this->site->paths->rendered('r_0003'));
         self::assertSame('ready', $this->manifests->release('r_0001')->status);
+    }
+
+    public function test_discarding_needs_the_confirmed_draft_revision(): void
+    {
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->put('page', 'home', $this->page('', 'Home 2', [['type' => 'text', 'body' => 'Two']]));
+        $this->rel->publish(Actors::publisher(), 'two', $this->rev());
+        $this->draft->save(Actors::editor('eve'), 'page', 'wip', $this->page('wip', 'WIP', []), null);
+
+        try {
+            $this->rel->rollback(Actors::publisher(), 'r_0001', discardDraft: true);
+            self::fail('expected ValidationFailed');
+        } catch (ValidationFailed $e) {
+            self::assertSame('/draftRevision', $e->errors[0]->path);
+            self::assertSame('is required when discarding changes', $e->errors[0]->message);
+        }
+        self::assertSame('r_0002', $this->switch->liveId());
+        self::assertNotNull($this->manifests->draft()->version('page', 'wip'));
+    }
+
+    public function test_edit_after_refusal_makes_the_confirmation_stale(): void
+    {
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->put('page', 'home', $this->page('', 'Home 2', [['type' => 'text', 'body' => 'Two']]));
+        $this->rel->publish(Actors::publisher(), 'two', $this->rev());
+        $this->draft->save(Actors::editor('eve'), 'page', 'wip', $this->page('wip', 'WIP', []), null);
+        try {
+            $this->rel->rollback(Actors::publisher(), 'r_0001');
+            self::fail('expected DraftHasChanges');
+        } catch (DraftHasChanges $e) {
+            $confirmed = $e->revision;
+        }
+        $this->draft->save(Actors::editor('zoe'), 'page', 'late', $this->page('late', 'Late', []), null);
+
+        try {
+            $this->rel->rollback(Actors::publisher(), 'r_0001', discardDraft: true, draftRevision: $confirmed);
+            self::fail('expected StaleDraft');
+        } catch (StaleDraft $e) {
+            self::assertSame($this->rev(), $e->currentRevision);
+            self::assertSame(['page/late'], array_map(static fn ($c) => $c->key, $e->changesSince));
+            self::assertSame('zoe', $e->changesSince[0]->byName);
+        }
+        self::assertSame('r_0002', $this->switch->liveId());
+        self::assertNotNull($this->manifests->draft()->version('page', 'late'));
+
+        $this->rel->rollback(Actors::publisher(), 'r_0001', discardDraft: true, draftRevision: $this->rev());
+        self::assertSame('r_0001', $this->switch->liveId());
+        self::assertNull($this->manifests->draft()->version('page', 'late'));
+    }
+
+    public function test_publish_repairs_a_pointer_that_disagrees_with_current(): void
+    {
+        $armed = false;
+        $sw = $this->flakySwitch($armed);
+        $this->rel = $this->services()->releases(20, $sw);
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->failNextSwitch($armed, fn () => $this->rel->publish(Actors::publisher(), 'two', $this->rev()));
+        self::assertSame('r_0002', $this->manifests->currentId());
+        self::assertSame('r_0001', $sw->liveId());
+
+        // A publish that then fails to render still leaves the pointer repaired.
+        $this->draft->patch(Actors::editor(), 'page', 'home', [['op' => 'insert_block', 'index' => 0, 'block' => ['type' => 'cta', 'label' => 'x', 'href' => '/missing/']]], $this->draft->get('page', 'home')->version);
+        try {
+            $this->rel->publish(Actors::publisher(), 'three', $this->rev());
+            self::fail('expected RenderFailed');
+        } catch (RenderFailed) {
+        }
+        self::assertSame('r_0002', $sw->liveId());
+        self::assertSame('r_0002', $this->manifests->currentId());
+        $repairs = $this->audit->read(50, null, 'release.repair');
+        self::assertCount(1, $repairs);
+        self::assertSame(['release' => 'r_0002'], $repairs[0]['details']);
+    }
+
+    public function test_rollback_and_rerender_repair_a_pointer_that_disagrees_with_current(): void
+    {
+        $armed = false;
+        $sw = $this->flakySwitch($armed);
+        $this->rel = $this->services()->releases(20, $sw);
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->failNextSwitch($armed, fn () => $this->rel->publish(Actors::publisher(), 'two', $this->rev()));
+
+        try {
+            $this->rel->rollback(Actors::publisher(), 'r_0099');
+            self::fail('expected NotFound');
+        } catch (NotFound) {
+        }
+        self::assertSame('r_0002', $sw->liveId());
+        self::assertSame(['release' => 'r_0002'], $this->audit->read(1)[0]['details']);
+        self::assertSame('release.repair', $this->audit->read(1)[0]['action']);
+
+        $this->failNextSwitch($armed, fn () => $this->rel->rollback(Actors::publisher(), 'r_0001'));
+        self::assertSame('r_0001', $this->manifests->currentId());
+        self::assertSame('r_0002', $sw->liveId());
+        $this->rel->rerender(Actors::publisher());
+        self::assertSame('r_0003', $sw->liveId());
+        self::assertSame('r_0003', $this->manifests->currentId());
+        self::assertSame(['r_0001', 'r_0002'], array_map(static fn ($r) => $r['details']['release'], $this->audit->read(50, null, 'release.repair')));
+    }
+
+    public function test_prune_failure_does_not_fail_the_publish(): void
+    {
+        $p = $this->site->paths;
+        $failing = new class ($p, $this->manifests, $this->switch) extends Retention {
+            public function prune(int $keepCount): array
+            {
+                throw new \RuntimeException('disk on fire');
+            }
+        };
+        $this->rel = $this->services()->releases(1, null, $failing);
+
+        $m = $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+
+        self::assertSame('r_0001', $m->id);
+        self::assertSame('ready', $this->manifests->release('r_0001')->status);
+        self::assertSame('r_0001', $this->switch->liveId());
+        $rows = $this->audit->read(2);
+        self::assertSame('release.prune_failed', $rows[0]['action']);
+        self::assertSame(['release' => 'r_0001', 'error' => 'disk on fire'], $rows[0]['details']);
+        self::assertSame('release.publish', $rows[1]['action']);
+    }
+
+    public function test_failure_handler_errors_do_not_hide_the_render_failure(): void
+    {
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $releases = $this->site->paths->releases();
+        // Renders a broken route and makes the release manifests unwritable, so saving the 'failed' status throws.
+        $sabotage = new class ($releases) implements RouteProvider {
+            public function __construct(private string $dir)
+            {
+            }
+
+            public function routes(ContentSnapshot $c, \Twig\Environment $twig, RenderMode $mode, string $baseUrl): iterable
+            {
+                chmod($this->dir, 0555);
+                yield new Route('broken.html', static fn (): string => throw new \Twig\Error\RuntimeError('boom'));
+            }
+        };
+        $this->rel = $this->services()->releases(20, null, null, $this->services()->rendererWith($sabotage));
+        try {
+            $this->rel->publish(Actors::publisher(), 'two', $this->rev());
+            self::fail('expected RenderFailed');
+        } catch (RenderFailed $e) {
+            self::assertStringContainsString('boom', implode("\n", $e->problems));
+        } finally {
+            chmod($releases, 0775);
+        }
+        self::assertSame('r_0001', $this->switch->liveId());
+        self::assertSame('rendering', $this->manifests->release('r_0002')->status);
+        self::assertSame('release.failed', $this->audit->read(1)[0]['action']);
+    }
+
+    public function test_failed_rollback_to_pruned_release_leaves_no_folder_behind(): void
+    {
+        $this->rel = $this->services()->releases(1);
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->put('page', 'home', $this->page('', 'Home 2', [['type' => 'text', 'body' => 'Two']]));
+        $this->rel->publish(Actors::publisher(), 'two', $this->rev());
+        $releasesDir = $this->site->paths->public . '/releases';
+        // A temp folder left by an earlier crashed rollback is never trusted and gets cleaned up.
+        mkdir("$releasesDir/.r_0001.tmp.0123456789ab");
+        file_put_contents("$releasesDir/.r_0001.tmp.0123456789ab/index.html", 'half');
+        $this->site->writeTemplate('blocks/text.html.twig', '<section class="text">{{ no_such_variable.x }}</section>');
+
+        try {
+            $this->rel->rollback(Actors::publisher(), 'r_0001');
+            self::fail('expected RenderFailed');
+        } catch (RenderFailed) {
+        }
+        self::assertDirectoryDoesNotExist($this->site->paths->rendered('r_0001'));
+        self::assertSame([], glob("$releasesDir/.r_*", GLOB_NOSORT) ?: []);
+        self::assertSame('r_0002', $this->switch->liveId());
+    }
+
+    /** A switch whose symlink rename fails once when armed, after current.json was written; the old pointer is kept. */
+    private function flakySwitch(bool &$armed): LiveSwitch
+    {
+        $dir = $this->site->paths->public . '/releases';
+        return new LiveSwitch($this->site->paths, $this->manifests, static function (string $target, string $link) use (&$armed, $dir): bool {
+            if ($armed) {
+                $armed = false;
+                rename("$dir/current", "$dir/current.kept");
+                mkdir("$dir/current");
+                touch("$dir/current/blocker");
+            }
+            return symlink($target, $link);
+        });
+    }
+
+    /** Runs $f with the switch armed, expects the pointer switch to fail, then restores the old pointer. */
+    private function failNextSwitch(bool &$armed, \Closure $f): void
+    {
+        $dir = $this->site->paths->public . '/releases';
+        $armed = true;
+        try {
+            $f();
+            self::fail('expected the pointer switch to fail');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Cannot switch', $e->getMessage());
+        }
+        unlink("$dir/current/blocker");
+        rmdir("$dir/current");
+        rename("$dir/current.kept", "$dir/current");
     }
 
     private function services(): SiteServices

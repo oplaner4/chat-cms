@@ -8,7 +8,8 @@ use ChatCms\Ids;
 use ChatCms\Paths;
 use ChatCms\Store\ManifestStore;
 
-final class Retention
+/** Not final so tests can substitute a failing prune. */
+class Retention
 {
     public function __construct(private Paths $p, private ManifestStore $m, private LiveSwitch $live)
     {

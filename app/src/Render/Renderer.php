@@ -129,13 +129,20 @@ final class Renderer
         return false;
     }
 
-    /** Only {preview} itself or {public}/releases/r_NNNN, with no symlink in the last two levels. */
+    /**
+     * Only {preview}, its temp sibling {data}/preview.tmp.{12 hex}, {public}/releases/r_NNNN or its temp sibling
+     * {public}/releases/.r_NNNN.tmp.{12 hex}, with no symlink in the last two levels.
+     */
     private function guardOutDir(string $dir): void
     {
         $releases = $this->paths->public . '/releases';
+        $data = $this->paths->data;
         if ($dir === $this->paths->preview()) {
             $parent = dirname($dir);
-        } elseif (dirname($dir) === $releases && preg_match('/^r_[0-9]{4,}$/D', basename($dir)) === 1) {
+        } elseif (dirname($dir) === $data && dirname($this->paths->preview()) === $data
+            && preg_match('/^preview\.tmp\.[0-9a-f]{12}$/D', basename($dir)) === 1) {
+            $parent = $data;
+        } elseif (dirname($dir) === $releases && preg_match('/^(r_[0-9]{4,}|\.r_[0-9]{4,}\.tmp\.[0-9a-f]{12})$/D', basename($dir)) === 1) {
             $parent = $releases;
         } else {
             throw new \LogicException("Refusing to render into $dir");

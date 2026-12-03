@@ -8,12 +8,14 @@ use ChatCms\Actor;
 use ChatCms\Clock;
 use ChatCms\Error\Conflict;
 use ChatCms\Error\Forbidden;
+use ChatCms\Error\InvalidId;
+use ChatCms\Error\NotAllowed;
 use ChatCms\Error\NotFound;
 use ChatCms\Error\SlugTaken;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Ids;
-use ChatCms\Role;
 use ChatCms\Schema\ContentValidator;
+use ChatCms\Schema\FieldError;
 use ChatCms\Schema\Kind;
 use ChatCms\Schema\SchemaRegistry;
 use ChatCms\Schema\TypeDef;
@@ -27,6 +29,8 @@ use ChatCms\Store\WriteLock;
 
 final class DraftService
 {
+    private const MEDIA_NOT_ALLOWED = 'media is changed through uploads, not entry tools';
+
     public function __construct(
         private SchemaRegistry $schema,
         private ContentValidator $validator,
@@ -73,8 +77,11 @@ final class DraftService
         $this->lock->run(function () use ($a, $type, $id, $baseVersion): void {
             $def = $this->schema->type($type);
             $this->requireRole($a, $def);
+            if ($def->kind === Kind::Media) {
+                throw new NotAllowed(self::MEDIA_NOT_ALLOWED);
+            }
             if ($def->kind !== Kind::Page) {
-                throw new Forbidden(Role::Publisher);
+                throw new NotAllowed('singletons cannot be deleted');
             }
             Ids::entryId($id);
             $draft = $this->manifests->draft();
@@ -191,7 +198,7 @@ final class DraftService
         $def = $this->schema->type($type);
         $this->requireRole($a, $def);
         if ($def->kind === Kind::Media) {
-            throw new Forbidden(Role::Publisher);
+            throw new NotAllowed(self::MEDIA_NOT_ALLOWED);
         }
         if ($def->kind === Kind::Singleton) {
             if ($id !== $type) {
@@ -208,7 +215,7 @@ final class DraftService
             throw $this->conflict($type, $id, $current);
         }
         if ($current === null && $baseVersion !== null) {
-            throw new Conflict(0, '', '');
+            throw new NotFound("{$key} (not in the draft; create it without baseVersion)");
         }
 
         $errors = $this->validator->validate($type, $data, $this->mediaExists(...));
@@ -219,7 +226,7 @@ final class DraftService
         $slug = null;
         $oldSlug = null;
         if ($def->kind === Kind::Page) {
-            $slug = Ids::slug((string) ($data['slug'] ?? ''));
+            $slug = self::validSlug((string) ($data['slug'] ?? ''));
             foreach ($draft->entries as $other => $ov) {
                 $other = (string) $other;
                 if ($other === $key) {
@@ -255,6 +262,20 @@ final class DraftService
         }
         $this->audit->append($a, $action, $details + $extra);
         return $version;
+    }
+
+    /** Ids::slug, reported as a field error. */
+    private static function validSlug(string $slug): string
+    {
+        try {
+            return Ids::slug($slug);
+        } catch (InvalidId) {
+            $first = explode('/', $slug)[0];
+            $msg = in_array($first, Ids::RESERVED, true)
+                ? "is reserved (cannot start with $first)"
+                : 'must be lowercase letters, digits and hyphens, separated by /';
+            throw new ValidationFailed([new FieldError('/slug', $msg)]);
+        }
     }
 
     private function requireRole(Actor $a, TypeDef $def): void

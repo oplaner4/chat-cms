@@ -66,6 +66,65 @@ final class PreviewServiceTest extends TestCase
         self::assertFileDoesNotExist($this->site->paths->preview() . '/index.html');
     }
 
+    public function test_sequential_previews_leave_one_folder_with_the_latest_draft(): void
+    {
+        $this->preview->render();
+        $this->put('page', 'about', $this->page('about', 'About', [['type' => 'text', 'body' => 'Second take']]));
+        $r = $this->preview->render();
+
+        self::assertSame($this->rev(), $r->revision);
+        self::assertSame(['preview'], $this->previewDirs());
+        self::assertStringContainsString('Second take', file_get_contents($this->site->paths->preview() . '/about/index.html'));
+    }
+
+    public function test_failed_preview_keeps_the_previous_one(): void
+    {
+        $this->preview->render();
+        $before = file_get_contents($this->site->paths->preview() . '/index.html');
+        $this->s->draft->patch(Actors::editor(), 'page', 'home', [['op' => 'insert_block', 'index' => 0, 'block' => ['type' => 'cta', 'label' => 'x', 'href' => '/missing/']]], $this->s->draft->get('page', 'home')->version);
+        try {
+            $this->preview->render();
+            self::fail('expected RenderFailed');
+        } catch (RenderFailed) {
+        }
+        self::assertSame($before, file_get_contents($this->site->paths->preview() . '/index.html'));
+        self::assertFileExists($this->site->paths->preview() . '/about/index.html');
+        self::assertSame(['preview'], $this->previewDirs());
+    }
+
+    public function test_stale_temp_folders_from_a_crashed_preview_are_removed(): void
+    {
+        $stale = $this->site->paths->data . '/preview.tmp.0123456789ab';
+        mkdir($stale);
+        file_put_contents("$stale/index.html", 'half');
+        $this->preview->render();
+        self::assertSame(['preview'], $this->previewDirs());
+    }
+
+    public function test_preview_waits_for_a_preview_running_elsewhere(): void
+    {
+        $lock = $this->site->paths->locks() . '/preview.lock';
+        if (!is_dir(dirname($lock))) {
+            mkdir(dirname($lock), 0777, true);
+        }
+        $code = '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); echo "locked\n"; usleep(800000); flock($h, LOCK_UN);';
+        $proc = proc_open([PHP_BINARY, '-r', $code, $lock], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($proc);
+        self::assertSame("locked\n", fgets($pipes[1]));
+        $t = microtime(true);
+        $this->preview->render();
+        $waited = microtime(true) - $t;
+        fclose($pipes[1]);
+        proc_close($proc);
+        self::assertGreaterThan(0.5, $waited);
+    }
+
+    /** @return list<string> entries of {data} whose name starts with 'preview' */
+    private function previewDirs(): array
+    {
+        return array_values(array_filter(scandir($this->site->paths->data) ?: [], static fn (string $f): bool => str_starts_with($f, 'preview')));
+    }
+
     private function rev(): int
     {
         return $this->s->draft->changes()->revision;

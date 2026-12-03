@@ -7,6 +7,7 @@ namespace ChatCms\Install;
 use ChatCms\Actor;
 use ChatCms\Clock;
 use ChatCms\Draft\DraftService;
+use ChatCms\Error\AlreadyInstalled;
 use ChatCms\Paths;
 use ChatCms\Release\ReleaseService;
 use ChatCms\Role;
@@ -37,12 +38,12 @@ final class Installer
 
     /**
      * Releases that are only 'failed' or 'rendering' (a first publish that died) do not block a retry.
-     * @throws \LogicException when the marker or any ready release exists
+     * @throws AlreadyInstalled when the marker or any ready release exists
      */
     public function install(): Manifest
     {
         if ($this->isInstalled() || $this->hasReadyRelease()) {
-            throw new \LogicException('Already installed');
+            throw new AlreadyInstalled();
         }
         foreach ([$this->p->data, $this->p->entries(), $this->p->releases(), $this->p->locks(), $this->p->cache(), $this->p->public . '/releases'] as $dir) {
             if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {

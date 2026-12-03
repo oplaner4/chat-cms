@@ -8,6 +8,7 @@ use ChatCms\App;
 use ChatCms\Config;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
+use ChatCms\Error\AlreadyInstalled;
 use PHPUnit\Framework\TestCase;
 
 final class InstallerTest extends TestCase
@@ -61,7 +62,7 @@ final class InstallerTest extends TestCase
         try {
             $this->app->installer->install();
             self::fail('Second install was not refused');
-        } catch (\LogicException $e) {
+        } catch (AlreadyInstalled $e) {
             self::assertSame('Already installed', $e->getMessage());
         }
         self::assertCount(1, $this->app->manifests->releases());
@@ -72,7 +73,7 @@ final class InstallerTest extends TestCase
     {
         $this->app->installer->install();
         unlink($this->site->paths->data . '/installed');
-        $this->expectException(\LogicException::class);
+        $this->expectException(AlreadyInstalled::class);
         $this->expectExceptionMessage('Already installed');
         $this->app->installer->install();
     }
@@ -108,7 +109,7 @@ final class InstallerTest extends TestCase
         $failed->id = 'r_0002';
         $failed->status = 'failed';
         $this->app->manifests->saveRelease($failed);
-        $this->expectException(\LogicException::class);
+        $this->expectException(AlreadyInstalled::class);
         $this->expectExceptionMessage('Already installed');
         $this->app->installer->install();
     }

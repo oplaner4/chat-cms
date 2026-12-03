@@ -49,7 +49,7 @@ function payloadLines(DomainError $e): array
         $e instanceof RenderFailed => array_map(static fn (string $p): string => "  $p", $e->problems),
         $e instanceof ValidationFailed => array_map(static fn (FieldError $f): string => '  ' . $field($f), $e->errors),
         $e instanceof StaleDraft => array_map($change, $e->changesSince),
-        $e instanceof DraftHasChanges => array_map($change, $e->changes),
+        $e instanceof DraftHasChanges => [...array_map($change, $e->changes), "  draft revision $e->revision"],
         default => [],
     };
 }
@@ -88,7 +88,7 @@ try {
             break;
     }
 } catch (\Throwable $e) {
-    // DomainError and LogicException are expected; anything else is reported the same way.
+    // DomainError is expected; anything else is reported the same way.
     $lines = ['Error: ' . $e->getMessage()];
     if ($e instanceof DomainError) {
         array_push($lines, ...payloadLines($e));

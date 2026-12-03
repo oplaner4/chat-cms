@@ -7,7 +7,7 @@ namespace ChatCms\Tests\Integration\Draft;
 use ChatCms\Draft\DraftService;
 use ChatCms\Error\Conflict;
 use ChatCms\Error\Forbidden;
-use ChatCms\Error\InvalidId;
+use ChatCms\Error\NotAllowed;
 use ChatCms\Error\NotFound;
 use ChatCms\Error\SlugTaken;
 use ChatCms\Error\UnknownType;
@@ -83,9 +83,10 @@ final class DraftServiceTest extends TestCase
         try {
             $this->svc->save(Actors::editor(), 'page', 'new', $this->page('new'), 1);
             self::fail();
-        } catch (Conflict $e) {
-            self::assertSame([0, '', ''], [$e->currentVersion, $e->by, $e->at]);
+        } catch (NotFound $e) {
+            self::assertSame('page/new (not in the draft; create it without baseVersion)', $e->what);
         }
+        self::assertSame([], $this->entries->versions('page', 'new'));
         $this->svc->save(Actors::editor('ann'), 'page', 'new', $this->page('new'), null);
         try {
             $this->svc->save(Actors::editor(), 'page', 'new', $this->page('new'), null);
@@ -117,8 +118,21 @@ final class DraftServiceTest extends TestCase
         } catch (SlugTaken $e) {
             self::assertSame('page/a', $e->byEntry);
         }
-        $this->expectException(InvalidId::class);
-        $this->svc->save(Actors::editor(), 'page', 'c', $this->page('media/x'), null);
+        foreach ([
+            'media/x' => 'is reserved (cannot start with media)',
+            '_preview' => 'is reserved (cannot start with _preview)',
+            'About Us' => 'must be lowercase letters, digits and hyphens, separated by /',
+            'a//b' => 'must be lowercase letters, digits and hyphens, separated by /',
+        ] as $slug => $msg) {
+            try {
+                $this->svc->save(Actors::editor(), 'page', 'c', $this->page($slug), null);
+                self::fail("accepted $slug");
+            } catch (ValidationFailed $e) {
+                self::assertSame('/slug', $e->errors[0]->path);
+                self::assertSame($msg, $e->errors[0]->message);
+            }
+        }
+        self::assertSame([], $this->entries->versions('page', 'c'));
     }
 
     public function test_write_role_is_enforced(): void
@@ -141,14 +155,30 @@ final class DraftServiceTest extends TestCase
     public function test_singletons_cannot_be_deleted(): void
     {
         $this->svc->save(Actors::editor(), 'settings', 'settings', ['siteName' => 'S'], null);
-        $this->expectException(Forbidden::class);
-        $this->svc->delete(Actors::publisher(), 'settings', 'settings', 1);
+        try {
+            $this->svc->delete(Actors::publisher(), 'settings', 'settings', 1);
+            self::fail();
+        } catch (NotAllowed $e) {
+            self::assertSame('singletons cannot be deleted', $e->reason);
+        }
+        self::assertSame(1, $this->manifests->draft()->version('settings', 'settings'));
     }
 
-    public function test_media_entries_cannot_be_saved_here(): void
+    public function test_media_entries_cannot_be_changed_here(): void
     {
-        $this->expectException(Forbidden::class);
-        $this->svc->save(Actors::publisher(), 'media', 'm_0123456789ab', [], null);
+        $this->entries->append('media', 'm_0123456789ab', ['file' => 'x.png'], \ChatCms\Store\VersionMeta::from(Actors::publisher(), new FixedClock('2026-12-03T10:00:00Z'), null));
+        foreach ([
+            fn () => $this->svc->save(Actors::publisher(), 'media', 'm_0123456789ab', [], null),
+            fn () => $this->svc->delete(Actors::publisher(), 'media', 'm_0123456789ab', 1),
+            fn () => $this->svc->restore(Actors::publisher(), 'media', 'm_0123456789ab', 1),
+        ] as $f) {
+            try {
+                $f();
+                self::fail();
+            } catch (NotAllowed $e) {
+                self::assertSame('media is changed through uploads, not entry tools', $e->reason);
+            }
+        }
     }
 
     public function test_unknown_type(): void

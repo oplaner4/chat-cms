@@ -345,6 +345,42 @@ final class RendererTest extends TestCase
         self::assertFileExists("$releases/r_0009/keep.html");
     }
 
+    public function test_accepts_exact_temp_siblings_for_preview_and_releases(): void
+    {
+        $preview = $this->site->paths->data . '/preview.tmp.0123456789ab';
+        $release = $this->site->paths->public . '/releases/.r_0007.tmp.abcdef012345';
+        foreach ([$preview, $release] as $dir) {
+            $this->renderer->render($this->manifest(), $dir, $dir === $preview ? RenderMode::Preview : RenderMode::Live);
+            self::assertFileExists("$dir/index.html");
+        }
+    }
+
+    public function test_refuses_temp_siblings_with_wrong_shape_or_symlinks(): void
+    {
+        $data = $this->site->paths->data;
+        $releases = $this->site->paths->public . '/releases';
+        mkdir($releases, 0777, true);
+        $elsewhere = "$data/elsewhere";
+        mkdir($elsewhere, 0777, true);
+        symlink($elsewhere, "$data/preview.tmp.aaaaaaaaaaaa");
+        $bad = [
+            "$data/preview.tmp.0123", "$data/preview.tmp.0123456789AB", "$data/preview.tmp.0123456789abc", "$data/xpreview.tmp.0123456789ab",
+            "$data/sub/preview.tmp.0123456789ab", "$releases/preview.tmp.0123456789ab", "$data/.r_0001.tmp.0123456789ab",
+            "$releases/.r_01.tmp.0123456789ab", "$releases/r_0001.tmp.0123456789ab", "$releases/.r_0001.tmp.0123456789ab/x",
+        ];
+        foreach ([...$bad, "$data/preview.tmp.aaaaaaaaaaaa"] as $dir) {
+            try {
+                $this->renderer->render($this->manifest(), $dir, RenderMode::Preview);
+                self::fail("accepted $dir");
+            } catch (\LogicException) {
+            }
+        }
+        foreach ($bad as $dir) {
+            self::assertFileDoesNotExist($dir);
+        }
+        self::assertSame([], array_values(array_diff(scandir($elsewhere), ['.', '..'])));
+    }
+
     public function test_refuses_symlinked_releases_folder(): void
     {
         $elsewhere = $this->site->paths->data . '/elsewhere';

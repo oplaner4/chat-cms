@@ -60,6 +60,7 @@ final class ReleaseService
             throw new ValidationFailed([new FieldError('/note', 'is required')]);
         }
         return $this->pl->run(function () use ($a, $note, $draftRevision): Manifest {
+            $this->repairPointer($a);
             $this->sweepStale();
             $release = $this->wl->run(function () use ($a, $note, $draftRevision): Manifest {
                 $draft = $this->m->draft();
@@ -68,35 +69,34 @@ final class ReleaseService
                 }
                 return $this->createRelease($a, $note, $draft);
             });
-            $this->renderAndSwitch($a, $release);
-            $this->audit->append($a, 'release.publish', ['release' => $release->id, 'note' => $note, 'revision' => $release->revision]);
+            $this->renderAndSwitch($a, $release, 'release.publish', ['release' => $release->id, 'note' => $note, 'revision' => $release->revision]);
             return $release;
         });
     }
 
-    public function rollback(Actor $a, string $releaseId, bool $discardDraft = false): Manifest
+    /**
+     * Discarding a non-empty draft needs $draftRevision: the revision the user confirmed (from DraftHasChanges),
+     * which must still be the current one so edits saved after the confirmation are never discarded.
+     */
+    public function rollback(Actor $a, string $releaseId, bool $discardDraft = false, ?int $draftRevision = null): Manifest
     {
         $this->requirePublisher($a);
-        return $this->pl->run(function () use ($a, $releaseId, $discardDraft): Manifest {
+        return $this->pl->run(function () use ($a, $releaseId, $discardDraft, $draftRevision): Manifest {
+            $this->repairPointer($a);
             $target = $this->m->release($releaseId) ?? throw new NotFound("release $releaseId");
             if ($target->status !== 'ready') {
                 throw new NotRollbackable($releaseId, (string) $target->status);
             }
             // Fail fast before any rendering; checked again under the write lock below.
-            $this->refuseUnpublished($discardDraft);
+            $this->refuseUnpublished($discardDraft, $draftRevision);
 
             $dir = $this->p->rendered($releaseId);
             if (is_link($dir) || !is_dir($dir)) {
-                try {
-                    $this->r->render($target, $dir, RenderMode::Live);
-                } catch (\Throwable $e) {
-                    self::removeTree($dir);
-                    throw $e;
-                }
+                $this->renderPruned($target, $dir);
             }
 
-            $discarded = $this->wl->run(function () use ($target, $discardDraft): bool {
-                $changes = $this->refuseUnpublished($discardDraft);
+            $discarded = $this->wl->run(function () use ($target, $discardDraft, $draftRevision): bool {
+                $changes = $this->refuseUnpublished($discardDraft, $draftRevision);
                 $this->sw->point($target->id);
                 $draft = $this->m->draft();
                 $draft->entries = $target->entries;
@@ -115,14 +115,14 @@ final class ReleaseService
     {
         $this->requirePublisher($a);
         return $this->pl->run(function () use ($a): Manifest {
+            $this->repairPointer($a);
             $this->sweepStale();
             [$from, $release] = $this->wl->run(function () use ($a): array {
                 $liveId = $this->m->currentId() ?? throw new NotFound('live release');
                 $live = $this->m->release($liveId) ?? throw new NotFound("release $liveId");
                 return [$liveId, $this->createRelease($a, self::RERENDER_NOTE, $live)];
             });
-            $this->renderAndSwitch($a, $release);
-            $this->audit->append($a, 'release.rerender', ['release' => $release->id, 'from' => $from]);
+            $this->renderAndSwitch($a, $release, 'release.rerender', ['release' => $release->id, 'from' => $from]);
             return $release;
         });
     }
@@ -215,33 +215,99 @@ final class ReleaseService
         return $release;
     }
 
-    /** Renders a 'rendering' release, then marks it ready and makes it live; on failure marks it failed and rethrows. */
-    private function renderAndSwitch(Actor $a, Manifest $release): void
+    /** Caller holds the publish lock. current.json is the truth; a pointer left behind by a failed switch is re-pointed. */
+    private function repairPointer(Actor $a): void
+    {
+        if ($this->sw->repair()) {
+            $this->audit->append($a, 'release.repair', ['release' => $this->m->currentId()]);
+        }
+    }
+
+    /**
+     * Renders a 'rendering' release, then marks it ready, makes it live and records $action; on failure marks it
+     * failed and rethrows the original error. Pruning afterwards is best-effort: the release is already live.
+     * @param array<string, mixed> $details
+     */
+    private function renderAndSwitch(Actor $a, Manifest $release, string $action, array $details): void
     {
         $dir = $this->p->rendered($release->id);
         try {
             $this->r->render($release, $dir, RenderMode::Live);
         } catch (\Throwable $e) {
-            self::removeTree($dir);
-            $release->status = 'failed';
-            $this->m->saveRelease($release);
-            $this->audit->append($a, 'release.failed', ['release' => $release->id, 'error' => self::shortMessage($e)]);
+            self::quietly(static fn () => self::removeTree($dir));
+            self::quietly(function () use ($release): void {
+                $release->status = 'failed';
+                $this->m->saveRelease($release);
+            });
+            self::quietly(fn () => $this->audit->append($a, 'release.failed', ['release' => $release->id, 'error' => self::shortMessage($e)]));
             throw $e;
         }
         $release->status = 'ready';
         $this->m->saveRelease($release);
         $this->sw->point($release->id);
-        $this->ret->prune($this->retention);
+        $this->audit->append($a, $action, $details);
+        try {
+            $this->ret->prune($this->retention);
+        } catch (\Throwable $e) {
+            self::quietly(fn () => $this->audit->append($a, 'release.prune_failed', ['release' => $release->id, 'error' => self::shortMessage($e)]));
+        }
     }
 
-    /** @return list<Change> the draft's unpublished changes, which are allowed only when discarding */
-    private function refuseUnpublished(bool $discardDraft): array
+    /**
+     * Re-renders a pruned release into a dot-prefixed temp sibling and renames it into place, so a crash never
+     * leaves a half-written r_NNNN folder that a later rollback would trust. Caller holds the publish lock, so any
+     * temp folder already there is left over from a crash and is removed.
+     */
+    private function renderPruned(Manifest $target, string $dir): void
     {
-        $changes = $this->d->changes()->changes;
-        if ($changes !== [] && !$discardDraft) {
-            throw new DraftHasChanges($changes);
+        $parent = dirname($dir);
+        foreach (glob($parent . '/.r_*.tmp.*', GLOB_NOSORT) ?: [] as $stale) {
+            self::removeTree($stale);
         }
-        return $changes;
+        $tmp = $parent . '/.' . $target->id . '.tmp.' . bin2hex(random_bytes(6));
+        try {
+            $this->r->render($target, $tmp, RenderMode::Live);
+            if (is_link($dir)) {
+                @unlink($dir);
+            }
+            if (!@rename($tmp, $dir)) {
+                throw new \RuntimeException("Cannot move rendered release into $dir");
+            }
+        } catch (\Throwable $e) {
+            self::quietly(static fn () => self::removeTree($tmp));
+            throw $e;
+        }
+    }
+
+    /**
+     * @return list<Change> the draft's unpublished changes, which are allowed only when discarding at the
+     *     confirmed draft revision
+     */
+    private function refuseUnpublished(bool $discardDraft, ?int $draftRevision): array
+    {
+        $draft = $this->d->changes();
+        if ($draft->changes === []) {
+            return [];
+        }
+        if (!$discardDraft) {
+            throw new DraftHasChanges($draft->changes, $draft->revision);
+        }
+        if ($draftRevision === null) {
+            throw new ValidationFailed([new FieldError('/draftRevision', 'is required when discarding changes')]);
+        }
+        if ($draftRevision !== $draft->revision) {
+            throw new StaleDraft($draft->revision, $this->d->changes($draftRevision)->changes);
+        }
+        return $draft->changes;
+    }
+
+    /** Runs a cleanup step whose own failure must not replace the error being handled. */
+    private static function quietly(callable $step): void
+    {
+        try {
+            $step();
+        } catch (\Throwable) {
+        }
     }
 
     private function entryMeta(string $type, string $id, int $version): ?VersionMeta
