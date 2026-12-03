@@ -77,7 +77,8 @@ final class McpEndpoint
             middleware: [
                 new DnsRebindingProtectionMiddleware(allowedHosts: [(string) parse_url($base, PHP_URL_HOST)], responseFactory: $factory, streamFactory: $factory),
                 new ProtectedResourceMetadataMiddleware($metadata, $factory, $factory),
-                // Every request needs the one scope, site; a token without it gets 403 insufficient_scope.
+                // Safeguard: every request needs the scope site. Our validators already refuse a token without
+                // it (401), so the policy's 403 insufficient_scope is not expected in practice.
                 new AuthorizationMiddleware(new SdkValidatorAdapter($this->tokens), $metadata, new ScopePolicy(default: ['site']), responseFactory: $factory, streamFactory: $factory),
             ],
         );

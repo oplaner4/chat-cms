@@ -53,9 +53,12 @@ final class TokenFamiliesTest extends TestCase
         self::assertMatchesRegularExpression('/^f_[0-9a-f]{24}$/D', $f);
         self::assertTrue($this->families->isAccessTokenActive($jti));
         self::assertSame(
-            ['family_id' => $f, 'user_id' => 'github:7', 'client_id' => 'c_000000000000000000000001', 'resource' => 'https://cms.example.com/mcp'],
+            ['family_id' => $f, 'user_id' => 'github:7', 'client_id' => 'c_000000000000000000000001', 'resource' => 'https://cms.example.com/mcp', 'client_name' => null],
             $this->families->familyOfAccessToken($jti),
         );
+        $named = $this->families->start('github:7', 'c_000000000000000000000002', 'https://cms.example.com/mcp', 'Claude');
+        $this->families->addAccessToken($named, 'jti-named', $this->now() + 3600);
+        self::assertSame('Claude', $this->families->familyOfAccessToken('jti-named')['client_name']);
         self::assertFalse($this->families->isAccessTokenActive('nope'));
         self::assertNull($this->families->familyOfAccessToken('nope'));
     }

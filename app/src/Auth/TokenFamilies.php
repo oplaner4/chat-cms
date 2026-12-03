@@ -12,7 +12,7 @@ use ChatCms\Store\AuditLog;
  * family started at the code exchange. Revoking a family kills all of them at once.
  *
  * AuthStore kinds:
- *   oauth_families  family id  {family_id, user_id, client_id, resource, revoked_at|null, reason|null, created_at}
+ *   oauth_families  family id  {family_id, user_id, client_id, client_name|null, resource, revoked_at|null, reason|null, created_at}
  *   oauth_access    jti        {family_id, expires_at}
  *   oauth_refresh   refresh id {family_id, expires_at, rotated_at|null}
  *
@@ -28,14 +28,18 @@ final class TokenFamilies
     {
     }
 
-    /** @return string family id f_ + 24 hex */
-    public function start(string $userId, string $clientId, string $resource): string
+    /**
+     * @param string|null $clientName the client's name at sign-in, kept so /mcp never has to look the client up
+     * @return string family id f_ + 24 hex
+     */
+    public function start(string $userId, string $clientId, string $resource, ?string $clientName = null): string
     {
         $id = 'f_' . bin2hex(random_bytes(12));
         $this->s->put('oauth_families', $id, [
             'family_id' => $id,
             'user_id' => $userId,
             'client_id' => $clientId,
+            'client_name' => $clientName,
             'resource' => $resource,
             'revoked_at' => null,
             'reason' => null,
@@ -110,7 +114,7 @@ final class TokenFamilies
         return $family !== null && $family['revoked_at'] === null;
     }
 
-    /** @return array{family_id:string, user_id:string, client_id:string, resource:string}|null */
+    /** @return array{family_id:string, user_id:string, client_id:string, resource:string, client_name:?string}|null */
     public function familyOfAccessToken(string $jti): ?array
     {
         $rec = $this->s->get('oauth_access', $jti);
@@ -123,6 +127,7 @@ final class TokenFamilies
             'user_id' => $family['user_id'],
             'client_id' => $family['client_id'],
             'resource' => $family['resource'],
+            'client_name' => is_string($family['client_name'] ?? null) ? $family['client_name'] : null,
         ];
     }
 

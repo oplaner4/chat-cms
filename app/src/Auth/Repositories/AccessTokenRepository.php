@@ -62,7 +62,7 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface
             if ($code['client_id'] !== $clientId || $code['user_id'] !== $userId) {
                 throw new \LogicException('Auth code record does not match the token being issued');
             }
-            $familyId = $this->families->start($userId, $clientId, $code['resource']);
+            $familyId = $this->families->start($userId, $clientId, $code['resource'], $accessTokenEntity->getClient()->getName());
             $this->store->updateExisting('oauth_codes', $this->context->codeId, static function (array $r) use ($familyId): array {
                 $r['family_id'] = $familyId;
                 return $r;

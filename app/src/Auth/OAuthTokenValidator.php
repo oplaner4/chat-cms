@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace ChatCms\Auth;
 
-use ChatCms\Auth\Clients\ClientRegistry;
 use ChatCms\Clock;
 use ChatCms\Config;
 use ChatCms\Mcp\Auth\TokenValidator;
@@ -22,16 +21,20 @@ use Psr\Clock\ClockInterface;
  * Accepts the access tokens our authorization server issues: an RS256 JWT signed with our key, within
  * exp/nbf (no leeway), carrying the site scope, whose jti is still active and whose family was granted
  * for this site's /mcp to the same person (sub) and client (aud). Any doubt → null. The token is never logged.
+ * The client name comes from the token family, never from a client lookup.
  */
 final class OAuthTokenValidator implements TokenValidator
 {
     private const MAX_LENGTH = 8192;
     private const SHAPE = '/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D';
 
+    /**
+     * @param \Closure(): string $publicKeyPath resolved on use: a key failure only fails OAuth tokens,
+     *                                          not dev tokens or the 401 challenge
+     */
     public function __construct(
-        private readonly string $publicKeyPath,
+        private readonly \Closure $publicKeyPath,
         private readonly TokenFamilies $families,
-        private readonly ClientRegistry $clients,
         private readonly Config $config,
         private readonly Clock $clock,
     ) {
@@ -58,7 +61,7 @@ final class OAuthTokenValidator implements TokenValidator
         }
         $valid = (new Validator())->validate(
             $jwt,
-            new SignedWith(new Sha256(), InMemory::file($this->publicKeyPath)),
+            new SignedWith(new Sha256(), InMemory::file(($this->publicKeyPath)())),
             new StrictValidAt(self::psrClock($this->clock)),
         );
         if (!$valid) {
@@ -96,7 +99,8 @@ final class OAuthTokenValidator implements TokenValidator
             return null;
         }
 
-        return ['provider' => $m[1], 'uid' => $m[2], 'client' => $this->clients->find($aud)?->name ?? $aud];
+        // The name stored at sign-in: no client lookup (and so no CIMD fetch) on the /mcp path.
+        return ['provider' => $m[1], 'uid' => $m[2], 'client' => $family['client_name'] ?? $aud];
     }
 
     private static function psrClock(Clock $clock): ClockInterface

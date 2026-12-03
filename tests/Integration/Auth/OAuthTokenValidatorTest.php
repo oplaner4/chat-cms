@@ -31,7 +31,8 @@ final class OAuthTokenValidatorTest extends TestCase
 
     private function validator(): OAuthTokenValidator
     {
-        return new OAuthTokenValidator($this->h->auth->server->publicKeyPath(), $this->h->auth->families, $this->h->auth->clients, $this->h->app->config, $this->h->app->clock);
+        $server = $this->h->auth->server;
+        return new OAuthTokenValidator(static fn (): string => $server->publicKeyPath(), $this->h->auth->families, $this->h->app->config, $this->h->app->clock);
     }
 
     /** @return array<string, mixed> */
@@ -155,6 +156,23 @@ final class OAuthTokenValidatorTest extends TestCase
         foreach (['github', ':8', 'github:', ''] as $sub) {
             self::assertNull($this->validator()->validate($this->craft(['sub' => $sub])), $sub);
         }
+    }
+
+    public function test_client_name_comes_from_the_family_without_fetching(): void
+    {
+        // A CIMD client: its document is cached at sign-in, then the cache expires.
+        $url = 'https://client.example.net/oauth/meta.json';
+        $redirect = 'http://127.0.0.1:33418/cb';
+        $this->h->auth->store->put('cimd', $url, ['client_id' => $url, 'client_name' => 'Meta Client', 'redirect_uris' => [$redirect]], 3600);
+        $r = $this->h->authorizeAndContinue($url, $redirect, new Identity('github', '8', 'bob'));
+        $t = $this->h->exchange($url, $redirect, $r['code'], $r['verifier']);
+        self::assertSame(200, $t['status'], json_encode($t['json']));
+        $this->h->auth->store->delete('cimd', $url);
+
+        // No registry on the validation path: the stored name is used, nothing is fetched (a fetch
+        // would cache the document again or, failing, leave the URL as the name).
+        self::assertSame(['provider' => 'github', 'uid' => '8', 'client' => 'Meta Client'], $this->validator()->validate($t['json']['access_token']));
+        self::assertNull($this->h->auth->store->get('cimd', $url));
     }
 
     public function test_unknown_client_falls_back_to_client_id_as_name(): void

@@ -82,13 +82,14 @@ final class App
         return new McpEndpoint($this, new CompositeTokenValidator(...$validators));
     }
 
-    /** Null without a signin section: then no token was ever issued, and no key pair is generated for /mcp. */
+    /** Null without a signin section: then no token was ever issued. The key path is resolved only when a token is checked. */
     private function oauthTokens(bool $devAuth): ?OAuthTokenValidator
     {
         if ($this->config->signin === null) {
             return null;
         }
         $auth = AuthApp::boot($this, $devAuth);
-        return new OAuthTokenValidator($auth->server->publicKeyPath(), $auth->families, $auth->clients, $this->config, $this->clock);
+        $server = $auth->server;
+        return new OAuthTokenValidator(static fn (): string => $server->publicKeyPath(), $auth->families, $this->config, $this->clock);
     }
 }

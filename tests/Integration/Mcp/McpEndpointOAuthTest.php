@@ -144,6 +144,16 @@ final class McpEndpointOAuthTest extends TestCase
         self::assertFileExists((new Keys($this->h->site->paths))->publicKeyPath());
     }
 
+    public function test_key_failure_does_not_break_dev_tokens(): void
+    {
+        // data/auth is a file: the key pair cannot be generated.
+        $auth = $this->h->site->paths->data . '/auth';
+        self::assertDirectoryDoesNotExist($auth);
+        file_put_contents($auth, 'not a directory');
+        self::assertSame(401, $this->call('a.b.c')->getStatusCode());
+        self::assertSame(200, $this->call(self::DEV_TOKEN, devAuth: true)->getStatusCode());
+    }
+
     public function test_missing_token_gets_a_challenge_with_the_site_scope(): void
     {
         $r = $this->call(null);
