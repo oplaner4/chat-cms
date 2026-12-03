@@ -6,6 +6,7 @@ namespace ChatCms\Render;
 
 use ChatCms\Error\ContentInvalid;
 use ChatCms\Error\RenderFailed;
+use ChatCms\Paths;
 use ChatCms\Schema\ContentValidator;
 use ChatCms\Schema\SchemaRegistry;
 use ChatCms\Store\EntryStore;
@@ -17,6 +18,7 @@ final class Renderer
 
     /** @param list<RouteProvider> $providers */
     public function __construct(
+        private Paths $paths,
         private SchemaRegistry $schema,
         private ContentValidator $validator,
         private EntryStore $entries,
@@ -38,6 +40,10 @@ final class Renderer
         $problems = [];
         foreach ($this->providers as $provider) {
             foreach ($provider->routes($snapshot, $twig, $mode, $this->baseUrl) as $route) {
+                if (!self::isSafeRelative($route->file)) {
+                    $problems[] = "$route->file: invalid output path";
+                    continue;
+                }
                 try {
                     $out[$route->file] = ($route->render)();
                 } catch (\Twig\Error\Error $e) {
@@ -101,6 +107,9 @@ final class Renderer
         if ($prefix !== '' && ($path === $prefix || str_starts_with($path, "$prefix/"))) {
             $path = substr($path, strlen($prefix));
             $path = $path === '' ? '/' : $path;
+            if (Links::isMedia($path)) {
+                return false;   // media is served from /media/ only, never under the preview prefix
+            }
         }
         if (in_array($path, self::FIXED_PATHS, true) || isset($media[$path])) {
             return true;
@@ -120,15 +129,37 @@ final class Renderer
         return false;
     }
 
+    /** Only {preview} itself or {public}/releases/r_NNNN, with no symlink in the last two levels. */
     private function guardOutDir(string $dir): void
     {
-        $segments = explode('/', $dir);
-        $ok = !in_array('..', $segments, true) && !in_array('.', $segments, true)
-            && ($dir === $this->twig->paths->preview()
-                || (str_starts_with($dir, $this->twig->paths->public . '/releases/') && strlen($dir) > strlen($this->twig->paths->public . '/releases/')));
-        if (!$ok || is_link($dir)) {
+        $releases = $this->paths->public . '/releases';
+        if ($dir === $this->paths->preview()) {
+            $parent = dirname($dir);
+        } elseif (dirname($dir) === $releases && preg_match('/^r_[0-9]{4,}$/D', basename($dir)) === 1) {
+            $parent = $releases;
+        } else {
             throw new \LogicException("Refusing to render into $dir");
         }
+        if (is_link($dir) || is_link($parent)) {
+            throw new \LogicException("Refusing to render into $dir: symlink in path");
+        }
+        if (file_exists($parent)) {
+            $grand = realpath(dirname($parent));
+            if ($grand === false || realpath($parent) !== $grand . '/' . basename($parent)) {
+                throw new \LogicException("Refusing to render into $dir: $parent does not resolve to itself");
+            }
+        }
+    }
+
+    /** A route file must be a plain relative path: no empty, '.' or '..' segments, no leading '/'. */
+    private static function isSafeRelative(string $file): bool
+    {
+        foreach (explode('/', $file) as $seg) {
+            if ($seg === '' || $seg === '.' || $seg === '..') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Removes everything inside $dir; symlinks are removed, never followed. */
@@ -167,6 +198,9 @@ final class Renderer
 
     private static function writeAtomic(string $outDir, string $file, string $content): void
     {
+        if (!self::isSafeRelative($file)) {
+            throw new \LogicException("Refusing to write $file");
+        }
         $path = "$outDir/$file";
         $dir = dirname($path);
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {

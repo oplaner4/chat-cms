@@ -12,7 +12,7 @@ use Twig\TwigFunction;
 
 final class TwigFactory
 {
-    public function __construct(public readonly Paths $paths)
+    public function __construct(private Paths $paths)
     {
     }
 

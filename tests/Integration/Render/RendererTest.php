@@ -46,7 +46,7 @@ final class RendererTest extends TestCase
         $this->entries = new EntryStore($p);
         $this->manifests = new ManifestStore($p);
         $this->svc = new DraftService($schema, $validator, $this->entries, $this->manifests, new WriteLock($p), new AuditLog($p, $clock), $clock);
-        $this->renderer = new Renderer($schema, $validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes()], 'https://example.com');
+        $this->renderer = new Renderer($p, $schema, $validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes()], 'https://example.com');
 
         $this->put('settings', 'settings', ['siteName' => 'Acme', 'menu' => [
             ['label' => 'Home', 'href' => '/'],
@@ -134,8 +134,108 @@ final class RendererTest extends TestCase
             $this->renderer->render($this->manifest(), $this->site->paths->preview(), RenderMode::Preview);
             self::fail('expected RenderFailed');
         } catch (RenderFailed $e) {
-            self::assertSame(['index.html: broken link /_preview/nope/', 'index.html: broken link /_preview/media/missing.jpg'], $e->problems);
+            self::assertSame(['index.html: broken link /_preview/nope/', 'index.html: broken link /media/missing.jpg'], $e->problems);
         }
+    }
+
+    public function test_preview_keeps_content_links_to_media_unprefixed(): void
+    {
+        $this->addMedia();
+        $file = '/media/' . self::MEDIA . '.jpg';
+        $this->put('page', 'home', $this->page('', 'Home', [
+            ['type' => 'text', 'body' => "[pdf]($file)"],
+            ['type' => 'cta', 'label' => 'Pic', 'href' => $file],
+        ]));
+        $this->renderer->render($this->manifest(), $out = $this->site->paths->preview(), RenderMode::Preview);
+        $h = file_get_contents("$out/index.html");
+        self::assertSame(2, substr_count($h, 'href="' . $file . '"'));
+        self::assertStringNotContainsString('/_preview/media', $h);
+    }
+
+    public function test_preview_prefixed_media_url_is_broken(): void
+    {
+        $this->addMedia();
+        $this->site->writeTemplate('404.html.twig', '<img src="/_preview/media/' . self::MEDIA . '.jpg">');
+        try {
+            $this->renderer->render($this->manifest(), $this->site->paths->preview(), RenderMode::Preview);
+            self::fail('expected RenderFailed');
+        } catch (RenderFailed $e) {
+            self::assertSame(['404.html: broken link /_preview/media/' . self::MEDIA . '.jpg'], $e->problems);
+        }
+    }
+
+    public function test_traversal_slug_is_invalid_and_writes_nothing_outside(): void
+    {
+        $m = $this->manifest();
+        $m->entries['page/evil'] = $this->entries->append('page', 'evil', $this->page('../../../escaped', 'E', []), new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
+        try {
+            $this->renderer->render($m, $this->site->paths->rendered('r_0001'), RenderMode::Live);
+            self::fail('expected ContentInvalid');
+        } catch (ContentInvalid $e) {
+            self::assertSame(['page/evil'], array_keys($e->byEntry));
+            self::assertSame('/slug', $e->byEntry['page/evil'][0]->path);
+        }
+        self::assertFileDoesNotExist(dirname($this->site->paths->public) . '/escaped/index.html');
+        self::assertFileDoesNotExist($this->site->paths->rendered('r_0001') . '/index.html');
+    }
+
+    public function test_reserved_slug_is_invalid(): void
+    {
+        $m = $this->manifest();
+        $m->entries['page/api'] = $this->entries->append('page', 'api', $this->page('mcp', 'M', []), new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
+        try {
+            $this->renderer->render($m, $this->site->paths->rendered('r_0001'), RenderMode::Live);
+            self::fail('expected ContentInvalid');
+        } catch (ContentInvalid $e) {
+            self::assertSame(['page/api'], array_keys($e->byEntry));
+            self::assertSame('/slug', $e->byEntry['page/api'][0]->path);
+        }
+    }
+
+    public function test_invalid_redirect_is_content_invalid(): void
+    {
+        $m = $this->manifest();
+        $m->redirects = ['mcp' => 'about', 'ok' => '../x'];
+        try {
+            $this->renderer->render($m, $this->site->paths->rendered('r_0001'), RenderMode::Live);
+            self::fail('expected ContentInvalid');
+        } catch (ContentInvalid $e) {
+            self::assertSame(['redirects'], array_keys($e->byEntry));
+            self::assertSame(['/mcp', '/ok'], array_map(fn ($f) => $f->path, $e->byEntry['redirects']));
+        }
+    }
+
+    public function test_redirect_shadowing_a_live_page_is_dropped(): void
+    {
+        $m = $this->manifest();
+        $m->redirects = ['about' => '', 'old' => 'about'];
+        $this->renderer->render($m, $out = $this->site->paths->rendered('r_0001'), RenderMode::Live);
+        $ht = file_get_contents("$out/.htaccess");
+        self::assertStringNotContainsString('^/about/', $ht);
+        self::assertStringContainsString('RedirectMatch 301 ^/old/?$ /about/', $ht);
+    }
+
+    public function test_route_with_unsafe_file_name_fails_and_writes_nothing(): void
+    {
+        $evil = new class implements \ChatCms\Render\RouteProvider {
+            public function routes(\ChatCms\Render\ContentSnapshot $c, \Twig\Environment $twig, RenderMode $mode, string $baseUrl): iterable
+            {
+                foreach (['../x.html', '/abs.html', 'a//b.html', './c.html', ''] as $f) {
+                    yield new \ChatCms\Render\Route($f, static fn (): string => 'x');
+                }
+            }
+        };
+        $p = $this->site->paths;
+        $schema = SchemaRegistry::fromFile($p->schemaFile());
+        $r = new Renderer($p, $schema, new ContentValidator($schema), $this->entries, new TwigFactory($p), [new PageRoutes(), $evil], 'https://example.com');
+        try {
+            $r->render($this->manifest(), $p->rendered('r_0001'), RenderMode::Live);
+            self::fail('expected RenderFailed');
+        } catch (RenderFailed $e) {
+            self::assertSame(['../x.html: invalid output path', '/abs.html: invalid output path', 'a//b.html: invalid output path', './c.html: invalid output path', ': invalid output path'], $e->problems);
+        }
+        self::assertFileDoesNotExist($p->public . '/releases/x.html');
+        self::assertFileDoesNotExist($p->rendered('r_0001') . '/index.html');
     }
 
     public function test_link_to_redirect_source_and_media_are_accepted(): void
@@ -221,6 +321,44 @@ final class RendererTest extends TestCase
     {
         $this->expectException(\LogicException::class);
         $this->renderer->render($this->manifest(), $this->site->paths->public . '/releases/../evil', RenderMode::Live);
+    }
+
+    public function test_refuses_bad_release_folders_and_touches_nothing(): void
+    {
+        $releases = $this->site->paths->public . '/releases';
+        mkdir("$releases/r_0009", 0777, true);
+        file_put_contents("$releases/r_0009/keep.html", 'x');
+        foreach (["$releases//", "$releases/", $releases, "$releases/x/y", "$releases/r_0001/sub", "$releases/foo", "$releases/r_01", $this->site->paths->preview() . '/sub'] as $dir) {
+            try {
+                $this->renderer->render($this->manifest(), $dir, RenderMode::Live);
+                self::fail("accepted $dir");
+            } catch (\LogicException) {
+            }
+        }
+        self::assertFileExists("$releases/r_0009/keep.html");
+    }
+
+    public function test_refuses_symlinked_releases_folder(): void
+    {
+        $elsewhere = $this->site->paths->data . '/elsewhere';
+        mkdir($elsewhere, 0777, true);
+        symlink($elsewhere, $this->site->paths->public . '/releases');
+        try {
+            $this->renderer->render($this->manifest(), $this->site->paths->rendered('r_0001'), RenderMode::Live);
+            self::fail('expected LogicException');
+        } catch (\LogicException) {
+        }
+        self::assertDirectoryDoesNotExist("$elsewhere/r_0001");
+    }
+
+    public function test_refuses_symlinked_output_folder(): void
+    {
+        $elsewhere = $this->site->paths->data . '/elsewhere';
+        mkdir($elsewhere, 0777, true);
+        mkdir($this->site->paths->public . '/releases', 0777, true);
+        symlink($elsewhere, $this->site->paths->rendered('r_0001'));
+        $this->expectException(\LogicException::class);
+        $this->renderer->render($this->manifest(), $this->site->paths->rendered('r_0001'), RenderMode::Live);
     }
 
     public function test_rerender_into_same_folder_removes_stale_files(): void

@@ -41,4 +41,12 @@ final class LinksTest extends TestCase
         self::assertSame('/about/', Links::withPrefix('/about/', ''));
         self::assertSame('//evil.example', Links::withPrefix('//evil.example', '/_preview'));
     }
+
+    public function test_prefix_leaves_media_urls_alone(): void
+    {
+        self::assertSame('/media/a.jpg', Links::withPrefix('/media/a.jpg', '/_preview'));
+        self::assertSame('/media', Links::withPrefix('/media', '/_preview'));
+        self::assertSame('/media?x=1', Links::withPrefix('/media?x=1', '/_preview'));
+        self::assertSame('/_preview/mediakit/', Links::withPrefix('/mediakit/', '/_preview'));
+    }
 }

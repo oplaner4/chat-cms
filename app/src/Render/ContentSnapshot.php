@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ChatCms\Render;
 
 use ChatCms\Error\ContentInvalid;
+use ChatCms\Error\InvalidId;
 use ChatCms\Error\UnknownType;
+use ChatCms\Ids;
 use ChatCms\Schema\ContentValidator;
 use ChatCms\Schema\FieldError;
 use ChatCms\Schema\Kind;
@@ -16,7 +18,6 @@ use ChatCms\Store\Manifest;
 /** Everything a release points to, loaded and validated once. */
 final class ContentSnapshot
 {
-    private const SLUG = '#^[a-z0-9-]+(/[a-z0-9-]+)*$#D';
     private const MEDIA_FILE = '#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$#D';
 
     /**
@@ -64,7 +65,7 @@ final class ContentSnapshot
             }
             try {
                 $entry = $e->get($type, $id, (int) $version);
-            } catch (\ChatCms\Error\InvalidId) {
+            } catch (InvalidId) {
                 $invalid[$key] = [new FieldError('', 'has an invalid id')];
                 continue;
             }
@@ -80,6 +81,10 @@ final class ContentSnapshot
             switch ($def->kind) {
                 case Kind::Page:
                     $slug = (string) $entry->data['slug'];
+                    if (!self::isSlug($slug)) {
+                        $invalid[$key] = [new FieldError('/slug', 'is not a valid slug')];
+                        continue 2;
+                    }
                     if (isset($slugs[$slug])) {
                         $invalid[$key] = [new FieldError('/slug', "is also used by {$slugs[$slug]}")];
                         continue 2;
@@ -106,11 +111,13 @@ final class ContentSnapshot
         foreach ($m->redirects as $old => $new) {
             $old = (string) $old;
             $new = (string) $new;
-            if (preg_match(self::SLUG, $old) !== 1 || ($new !== '' && preg_match(self::SLUG, $new) !== 1)) {
-                $invalid["redirect/$old"] = [new FieldError('', 'is not a valid redirect')];
+            if ($old === '' || !self::isSlug($old) || !self::isSlug($new)) {
+                $invalid['redirects'][] = new FieldError("/$old", 'is not a valid redirect');
                 continue;
             }
-            $redirects[$old] = $new;
+            if (!isset($slugs[$old])) {   // a live page wins over a redirect from its path
+                $redirects[$old] = $new;
+            }
         }
 
         if ($invalid !== []) {
@@ -119,6 +126,16 @@ final class ContentSnapshot
         }
         usort($pages, static fn (array $a, array $b): int => strcmp((string) $a['data']['slug'], (string) $b['data']['slug']));
         return new self($m->id, $pages, $singletons, $media, $redirects, $templates, $slugs);
+    }
+
+    private static function isSlug(string $slug): bool
+    {
+        try {
+            Ids::slug($slug);
+            return true;
+        } catch (InvalidId) {
+            return false;
+        }
     }
 
     /** @return list<FieldError> */

@@ -28,10 +28,17 @@ final class Links
 
     public static function withPrefix(string $href, string $prefix): string
     {
-        if ($prefix === '' || !self::isAllowed($href) || !self::isSiteRelative($href)) {
+        if ($prefix === '' || !self::isAllowed($href) || !self::isSiteRelative($href) || self::isMedia($href)) {
             return $href;
         }
         return rtrim($prefix, '/') . $href;
+    }
+
+    /** Media files are served from /media/ in every mode, so they never get a prefix. */
+    public static function isMedia(string $href): bool
+    {
+        $path = (string) preg_replace('/[?#].*$/s', '', $href);
+        return $path === '/media' || str_starts_with($path, '/media/');
     }
 
     private static function isSiteRelative(string $href): bool
