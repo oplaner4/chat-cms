@@ -6,6 +6,8 @@ namespace ChatCms;
 
 use ChatCms\Draft\DraftService;
 use ChatCms\Install\Installer;
+use ChatCms\Mcp\Auth\DevTokenValidator;
+use ChatCms\Mcp\McpEndpoint;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\PreviewService;
 use ChatCms\Release\ReleaseService;
@@ -58,5 +60,11 @@ final class App
         $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
         $installer = new Installer($draft, $releases, $manifests, $p, $clock);
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer);
+    }
+
+    /** The /mcp endpoint for one request. Development tokens count only when $devAuth (CHATCMS_DEV_AUTH=1). */
+    public function mcp(bool $devAuth): McpEndpoint
+    {
+        return new McpEndpoint($this, new DevTokenValidator($this->config, $devAuth));
     }
 }

@@ -1,0 +1,163 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Mcp;
+
+use ChatCms\App;
+use ChatCms\Mcp\Auth\SdkValidatorAdapter;
+use ChatCms\Mcp\Auth\TokenValidator;
+use ChatCms\Mcp\Tools\AdminTools;
+use ChatCms\Mcp\Tools\DraftTools;
+use ChatCms\Mcp\Tools\EntryTools;
+use ChatCms\Mcp\Tools\ReleaseTools;
+use ChatCms\Mcp\Tools\SiteTools;
+use ChatCms\SystemClock;
+use Mcp\Server\Server;
+use Mcp\Server\Capability\Discovery\SchemaValidator;
+use Mcp\Server\Transport\Http\Middleware\AuthorizationMiddleware;
+use Mcp\Server\Transport\Http\Middleware\DnsRebindingProtectionMiddleware;
+use Mcp\Server\Transport\Http\Middleware\ProtectedResourceMetadataMiddleware;
+use Mcp\Server\Transport\Http\OAuth\ProtectedResourceMetadata;
+use Mcp\Server\Transport\StreamableHttpTransport;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
+/**
+ * The /mcp endpoint: one PSR-7 request in, one response out, no sessions. Built per request, so
+ * config changes (users, tokens) apply to the very next request.
+ */
+final class McpEndpoint
+{
+    private const METADATA_ROOT = '/.well-known/oauth-protected-resource';
+
+    public function __construct(private readonly App $app, private readonly TokenValidator $tokens)
+    {
+    }
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $factory = new Psr17Factory();
+        $base = $this->app->config->baseUrl;
+
+        // The SDK's DNS-rebinding check compares the host name only; the port must match too.
+        if (!$this->hostMatches($request->getHeaderLine('Host'))) {
+            return $factory->createResponse(403)
+                ->withHeader('Content-Type', 'text/plain')
+                ->withBody($factory->createStream('Forbidden: Invalid Host header.'));
+        }
+
+        $metadata = new ProtectedResourceMetadata(
+            resource: $base . '/mcp',
+            authorizationServers: [$base],
+            scopesSupported: ['site'],
+            resourceName: $this->siteName(),
+        );
+        // The SDK serves the metadata at the path-suffixed URL only; the bare one is served the same document.
+        if ($request->getMethod() === 'GET' && $request->getUri()->getPath() === self::METADATA_ROOT) {
+            $request = $request->withUri($request->getUri()->withPath($metadata->getMetadataPath()));
+        }
+
+        $runner = new ToolRunner(new ActorResolver($this->app->config), new ErrorPresenter($this->app->paths, new SystemClock()));
+        $definitions = $this->definitions();
+        $builder = Server::builder()
+            ->setServerInfo('chat-cms', self::version())
+            ->setInstructions(Instructions::TEXT)
+            ->setSchemaValidator(self::passThroughInputValidator($definitions));
+        foreach ($definitions as $definition) {
+            $runner->register($builder, $definition);
+        }
+
+        $transport = new StreamableHttpTransport(
+            $request,
+            $factory,
+            $factory,
+            middleware: [
+                new DnsRebindingProtectionMiddleware(allowedHosts: [(string) parse_url($base, PHP_URL_HOST)], responseFactory: $factory, streamFactory: $factory),
+                new ProtectedResourceMetadataMiddleware($metadata, $factory, $factory),
+                new AuthorizationMiddleware(new SdkValidatorAdapter($this->tokens), $metadata, responseFactory: $factory, streamFactory: $factory),
+            ],
+        );
+        return $builder->build()->run($transport);
+    }
+
+    /** @return list<ToolDefinition> */
+    private function definitions(): array
+    {
+        return [
+            ...(new SiteTools($this->app))->definitions(),
+            ...(new EntryTools($this->app))->definitions(),
+            ...(new DraftTools($this->app))->definitions(),
+            ...(new ReleaseTools($this->app))->definitions(),
+            ...(new AdminTools($this->app))->definitions(),
+        ];
+    }
+
+    /** Host[:port] exactly as in base_url; an explicit default port is the same authority. */
+    private function hostMatches(string $host): bool
+    {
+        $parts = parse_url($this->app->config->baseUrl);
+        $expected = strtolower($parts['host'] ?? '');
+        $default = ($parts['scheme'] ?? '') === 'https' ? 443 : 80;
+        $port = $parts['port'] ?? $default;
+        $host = strtolower($host);
+        return $host === $expected . ':' . $port || ($port === $default && $host === $expected);
+    }
+
+    private function siteName(): ?string
+    {
+        try {
+            $name = $this->app->draft->get('settings', 'settings')->data['siteName'] ?? null;
+        } catch (\Throwable) {
+            return null;
+        }
+        return is_string($name) && $name !== '' ? $name : null;
+    }
+
+    private static function version(): string
+    {
+        $file = dirname(__DIR__, 3) . '/composer.json';
+        $json = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        $version = is_array($json) ? ($json['version'] ?? null) : null;
+        return is_string($version) && $version !== '' ? $version : '0.1.0';
+    }
+
+    /**
+     * The SDK checks tool arguments against the inputSchema before the handler runs and answers a
+     * mismatch with a JSON-RPC error. This validator lets tool arguments through, so ToolArgs and the
+     * runner answer with a ValidationFailed tool result instead; any other schema (an outputSchema)
+     * is still validated.
+     *
+     * @param list<ToolDefinition> $definitions
+     */
+    private static function passThroughInputValidator(array $definitions): SchemaValidator
+    {
+        $inputSchemas = [];
+        foreach ($definitions as $d) {
+            $inputSchemas[self::schemaKey($d->inputSchema)] = true;
+        }
+        return new class ($inputSchemas, self::schemaKey(...)) extends SchemaValidator {
+            /** @param array<string,true> $inputSchemas */
+            public function __construct(private readonly array $inputSchemas, private readonly \Closure $key)
+            {
+                parent::__construct();
+            }
+
+            public function validateAgainstJsonSchema(mixed $data, array|object $schema): array
+            {
+                if (isset($this->inputSchemas[($this->key)($schema)])) {
+                    return [];
+                }
+                return parent::validateAgainstJsonSchema($data, $schema);
+            }
+        };
+    }
+
+    /** The SDK stores a tool's inputSchema with empty sub-schemas as {}: compare with {} and [] made the same. */
+    private static function schemaKey(array|object $schema): string
+    {
+        $json = json_encode($schema, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+        return $json === false ? '' : (string) json_encode(json_decode($json, true), JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+    }
+}
