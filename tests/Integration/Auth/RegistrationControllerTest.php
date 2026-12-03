@@ -91,6 +91,11 @@ final class RegistrationControllerTest extends TestCase
 
         $minimal = self::json($this->post((string) json_encode(['redirect_uris' => ['http://127.0.0.1:33418/callback']])));
         self::assertSame('Unnamed client', $minimal['client_name']);
+        self::assertSame(['authorization_code', 'refresh_token'], $minimal['grant_types']);
+
+        $dupes = self::json($this->post(self::valid(['grant_types' => ['refresh_token', 'authorization_code', 'authorization_code'], 'response_types' => ['code', 'code']])));
+        self::assertSame(['authorization_code', 'refresh_token'], $dupes['grant_types']);
+        self::assertSame(['code'], $dupes['response_types']);
         self::assertSame('none', $minimal['token_endpoint_auth_method']);
     }
 
@@ -102,6 +107,8 @@ final class RegistrationControllerTest extends TestCase
             [(string) json_encode(['client_name' => 'x']), 'application/json', 'invalid_redirect_uri'],
             [self::valid(['token_endpoint_auth_method' => 'client_secret_post']), 'application/json', 'invalid_client_metadata'],
             [self::valid(['grant_types' => ['implicit']]), 'application/json', 'invalid_client_metadata'],
+            [self::valid(['grant_types' => ['refresh_token']]), 'application/json', 'invalid_client_metadata'],
+            [self::valid(['client_name' => "Claude\u{202E}"]), 'application/json', 'invalid_client_metadata'],
             [self::valid(['client_name' => str_repeat('n', 101)]), 'application/json', 'invalid_client_metadata'],
             [self::valid(), 'text/plain', 'invalid_client_metadata'],
             [self::valid(), 'application/x-www-form-urlencoded', 'invalid_client_metadata'],

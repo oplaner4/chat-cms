@@ -44,10 +44,13 @@ final class ClientRegistry
         $this->fetch = $fetch ?? self::fetchWith(new SafeFetcher());
     }
 
-    /** The fetch closure for CIMD documents: at most 64 KiB, 5 s. */
+    /**
+     * The fetch closure for CIMD documents: at most 64 KiB, 5 s, no redirects (an open redirect on the
+     * client's host must not let another document speak for that client_id).
+     */
     public static function fetchWith(SafeFetcher $fetcher): \Closure
     {
-        return static fn (string $url): FetchResult => $fetcher->get($url, self::CIMD_MAX_BYTES, self::CIMD_TIMEOUT_SECONDS);
+        return static fn (string $url): FetchResult => $fetcher->get($url, self::CIMD_MAX_BYTES, self::CIMD_TIMEOUT_SECONDS, maxRedirects: 0);
     }
 
     /**
@@ -78,9 +81,11 @@ final class ClientRegistry
         if (array_key_exists('token_endpoint_auth_method', $metadata) && $metadata['token_endpoint_auth_method'] !== 'none') {
             $errors[] = new FieldError('/token_endpoint_auth_method', 'only "none" is supported (public clients with PKCE)');
         }
+        $lists = [];
         foreach (['grant_types' => self::GRANT_TYPES, 'response_types' => self::RESPONSE_TYPES] as $field => $allowed) {
-            if (array_key_exists($field, $metadata) && !self::subsetOf($metadata[$field], $allowed)) {
-                $errors[] = new FieldError("/$field", 'must be a subset of ' . implode(', ', $allowed));
+            $lists[$field] = array_key_exists($field, $metadata) ? self::canonicalSubset($metadata[$field], $allowed) : $allowed;
+            if ($lists[$field] === null || !in_array($allowed[0], $lists[$field], true)) {
+                $errors[] = new FieldError("/$field", 'must be a subset of ' . implode(', ', $allowed) . ' including ' . $allowed[0]);
             }
         }
 
@@ -96,6 +101,8 @@ final class ClientRegistry
             'client_id' => $clientId,
             'client_name' => $name,
             'redirect_uris' => $redirects,
+            'grant_types' => $lists['grant_types'],
+            'response_types' => $lists['response_types'],
             'issued_at' => $this->clock->now()->getTimestamp(),
             'used' => false,
         ], self::UNUSED_TTL);
@@ -115,14 +122,25 @@ final class ClientRegistry
         return null;
     }
 
-    /** Unix time a registered client was issued; null when unknown. */
-    public function issuedAt(string $clientId): ?int
+    /**
+     * The RFC 7591 fields of a registered client that ClientRecord does not carry.
+     *
+     * @return array{client_id_issued_at: int, grant_types: list<string>, response_types: list<string>}|null
+     */
+    public function registeredMetadata(string $clientId): ?array
     {
         if (preg_match(self::REGISTERED_ID, $clientId) !== 1) {
             return null;
         }
-        $issued = $this->store->get('clients', $clientId)['issued_at'] ?? null;
-        return is_int($issued) ? $issued : null;
+        $data = $this->store->get('clients', $clientId);
+        if ($data === null || !is_int($data['issued_at'] ?? null)) {
+            return null;
+        }
+        return [
+            'client_id_issued_at' => $data['issued_at'],
+            'grant_types' => self::canonicalSubset($data['grant_types'] ?? null, self::GRANT_TYPES) ?? self::GRANT_TYPES,
+            'response_types' => self::canonicalSubset($data['response_types'] ?? null, self::RESPONSE_TYPES) ?? self::RESPONSE_TYPES,
+        ];
     }
 
     /** Keeps a registered client beyond the 24 h given to clients that were never used. */
@@ -132,7 +150,8 @@ final class ClientRegistry
             return;
         }
         $data = $this->store->get('clients', $clientId);
-        if ($data === null || self::recordFrom($data, $clientId, 'registered', self::MAX_DCR_REDIRECTS) === null) {
+        if ($data === null || ($data['used'] ?? false) === true
+            || self::recordFrom($data, $clientId, 'registered', self::MAX_DCR_REDIRECTS) === null) {
             return;
         }
         $data['used'] = true;
@@ -186,7 +205,8 @@ final class ClientRegistry
         if ($path === '' || $path === '/') {
             return false;
         }
-        return preg_match('#/\.\.?(/|$)#', $path) !== 1;
+        // Dot segments, also percent-encoded ('%2e', any case): the URL must name the document as is.
+        return preg_match('#/(?:\.|%2e){1,2}(?:/|$)#i', $path) !== 1;
     }
 
     private function findCimd(string $url): ?ClientRecord
@@ -255,7 +275,8 @@ final class ClientRegistry
 
     private static function name(mixed $value): ?string
     {
-        if (!is_string($value) || preg_match('/[\x00-\x1f\x7f]/', $value) === 1 || !mb_check_encoding($value, 'UTF-8')) {
+        // No control or format characters (bidi overrides, zero-width): the name is shown on the consent page.
+        if (!is_string($value) || !mb_check_encoding($value, 'UTF-8') || preg_match('/[\p{Cc}\p{Cf}]/u', $value) === 1) {
             return null;
         }
         $value = trim($value);
@@ -277,17 +298,20 @@ final class ClientRegistry
         return array_values(array_unique($value));
     }
 
-    /** @param list<string> $allowed */
-    private static function subsetOf(mixed $value, array $allowed): bool
+    /**
+     * @param list<string> $allowed
+     * @return list<string>|null the values in the order of $allowed, deduplicated; null when not a subset
+     */
+    private static function canonicalSubset(mixed $value, array $allowed): ?array
     {
         if (!is_array($value) || !array_is_list($value) || $value === []) {
-            return false;
+            return null;
         }
         foreach ($value as $v) {
             if (!is_string($v) || !in_array($v, $allowed, true)) {
-                return false;
+                return null;
             }
         }
-        return true;
+        return array_values(array_intersect($allowed, $value));
     }
 }

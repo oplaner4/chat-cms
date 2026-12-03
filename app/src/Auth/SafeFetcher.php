@@ -47,11 +47,15 @@ final class SafeFetcher
         $this->transport = $transport ?? self::curlTransport(...);
     }
 
-    /** @throws FetchRefused */
-    public function get(string $url, int $maxBytes, int $timeoutSeconds, bool $allowHttp = false): FetchResult
+    /**
+     * @param int $maxRedirects redirects to follow (default 3); a redirect beyond that (with 0: any
+     *                          3xx with a Location) is refused with FetchRefused('too many redirects')
+     * @throws FetchRefused
+     */
+    public function get(string $url, int $maxBytes, int $timeoutSeconds, bool $allowHttp = false, int $maxRedirects = self::MAX_REDIRECTS): FetchResult
     {
-        if ($maxBytes < 1 || $timeoutSeconds < 1) {
-            throw new \InvalidArgumentException('maxBytes and timeoutSeconds must be positive');
+        if ($maxBytes < 1 || $timeoutSeconds < 1 || $maxRedirects < 0) {
+            throw new \InvalidArgumentException('maxBytes and timeoutSeconds must be positive, maxRedirects not negative');
         }
         $deadline = hrtime(true) + $timeoutSeconds * 1_000_000_000;
 
@@ -74,7 +78,7 @@ final class SafeFetcher
             if (!in_array($result->status, self::REDIRECT_STATUSES, true) || $location === '') {
                 return $result;
             }
-            if ($redirects >= self::MAX_REDIRECTS) {
+            if ($redirects >= $maxRedirects) {
                 throw new FetchRefused('too many redirects');
             }
             $url = self::resolveReference($target['url'], $location);

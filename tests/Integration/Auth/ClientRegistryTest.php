@@ -15,6 +15,13 @@ use ChatCms\Error\ValidationFailed;
 use ChatCms\Schema\FieldError;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
+use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Grant\AuthCodeGrant;
+use League\OAuth2\Server\Grant\ClientCredentialsGrant;
+use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
+use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
+use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
+use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -97,9 +104,13 @@ final class ClientRegistryTest extends TestCase
                 ['redirect_uris' => array_fill(0, 6, 'https://a.example/cb')], ['redirect_uris' => ['http://evil.example/cb']], ['redirect_uris' => [5]]],
             '/client_name' => [['redirect_uris' => ['https://a.example/cb'], 'client_name' => ''],
                 ['redirect_uris' => ['https://a.example/cb'], 'client_name' => str_repeat('x', 101)],
-                ['redirect_uris' => ['https://a.example/cb'], 'client_name' => 5]],
+                ['redirect_uris' => ['https://a.example/cb'], 'client_name' => 5],
+                ['redirect_uris' => ['https://a.example/cb'], 'client_name' => "Claude\u{202E}lmth.exe"],
+                ['redirect_uris' => ['https://a.example/cb'], 'client_name' => "Cla\u{200B}ude"],
+                ['redirect_uris' => ['https://a.example/cb'], 'client_name' => "\u{FEFF}Claude"]],
             '/token_endpoint_auth_method' => [['redirect_uris' => ['https://a.example/cb'], 'token_endpoint_auth_method' => 'client_secret_basic']],
-            '/grant_types' => [['redirect_uris' => ['https://a.example/cb'], 'grant_types' => ['client_credentials']]],
+            '/grant_types' => [['redirect_uris' => ['https://a.example/cb'], 'grant_types' => ['client_credentials']],
+                ['redirect_uris' => ['https://a.example/cb'], 'grant_types' => ['refresh_token']]],
             '/response_types' => [['redirect_uris' => ['https://a.example/cb'], 'response_types' => ['token']]],
         ];
         foreach ($cases as $path => $list) {
@@ -113,6 +124,38 @@ final class ClientRegistryTest extends TestCase
             }
         }
         self::assertSame(1, $this->store->count('clients'));
+    }
+
+    public function test_register_stores_canonical_lists(): void
+    {
+        $r = $this->registry();
+        $rec = $r->register([
+            'redirect_uris' => ['https://a.example/cb', 'https://a.example/cb'],
+            'grant_types' => ['refresh_token', 'authorization_code', 'refresh_token'],
+            'response_types' => ['code', 'code'],
+        ]);
+        self::assertSame(['https://a.example/cb'], $rec->redirectUris);
+        $meta = $r->registeredMetadata($rec->clientId);
+        self::assertSame(['authorization_code', 'refresh_token'], $meta['grant_types']);
+        self::assertSame(['code'], $meta['response_types']);
+        self::assertSame(strtotime('2026-12-03T10:00:00Z'), $meta['client_id_issued_at']);
+
+        $plain = $r->registeredMetadata($r->register(['redirect_uris' => ['https://a.example/cb']])->clientId);
+        self::assertSame(['authorization_code', 'refresh_token'], $plain['grant_types']);
+        self::assertSame(['code'], $plain['response_types']);
+        self::assertNull($r->registeredMetadata('c_' . str_repeat('2', 24)));
+    }
+
+    public function test_mark_used_does_not_rewrite_a_used_client(): void
+    {
+        $r = $this->registry();
+        $id = $r->register(['redirect_uris' => ['https://a.example/cb']])->clientId;
+        $r->markUsed($id);
+        $file = $this->site->paths->data . '/auth/clients/' . hash('sha256', $id) . '.json';
+        $before = (string) file_get_contents($file);
+        $this->clock->advance('PT1H');
+        $r->markUsed($id);
+        self::assertSame($before, (string) file_get_contents($file));
     }
 
     public function test_unused_registered_client_expires_used_one_stays(): void
@@ -244,13 +287,72 @@ final class ClientRegistryTest extends TestCase
         self::assertLessThanOrEqual(5000, $seen['timeout_ms']);
     }
 
+    public function test_cimd_does_not_follow_redirects(): void
+    {
+        // An open redirect on the client's host must not let another document speak for that client_id.
+        $urls = [];
+        $redirecting = new SafeFetcher(static fn (string $h): array => ['93.184.215.14'], function (string $url) use (&$urls): FetchResult {
+            $urls[] = $url;
+            return count($urls) === 1
+                ? new FetchResult(302, ['location' => 'https://attacker.example.net/doc.json'], '')
+                : new FetchResult(200, ['content-type' => 'application/json'], self::doc());
+        });
+        self::assertNull($this->registry(ClientRegistry::fetchWith($redirecting))->find(self::CIMD));
+        self::assertSame([self::CIMD], $urls);
+
+        // A redirect status handed back by any fetch closure gives no document either.
+        $r = $this->registry(static fn (string $u): FetchResult => new FetchResult(301, ['content-type' => 'application/json', 'location' => 'https://x.example/'], self::doc()));
+        self::assertNull($r->find(self::CIMD));
+    }
+
     public function test_non_cimd_ids_are_not_fetched(): void
     {
-        $r = $this->registry();
+        $fetched = [];
+        $r = $this->registry(function (string $url) use (&$fetched): FetchResult {
+            $fetched[] = $url;
+            return new FetchResult(200, ['content-type' => 'application/json'], self::doc(['client_id' => $url]));
+        });
         foreach (['https://client.example.com', 'https://client.example.com/', 'http://client.example.com/meta',
             'https://user@client.example.com/meta', 'https://client.example.com/meta#x', 'https://client.example.com/a/../meta',
+            'https://client.example.com/a/%2e%2e/meta', 'https://client.example.com/a/%2E./meta', 'https://client.example.com/a/.%2E/meta',
+            'https://client.example.com/a/%2e/meta', 'https://client.example.com/a/%2E', 'https://client.example.com/%2e%2E',
             'client', ''] as $id) {
             self::assertNull($r->find($id), $id);
+        }
+        self::assertSame([], $fetched);
+    }
+
+    public function test_league_grants_enforce_public_client_grant_types(): void
+    {
+        $registry = $this->registry();
+        $rec = $registry->register(['redirect_uris' => ['https://a.example/cb'], 'client_name' => 'Acme']);
+        $clients = new ClientRepository($registry);
+        $f = new Psr17Factory();
+
+        // Allowed grant: league's real authorize-request validation accepts the client.
+        $authCode = new AuthCodeGrant($this->createStub(AuthCodeRepositoryInterface::class), $this->createStub(RefreshTokenRepositoryInterface::class), new \DateInterval('PT60S'));
+        $authCode->setClientRepository($clients);
+        $authCode->setScopeRepository(new ScopeRepository());
+        $authCode->setDefaultScope('site');
+        $authRequest = $authCode->validateAuthorizationRequest($f->createServerRequest('GET', 'https://cms.example.com/oauth/authorize')->withQueryParams([
+            'client_id' => $rec->clientId, 'redirect_uri' => 'https://a.example/cb', 'response_type' => 'code', 'scope' => 'site',
+            'code_challenge' => str_repeat('a', 43), 'code_challenge_method' => 'S256',
+        ]));
+        self::assertSame($rec->clientId, $authRequest->getClient()->getIdentifier());
+
+        // Other grant: league refuses before any secret check (public clients skip validateClient).
+        $cc = new ClientCredentialsGrant();
+        $cc->setClientRepository($clients);
+        $cc->setScopeRepository(new ScopeRepository());
+        try {
+            $cc->respondToAccessTokenRequest(
+                $f->createServerRequest('POST', 'https://cms.example.com/oauth/token')->withParsedBody(['grant_type' => 'client_credentials', 'client_id' => $rec->clientId]),
+                new BearerTokenResponse(),
+                new \DateInterval('PT1H'),
+            );
+            self::fail('client_credentials accepted');
+        } catch (OAuthServerException $e) {
+            self::assertSame('unauthorized_client', $e->getErrorType());
         }
     }
 
@@ -270,7 +372,13 @@ final class ClientRegistryTest extends TestCase
 
         self::assertTrue($clients->validateClient($rec->clientId, null, 'authorization_code'));
         self::assertTrue($clients->validateClient($rec->clientId, null, 'refresh_token'));
+        self::assertTrue($clients->validateClient($rec->clientId, '', 'authorization_code'));
         self::assertFalse($clients->validateClient($rec->clientId, 'secret', 'authorization_code'));
+        self::assertTrue($entity->supportsGrantType('authorization_code'));
+        self::assertTrue($entity->supportsGrantType('refresh_token'));
+        self::assertFalse($entity->supportsGrantType('client_credentials'));
+        self::assertFalse($entity->supportsGrantType('password'));
+        self::assertFalse($entity->supportsGrantType('implicit'));
         self::assertFalse($clients->validateClient($rec->clientId, null, 'client_credentials'));
         self::assertFalse($clients->validateClient($rec->clientId, null, null));
         self::assertFalse($clients->validateClient('c_' . str_repeat('1', 24), null, 'authorization_code'));

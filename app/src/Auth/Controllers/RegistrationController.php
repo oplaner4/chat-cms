@@ -68,14 +68,15 @@ final class RegistrationController
             return $this->json(503, ['error' => 'temporarily_unavailable', 'error_description' => 'Registration is temporarily unavailable']);
         }
 
+        $stored = $this->registry->registeredMetadata($client->clientId);
         return $this->json(201, [
             'client_id' => $client->clientId,
             'client_name' => $client->name,
             'redirect_uris' => $client->redirectUris,
             'token_endpoint_auth_method' => 'none',
-            'grant_types' => $metadata['grant_types'] ?? ClientRegistry::GRANT_TYPES,
-            'response_types' => $metadata['response_types'] ?? ClientRegistry::RESPONSE_TYPES,
-            'client_id_issued_at' => $this->registry->issuedAt($client->clientId),
+            'grant_types' => $stored['grant_types'] ?? ClientRegistry::GRANT_TYPES,
+            'response_types' => $stored['response_types'] ?? ClientRegistry::RESPONSE_TYPES,
+            'client_id_issued_at' => $stored['client_id_issued_at'] ?? null,
         ]);
     }
 

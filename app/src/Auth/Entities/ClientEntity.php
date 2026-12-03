@@ -22,4 +22,10 @@ final class ClientEntity implements ClientEntityInterface
         $this->redirectUri = $record->redirectUris;
         $this->isConfidential = false;
     }
+
+    /** league checks this in every grant (getClientEntityOrFail) and on refresh. */
+    public function supportsGrantType(string $grantType): bool
+    {
+        return $grantType === 'authorization_code' || $grantType === 'refresh_token';
+    }
 }

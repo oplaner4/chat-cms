@@ -23,10 +23,14 @@ final class ClientRepository implements ClientRepositoryInterface
         return $record === null ? null : new ClientEntity($record);
     }
 
-    /** Public clients only: no secret, and only the grants this server issues. */
+    /**
+     * Public clients only: no secret (null, or '' as league passes when none was sent), and only the
+     * grants this server issues. league 9 calls this for confidential clients only; for ours the grant
+     * restriction is enforced by ClientEntity::supportsGrantType.
+     */
     public function validateClient(string $clientIdentifier, ?string $clientSecret, ?string $grantType): bool
     {
-        return $clientSecret === null
+        return ($clientSecret === null || $clientSecret === '')
             && in_array($grantType, self::GRANT_TYPES, true)
             && $this->registry->find($clientIdentifier) !== null;
     }

@@ -133,6 +133,20 @@ final class SafeFetcherTest extends TestCase
         self::assertCount(4, $this->calls);
     }
 
+    public function test_redirects_can_be_disabled(): void
+    {
+        // maxRedirects 0: a redirect with a Location is refused without a second request.
+        $hop = new FetchResult(302, ['location' => 'https://example.com/elsewhere'], '');
+        self::refusedWith('too many redirects', fn () => $this->fetcher(['example.com' => ['93.184.216.34']], [$hop, new FetchResult(200, [], 'x')])
+            ->get('https://example.com/', 1000, 2, maxRedirects: 0));
+        self::assertCount(1, $this->calls);
+
+        // A plain response is returned as usual.
+        $r = $this->fetcher(['example.com' => ['93.184.216.34']], [new FetchResult(200, [], 'ok')])
+            ->get('https://example.com/', 1000, 2, maxRedirects: 0);
+        self::assertSame('ok', $r->body);
+    }
+
     public function test_three_redirects_are_followed(): void
     {
         $hop = new FetchResult(308, ['location' => '/next'], '');
