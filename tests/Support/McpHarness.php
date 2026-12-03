@@ -10,7 +10,10 @@ use ChatCms\Mcp\ActorResolver;
 use ChatCms\Mcp\ErrorPresenter;
 use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Mcp\ToolRunner;
+use ChatCms\Mcp\Tools\AdminTools;
+use ChatCms\Mcp\Tools\DraftTools;
 use ChatCms\Mcp\Tools\EntryTools;
+use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
 
 /** An installed temp site with users alice (github 7, publisher) and bob (github 8, editor), and a runner over all tools. */
@@ -52,6 +55,9 @@ final class McpHarness
         return [
             ...(new SiteTools($this->app))->definitions(),
             ...(new EntryTools($this->app))->definitions(),
+            ...(new DraftTools($this->app))->definitions(),
+            ...(new ReleaseTools($this->app))->definitions(),
+            ...(new AdminTools($this->app))->definitions(),
         ];
     }
 
