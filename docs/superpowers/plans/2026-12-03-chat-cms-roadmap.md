@@ -1,0 +1,34 @@
+# Chat-managed website template: implementation roadmap
+
+**Spec:** `docs/superpowers/specs/2026-12-03-chat-managed-website-design.md` (approved; §18 holds the amendments from the pre-planning checks and wins where it differs).
+
+The spec covers five subsystems. Each gets its own plan, and each plan ends with working, testable software. Plans are written one at a time, each just before it is executed, so that it can use the real interfaces the previous plan produced.
+
+| # | Plan | Delivers | Depends on | Status |
+|---|---|---|---|---|
+| 1 | **Content core** | New repository; schema, validation, versioned store, shared draft, patching, Twig rendering, publish / rollback / rerender, preview render, audit log, CLI that installs and renders a demo site | none | written: `2026-12-03-chat-cms-plan-1-content-core.md` |
+| 2 | **MCP server** | `/mcp` endpoint on the Docker test host with all content and release tools, role checks, server instructions, agent-readable errors; authenticated by a test-only token validator | 1 | to write |
+| 3 | **Sign-in** | OAuth authorization server (CIMD + dynamic registration, consent, PKCE, tokens, refresh, revoke), GitHub and OIDC upstream, allow-list and roles, browser sessions, preview served to signed-in users | 2 | to write |
+| 4 | **Media** | Upload links, type/size/pixel checks, re-encoding with orientation, variants, import from URL with the SSRF-safe fetcher, media tools, `purge_media` | 2, (3 for sessions) | to write |
+| 5 | **Operations and hardening** | Gated first setup, `site_health`, `export_site`, automatic clean-up, `.htaccess` files and security headers for mod_php / PHP-FPM, base-URL enforcement, README, end-to-end check with a real MCP client | 1–4 | to write |
+
+## Decisions shared by all plans
+
+- **New repository**, working name `chat-cms`, at `~/Documents/chat-cms`. Nothing is copied from the prototype repository; its code and structure must not be used as a model (spec, top note). Task 1 of plan 1 copies only the spec and the plans into `docs/`.
+- **PHP 8.3+**, `declare(strict_types=1)` in every file, namespace `ChatCms\`, PSR-4 from `app/src/`.
+- **Layout** as in spec §5: `app/` (code, `config.php`, `schema.php`, `templates/`, `src/`, `vendor/`, `bin/cms`), `data/`, `public_html/`. `composer.json` sits at the repository root with `vendor-dir: app/vendor`.
+- **All commands run in Docker** (`docker compose run --rm dev …`), so no PHP or Composer is needed on the developer's machine. `./t` is the test shortcut.
+- **Tests:** PHPUnit 12. Unit tests in `tests/Unit`, tests that touch the filesystem in `tests/Integration` using a fresh temp directory per test, HTTP tests against the Docker host in `tests/Http` (from plan 2).
+- **Libraries:** spec §18 item 7.
+- **Domain code takes an `Actor`** (user id, display name, role, client name) on every write. Plans 2 and 3 only construct the `Actor`; all permission rules live in the domain services from plan 1.
+- **Errors are typed exceptions** under `ChatCms\Error\`, each carrying the data an agent needs to recover. Plan 2 maps them to MCP tool errors.
+
+## Outline of the later plans
+
+**Plan 2: MCP server.** Front controller and routing in `public_html/index.php`; `ToolRegistry` wrapping the MCP SDK's `addTool`; one handler class per tool group (entries, drafts, releases, admin); exception-to-tool-error mapping; server instructions; `describe_site`; role checks through `Actor`; test-only validator enabled by an environment variable that the health check reports as unsafe; HTTP tests for every tool.
+
+**Plan 3: Sign-in.** File-backed repositories for `league/oauth2-server`; key generation; AS metadata and protected-resource metadata; CIMD fetch and cache; dynamic registration with cap and expiry; consent page and consent record; upstream GitHub and OIDC (discovery + userinfo); allow-list mapping; token validator for the MCP SDK middleware that checks the server-side record on every call; refresh rotation with reuse detection and 30 s grace; revoke; browser session; `/_preview/` gate; rate limits.
+
+**Plan 4: Media.** Upload tickets and the upload page; `SafeFetcher` (also used by CIMD in plan 3, so its interface is fixed in plan 3 and its SSRF tests live there); type detection and allow-list; pixel limit; re-encode, orientation, variants with `intervention/image`; dedupe by sha256; media tools; `delete_media` and `purge_media`; abandoned-upload rule.
+
+**Plan 5: Operations and hardening.** `allow_setup` gate and installed marker; health checks; `export_site`; hourly clean-up at end of request; audit-log rotation; `.htaccess` set verified under mod_php and PHP-FPM; canonical host enforcement; CLI parity; README; end-to-end run with Claude Code.
