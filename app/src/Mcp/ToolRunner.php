@@ -59,7 +59,11 @@ final class ToolRunner
             if (!is_array($structured)) {
                 throw new \UnexpectedValueException("Tool {$tool->name} returned " . get_debug_type($structured) . ' instead of an array');
             }
-            return ['is_error' => false, 'structured' => $structured, 'text' => json_encode($structured, self::JSON | JSON_THROW_ON_ERROR)];
+            if ($structured !== [] && array_is_list($structured)) {
+                throw new \UnexpectedValueException("Tool {$tool->name} returned a list instead of a map");
+            }
+            $text = $structured === [] ? '{}' : json_encode($structured, self::JSON | JSON_THROW_ON_ERROR);
+            return ['is_error' => false, 'structured' => $structured, 'text' => $text];
         } catch (\Throwable $e) {
             return $this->failure($e);
         }

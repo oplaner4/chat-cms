@@ -103,6 +103,20 @@ final class ToolRunnerTest extends TestCase
         self::assertSame('NotAllowed', $r['structured']['error']);
     }
 
+    public function test_empty_success_result_text_is_an_empty_object(): void
+    {
+        $r = $this->runner->call($this->tool(static fn (): array => []), [], self::ALICE);
+        self::assertFalse($r['is_error']);
+        self::assertSame('{}', $r['text']);
+    }
+
+    public function test_a_list_result_is_an_internal_error(): void
+    {
+        $r = $this->runner->call($this->tool(static fn (): array => [1, 2]), [], self::ALICE);
+        self::assertTrue($r['is_error']);
+        self::assertSame('InternalError', $r['structured']['error']);
+    }
+
     public function test_handler_does_not_run_when_refused(): void
     {
         $ran = false;

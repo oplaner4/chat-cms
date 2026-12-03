@@ -27,7 +27,7 @@ final class ToolArgs
 
     public function optionalString(string $name): ?string
     {
-        return $this->has($name) ? $this->string($name) : null;
+        return $this->present($name) ? $this->string($name) : null;
     }
 
     public function int(string $name): int
@@ -38,12 +38,12 @@ final class ToolArgs
 
     public function optionalInt(string $name): ?int
     {
-        return $this->has($name) ? $this->int($name) : null;
+        return $this->present($name) ? $this->int($name) : null;
     }
 
     public function bool(string $name, bool $default): bool
     {
-        if (!$this->has($name)) {
+        if (!$this->present($name)) {
             return $default;
         }
         $v = $this->raw[$name];
@@ -81,9 +81,15 @@ final class ToolArgs
         return array_key_exists($name, $this->raw);
     }
 
+    /** An argument sent as null counts as not sent. */
+    private function present(string $name): bool
+    {
+        return $this->has($name) && $this->raw[$name] !== null;
+    }
+
     private function required(string $name): mixed
     {
-        return $this->has($name) ? $this->raw[$name] : throw self::invalid($name, 'is required');
+        return $this->present($name) ? $this->raw[$name] : throw self::invalid($name, 'is required');
     }
 
     private static function invalid(string $name, string $message): ValidationFailed

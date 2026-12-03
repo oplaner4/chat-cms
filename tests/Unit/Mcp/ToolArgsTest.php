@@ -53,9 +53,21 @@ final class ToolArgsTest extends TestCase
             [fn (ToolArgs $a) => $a->bool('b', false), '/b: must be a boolean'],
             [fn (ToolArgs $a) => $a->optionalInt('n'), '/n: must be an integer'],
             [fn (ToolArgs $a) => $a->optionalString('s'), '/s: must be a string'],
-            [fn (ToolArgs $a) => $a->string('nul'), '/nul: must be a string'],
+            [fn (ToolArgs $a) => $a->string('nul'), '/nul: is required'],
+            [fn (ToolArgs $a) => $a->int('nul'), '/nul: is required'],
+            [fn (ToolArgs $a) => $a->object('nul'), '/nul: is required'],
+            [fn (ToolArgs $a) => $a->list('nul'), '/nul: is required'],
             [fn (ToolArgs $a) => $a->list('so'), '/so: must be a list'],
         ];
+    }
+
+    public function test_null_counts_as_absent_for_optional_arguments(): void
+    {
+        $a = new ToolArgs(['nul' => null]);
+        self::assertNull($a->optionalString('nul'));
+        self::assertNull($a->optionalInt('nul'));
+        self::assertTrue($a->bool('nul', true));
+        self::assertFalse($a->bool('nul', false));
     }
 
     public function test_decoded_json_objects_become_arrays(): void
