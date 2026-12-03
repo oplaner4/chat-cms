@@ -10,8 +10,13 @@ use ChatCms\Paths;
 
 final class EntryStore
 {
-    public function __construct(private Paths $p)
+    /** @var \Closure(string,string):bool */
+    private \Closure $linker;
+
+    /** @param (callable(string,string):bool)|null $linker hard-link function; injectable for tests */
+    public function __construct(private Paths $p, ?callable $linker = null)
     {
+        $this->linker = $linker !== null ? \Closure::fromCallable($linker) : static fn(string $a, string $b): bool => @link($a, $b);
     }
 
     /** Caller holds WriteLock. Never overwrites an existing version file. */
@@ -27,31 +32,45 @@ final class EntryStore
         }
         $existing = $this->versions($type, $id);
         $v = ($existing === [] ? 0 : $existing[count($existing) - 1]) + 1;
-        for ($attempt = 0; $attempt < 1000; $attempt++, $v++) {
-            $file = "$dir/v$v.json";
-            $h = @fopen($file, 'xb');
-            if ($h === false) {
+        $tmp = "$dir/.v$v.tmp." . bin2hex(random_bytes(6));
+        $h = @fopen($tmp, 'xb');
+        if ($h === false) {
+            throw new \RuntimeException("Cannot create $tmp");
+        }
+        try {
+            if (fwrite($h, $json) !== strlen($json) || !fflush($h)) {
+                throw new \RuntimeException("Cannot write $tmp");
+            }
+            if (function_exists('fsync')) {
+                fsync($h);
+            }
+            fclose($h);
+            $h = null;
+            for ($attempt = 0; $attempt < 1000; $attempt++, $v++) {
+                $file = "$dir/v$v.json";
                 if (file_exists($file)) {
                     continue;
                 }
+                // link() fails atomically when the target exists, so a complete file appears or nothing does.
+                if (($this->linker)($tmp, $file)) {
+                    return $v;
+                }
+                if (file_exists($file)) {
+                    continue;
+                }
+                // No hard links on this filesystem; the caller's WriteLock makes check + rename safe.
+                if (@rename($tmp, $file)) {
+                    return $v;
+                }
                 throw new \RuntimeException("Cannot create $file");
             }
-            try {
-                if (fwrite($h, $json) !== strlen($json) || !fflush($h)) {
-                    throw new \RuntimeException("Cannot write $file");
-                }
-                if (function_exists('fsync')) {
-                    fsync($h);
-                }
-            } catch (\Throwable $e) {
+            throw new \RuntimeException("Cannot allocate a version number in $dir");
+        } finally {
+            if (is_resource($h)) {
                 fclose($h);
-                @unlink($file);
-                throw $e;
             }
-            fclose($h);
-            return $v;
+            @unlink($tmp);
         }
-        throw new \RuntimeException("Cannot allocate a version number in $dir");
     }
 
     public function get(string $type, string $id, int $version): ?EntryVersion

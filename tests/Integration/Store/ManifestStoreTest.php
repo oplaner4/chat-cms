@@ -102,4 +102,11 @@ final class ManifestStoreTest extends TestCase
         $this->expectException(\ChatCms\Error\InvalidId::class);
         (new ManifestStore($this->site->paths))->release('../draft');
     }
+
+    public function test_corrupt_current_id_throws(): void
+    {
+        \ChatCms\Store\JsonFile::writeAtomic($this->site->paths->releases() . '/current.json', ['id' => '../x']);
+        $this->expectException(\RuntimeException::class);
+        (new ManifestStore($this->site->paths))->currentId();
+    }
 }

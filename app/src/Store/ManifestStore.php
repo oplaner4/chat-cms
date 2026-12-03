@@ -74,7 +74,19 @@ final class ManifestStore
     public function currentId(): ?string
     {
         $a = JsonFile::read($this->p->releases() . '/current.json');
-        return isset($a['id']) ? (string) $a['id'] : null;
+        if ($a === null) {
+            return null;
+        }
+        $id = $a['id'] ?? null;
+        try {
+            if (!is_string($id)) {
+                throw new \ChatCms\Error\InvalidId('release', json_encode($id) ?: '');
+            }
+            Ids::releaseNumber($id);
+        } catch (\ChatCms\Error\InvalidId $e) {
+            throw new \RuntimeException('current.json is corrupt: ' . $e->getMessage(), 0, $e);
+        }
+        return $id;
     }
 
     public function setCurrentId(string $id): void

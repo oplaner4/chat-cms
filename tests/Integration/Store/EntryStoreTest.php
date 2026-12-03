@@ -58,6 +58,34 @@ final class EntryStoreTest extends TestCase
         self::assertSame('KEEP', file_get_contents($this->site->paths->entries() . '/page/home/v2.json'));
     }
 
+    public function test_no_temp_files_remain_after_append(): void
+    {
+        $s = new EntryStore($this->site->paths);
+        $s->append('page', 'home', ['a' => 1], $this->meta());
+        self::assertSame(['.', '..', 'v1.json'], scandir($this->site->paths->entries() . '/page/home'));
+    }
+
+    public function test_stray_temp_file_is_ignored(): void
+    {
+        $s = new EntryStore($this->site->paths);
+        $s->append('page', 'home', ['a' => 1], $this->meta());
+        $s->append('page', 'home', ['a' => 2], $this->meta());
+        file_put_contents($this->site->paths->entries() . '/page/home/.v3.tmp.abc', '');
+        self::assertSame([1, 2], $s->versions('page', 'home'));
+        self::assertSame(3, $s->append('page', 'home', ['a' => 3], $this->meta()));
+        self::assertSame(['a' => 3], $s->get('page', 'home', 3)->data);
+    }
+
+    public function test_rename_fallback_when_hard_links_unavailable(): void
+    {
+        $s = new EntryStore($this->site->paths, fn() => false);
+        self::assertSame(1, $s->append('page', 'home', ['a' => 1], $this->meta()));
+        self::assertSame(2, $s->append('page', 'home', ['a' => 2], $this->meta()));
+        self::assertSame(['a' => 2], $s->get('page', 'home', 2)->data);
+        self::assertSame('n', $s->get('page', 'home', 2)->meta->note);
+        self::assertSame(['.', '..', 'v1.json', 'v2.json'], scandir($this->site->paths->entries() . '/page/home'));
+    }
+
     public function test_media_and_singleton_ids(): void
     {
         $s = new EntryStore($this->site->paths);
