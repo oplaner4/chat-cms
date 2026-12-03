@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Schema;
 
+use ChatCms\Render\Links;
 use Opis\JsonSchema\Errors\ValidationError;
 use Opis\JsonSchema\Validator;
 
@@ -244,13 +245,7 @@ final class ContentValidator
 
     private static function validLink(string $value, bool $allowAbsolute): bool
     {
-        if (preg_match('/[\s\x00-\x1f\x7f]/u', $value) !== 0) { // also fails (false) on invalid UTF-8
-            return false;
-        }
-        if (str_starts_with($value, '/')) {
-            return !str_starts_with($value, '//') && !str_starts_with($value, '/\\');
-        }
-        return $allowAbsolute && preg_match('#^(https?://|mailto:|tel:)#i', $value) === 1;
+        return Links::isAllowed($value) && ($allowAbsolute || str_starts_with($value, '/'));
     }
 
     /**

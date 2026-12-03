@@ -1,0 +1,41 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Render;
+
+final class Links
+{
+    private const MAX_LENGTH = 2000;
+
+    public static function isAllowed(string $href): bool
+    {
+        if (strlen($href) > self::MAX_LENGTH || $href === '') {
+            return false;
+        }
+        // whitespace (incl. Unicode) and control characters; also fails (false) on invalid UTF-8
+        if (preg_match('/[\s\p{Z}\p{Cc}\p{Cf}]/u', $href) !== 0) {
+            return false;
+        }
+        if (self::isSiteRelative($href)) {
+            return true;
+        }
+        if (preg_match('#^https?://([^/?\#]*)#i', $href, $m) === 1) {
+            return $m[1] !== '' && !str_starts_with($m[1], '@');
+        }
+        return preg_match('/^(mailto|tel):/i', $href) === 1;
+    }
+
+    public static function withPrefix(string $href, string $prefix): string
+    {
+        if ($prefix === '' || !self::isAllowed($href) || !self::isSiteRelative($href)) {
+            return $href;
+        }
+        return rtrim($prefix, '/') . $href;
+    }
+
+    private static function isSiteRelative(string $href): bool
+    {
+        return str_starts_with($href, '/') && !str_starts_with($href, '//') && !str_starts_with($href, '/\\');
+    }
+}
