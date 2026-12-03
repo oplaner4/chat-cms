@@ -6,8 +6,8 @@ The spec covers five subsystems. Each gets its own plan, and each plan ends with
 
 | # | Plan | Delivers | Depends on | Status |
 |---|---|---|---|---|
-| 1 | **Content core** | New repository; schema, validation, versioned store, shared draft, patching, Twig rendering, publish / rollback / rerender, preview render, audit log, CLI that installs and renders a demo site | none | written: `2026-12-03-chat-cms-plan-1-content-core.md` |
-| 2 | **MCP server** | `/mcp` endpoint on the Docker test host with all content and release tools, role checks, server instructions, agent-readable errors; authenticated by a test-only token validator | 1 | to write |
+| 1 | **Content core** | New repository; schema, validation, versioned store, shared draft, patching, Twig rendering, publish / rollback / rerender, preview render, audit log, CLI that installs and renders a demo site | none | done (merged to main) |
+| 2 | **MCP server** | `/mcp` endpoint on the Docker test host with all content and release tools, role checks, server instructions, agent-readable errors; authenticated by a test-only token validator | 1 | written: `2026-12-03-chat-cms-plan-2-mcp-server.md` |
 | 3 | **Sign-in** | OAuth authorization server (CIMD + dynamic registration, consent, PKCE, tokens, refresh, revoke), GitHub and OIDC upstream, allow-list and roles, browser sessions, preview served to signed-in users | 2 | to write |
 | 4 | **Media** | Upload links, type/size/pixel checks, re-encoding with orientation, variants, import from URL with the SSRF-safe fetcher, media tools, `purge_media` | 2, (3 for sessions) | to write |
 | 5 | **Operations and hardening** | Gated first setup, `site_health`, `export_site`, automatic clean-up, `.htaccess` files and security headers for mod_php / PHP-FPM, base-URL enforcement, README, end-to-end check with a real MCP client | 1–4 | to write |
