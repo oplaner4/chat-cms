@@ -1,0 +1,289 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Release;
+
+use ChatCms\Actor;
+use ChatCms\Clock;
+use ChatCms\Draft\Change;
+use ChatCms\Draft\DraftService;
+use ChatCms\Error\DomainError;
+use ChatCms\Error\DraftHasChanges;
+use ChatCms\Error\Forbidden;
+use ChatCms\Error\NotFound;
+use ChatCms\Error\NotRollbackable;
+use ChatCms\Error\StaleDraft;
+use ChatCms\Error\ValidationFailed;
+use ChatCms\Paths;
+use ChatCms\Render\CodeHash;
+use ChatCms\Render\Renderer;
+use ChatCms\Render\RenderMode;
+use ChatCms\Role;
+use ChatCms\Schema\FieldError;
+use ChatCms\Store\AuditLog;
+use ChatCms\Store\Manifest;
+use ChatCms\Store\ManifestStore;
+use ChatCms\Store\PublishLock;
+use ChatCms\Store\VersionMeta;
+use ChatCms\Store\WriteLock;
+
+/**
+ * Publish, rollback and rerender. The previous release stays live on any failure; only a fully
+ * rendered release is ever switched to.
+ */
+final class ReleaseService
+{
+    private const STALE_AFTER_SECONDS = 600;
+    private const RERENDER_NOTE = 'Re-render after code change';
+
+    public function __construct(
+        private Paths $p,
+        private ManifestStore $m,
+        private DraftService $d,
+        private Renderer $r,
+        private LiveSwitch $sw,
+        private Retention $ret,
+        private WriteLock $wl,
+        private PublishLock $pl,
+        private AuditLog $audit,
+        private Clock $clock,
+        private int $retention,
+    ) {
+    }
+
+    public function publish(Actor $a, string $note, int $draftRevision): Manifest
+    {
+        $this->requirePublisher($a);
+        $note = trim($note);
+        if ($note === '') {
+            throw new ValidationFailed([new FieldError('/note', 'is required')]);
+        }
+        return $this->pl->run(function () use ($a, $note, $draftRevision): Manifest {
+            $this->sweepStale();
+            $release = $this->wl->run(function () use ($a, $note, $draftRevision): Manifest {
+                $draft = $this->m->draft();
+                if ($draft->revision !== $draftRevision) {
+                    throw new StaleDraft($draft->revision, $this->d->changes($draftRevision)->changes);
+                }
+                return $this->createRelease($a, $note, $draft);
+            });
+            $this->renderAndSwitch($a, $release);
+            $this->audit->append($a, 'release.publish', ['release' => $release->id, 'note' => $note, 'revision' => $release->revision]);
+            return $release;
+        });
+    }
+
+    public function rollback(Actor $a, string $releaseId, bool $discardDraft = false): Manifest
+    {
+        $this->requirePublisher($a);
+        return $this->pl->run(function () use ($a, $releaseId, $discardDraft): Manifest {
+            $target = $this->m->release($releaseId) ?? throw new NotFound("release $releaseId");
+            if ($target->status !== 'ready') {
+                throw new NotRollbackable($releaseId, (string) $target->status);
+            }
+            // Fail fast before any rendering; checked again under the write lock below.
+            $this->refuseUnpublished($discardDraft);
+
+            $dir = $this->p->rendered($releaseId);
+            if (is_link($dir) || !is_dir($dir)) {
+                try {
+                    $this->r->render($target, $dir, RenderMode::Live);
+                } catch (\Throwable $e) {
+                    self::removeTree($dir);
+                    throw $e;
+                }
+            }
+
+            $discarded = $this->wl->run(function () use ($target, $discardDraft): bool {
+                $changes = $this->refuseUnpublished($discardDraft);
+                $this->sw->point($target->id);
+                $draft = $this->m->draft();
+                $draft->entries = $target->entries;
+                $draft->redirects = self::stringMap($target->redirects);
+                $draft->changedAt = [];
+                $draft->revision++;
+                $this->m->saveDraft($draft);
+                return $changes !== [];
+            });
+            $this->audit->append($a, 'release.rollback', ['release' => $target->id, 'discardedDraft' => $discarded]);
+            return $target;
+        });
+    }
+
+    public function rerender(Actor $a): Manifest
+    {
+        $this->requirePublisher($a);
+        return $this->pl->run(function () use ($a): Manifest {
+            $this->sweepStale();
+            [$from, $release] = $this->wl->run(function () use ($a): array {
+                $liveId = $this->m->currentId() ?? throw new NotFound('live release');
+                $live = $this->m->release($liveId) ?? throw new NotFound("release $liveId");
+                return [$liveId, $this->createRelease($a, self::RERENDER_NOTE, $live)];
+            });
+            $this->renderAndSwitch($a, $release);
+            $this->audit->append($a, 'release.rerender', ['release' => $release->id, 'from' => $from]);
+            return $release;
+        });
+    }
+
+    /** @return list<Manifest> newest first */
+    public function list(): array
+    {
+        return array_reverse($this->m->releases());
+    }
+
+    /** Entry changes going from one release to another; redirects are not compared. @return list<Change> */
+    public function diff(string $fromId, string $toId): array
+    {
+        $from = $this->m->release($fromId) ?? throw new NotFound("release $fromId");
+        $to = $this->m->release($toId) ?? throw new NotFound("release $toId");
+        $out = [];
+        foreach ($to->entries as $key => $v) {
+            $key = (string) $key;
+            $old = $from->entries[$key] ?? null;
+            if ($old === $v) {
+                continue;
+            }
+            [$t, $id] = explode('/', $key, 2);
+            $meta = $this->entryMeta($t, $id, $v);
+            $out[$key] = new Change($key, $old === null ? 'added' : 'modified', $meta?->byName, $meta?->at);
+        }
+        foreach ($from->entries as $key => $_) {
+            $key = (string) $key;
+            if (!array_key_exists($key, $to->entries)) {
+                $out[$key] = new Change($key, 'removed', null, null);
+            }
+        }
+        ksort($out, SORT_STRING);
+        return array_values($out);
+    }
+
+    public function codeChanged(): bool
+    {
+        $id = $this->m->currentId();
+        $live = $id === null ? null : $this->m->release($id);
+        return $live !== null && $live->codeHash !== CodeHash::current($this->p);
+    }
+
+    /** Marks releases stuck in 'rendering' for more than 10 minutes as failed and removes their folders. */
+    public function sweepStale(): int
+    {
+        return $this->wl->run(function (): int {
+            $now = $this->clock->now()->getTimestamp();
+            $count = 0;
+            foreach ($this->m->releases() as $release) {
+                if ($release->status !== 'rendering') {
+                    continue;
+                }
+                $at = $release->at === null ? false : strtotime($release->at);
+                if ($at !== false && $now - $at <= self::STALE_AFTER_SECONDS) {
+                    continue;
+                }
+                $release->status = 'failed';
+                $this->m->saveRelease($release);
+                self::removeTree($this->p->rendered($release->id));
+                $this->audit->append(null, 'release.failed', ['release' => $release->id, 'error' => 'Rendering did not finish within 10 minutes']);
+                $count++;
+            }
+            return $count;
+        });
+    }
+
+    private function requirePublisher(Actor $a): void
+    {
+        if (!$a->role->allows(Role::Publisher)) {
+            throw new Forbidden(Role::Publisher);
+        }
+    }
+
+    /** Caller holds the write lock and the publish lock. Saves the new release with status 'rendering'. */
+    private function createRelease(Actor $a, string $note, Manifest $source): Manifest
+    {
+        $release = new Manifest();
+        $release->id = $this->m->nextReleaseId();
+        $release->revision = $source->revision;
+        $release->entries = $source->entries;
+        $release->redirects = self::stringMap($source->redirects);
+        $release->note = $note;
+        $release->by = $a->id;
+        $release->byName = $a->name;
+        $release->at = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
+        $release->status = 'rendering';
+        $release->codeHash = CodeHash::current($this->p);
+        $this->m->saveRelease($release);
+        return $release;
+    }
+
+    /** Renders a 'rendering' release, then marks it ready and makes it live; on failure marks it failed and rethrows. */
+    private function renderAndSwitch(Actor $a, Manifest $release): void
+    {
+        $dir = $this->p->rendered($release->id);
+        try {
+            $this->r->render($release, $dir, RenderMode::Live);
+        } catch (\Throwable $e) {
+            self::removeTree($dir);
+            $release->status = 'failed';
+            $this->m->saveRelease($release);
+            $this->audit->append($a, 'release.failed', ['release' => $release->id, 'error' => self::shortMessage($e)]);
+            throw $e;
+        }
+        $release->status = 'ready';
+        $this->m->saveRelease($release);
+        $this->sw->point($release->id);
+        $this->ret->prune($this->retention);
+    }
+
+    /** @return list<Change> the draft's unpublished changes, which are allowed only when discarding */
+    private function refuseUnpublished(bool $discardDraft): array
+    {
+        $changes = $this->d->changes()->changes;
+        if ($changes !== [] && !$discardDraft) {
+            throw new DraftHasChanges($changes);
+        }
+        return $changes;
+    }
+
+    private function entryMeta(string $type, string $id, int $version): ?VersionMeta
+    {
+        try {
+            return $this->d->get($type, $id, $version)->meta;
+        } catch (DomainError) {
+            return null;   // unknown type or missing version: the change is still listed, without author
+        }
+    }
+
+    /** @param array<array-key, mixed> $map @return array<string, string> */
+    private static function stringMap(array $map): array
+    {
+        $out = [];
+        foreach ($map as $k => $v) {
+            $out[(string) $k] = (string) $v;
+        }
+        return $out;
+    }
+
+    private static function shortMessage(\Throwable $e): string
+    {
+        $msg = $e->getMessage();
+        return mb_strlen($msg) > 300 ? mb_substr($msg, 0, 299) . '…' : $msg;
+    }
+
+    /** Removes a tree without following symlinks; a symlink itself is just unlinked. */
+    private static function removeTree(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            @unlink($path);
+            return;
+        }
+        if (!is_dir($path)) {
+            return;
+        }
+        foreach (scandir($path) ?: [] as $f) {
+            if ($f !== '.' && $f !== '..') {
+                self::removeTree("$path/$f");
+            }
+        }
+        @rmdir($path);
+    }
+}

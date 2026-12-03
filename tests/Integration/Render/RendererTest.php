@@ -80,6 +80,13 @@ final class RendererTest extends TestCase
         self::assertStringContainsString('href="/about/"', file_get_contents("$out/index.html"));
     }
 
+    public function test_template_edited_in_the_same_process_is_used(): void
+    {
+        $this->renderLive();
+        $this->site->writeTemplate('blocks/text.html.twig', '<section class="text">NEWTPL {{ block.body|markdown }}</section>');
+        self::assertStringContainsString('NEWTPL', file_get_contents($this->renderLive() . '/index.html'));
+    }
+
     public function test_preview_prefixes_links_and_marks_noindex(): void
     {
         $this->renderer->render($this->manifest(), $out = $this->site->paths->preview(), RenderMode::Preview);

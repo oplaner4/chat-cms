@@ -6,7 +6,6 @@ namespace ChatCms\Render;
 
 use ChatCms\Paths;
 use Twig\Environment;
-use Twig\Loader\FilesystemLoader;
 use Twig\TwigFilter;
 use Twig\TwigFunction;
 
@@ -18,7 +17,7 @@ final class TwigFactory
 
     public function create(ContentSnapshot $c, RenderMode $mode): Environment
     {
-        $twig = new Environment(new FilesystemLoader($this->paths->templates()), [
+        $twig = new Environment(new ContentKeyedLoader($this->paths->templates()), [
             'autoescape' => 'html',
             'strict_variables' => true,
             'cache' => $this->paths->cache() . '/twig',
