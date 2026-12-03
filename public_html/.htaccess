@@ -1,0 +1,20 @@
+# Minimal rules for local use; Plan 5 hardens this file.
+Options -Indexes
+DirectoryIndex index.html
+
+# Apache >= 2.4.13: hand the Authorization header to PHP (mod_php and FPM alike).
+CGIPassAuth On
+
+RewriteEngine On
+
+# Fallback for older setups: expose the header as an environment variable.
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+# The MCP endpoint and its OAuth metadata go to the front controller.
+RewriteRule ^mcp$ index.php [L]
+RewriteRule ^\.well-known/oauth-protected-resource index.php [L]
+
+# Everything else is the live release.
+RewriteCond %{REQUEST_URI} !^/releases/
+RewriteCond %{REQUEST_URI} !^/index\.php$
+RewriteRule ^(.*)$ releases/current/$1 [L]

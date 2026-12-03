@@ -8,3 +8,13 @@ services:
     user: "${UID:-1000}:${GID:-1000}"
     environment:
       COMPOSER_HOME: /tmp/composer
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    ports:
+      - "8080:80"
+    volumes:
+      - .:/var/www/site
+    environment:
+      CHATCMS_DEV_AUTH: "1"

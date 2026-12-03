@@ -64,9 +64,7 @@ if (!in_array($command, ['init', 'render', 'status'], true) || count($argv) > 2)
     exit(2);
 }
 
-$root = dirname($appDir);
-$env = static fn (string $name, string $default): string => (($v = getenv($name)) !== false && $v !== '') ? rtrim($v, '/') : $default;
-$paths = new Paths($appDir, $env('CHATCMS_DATA', "$root/data"), $env('CHATCMS_PUBLIC', "$root/public_html"));
+$paths = Paths::fromRoot(dirname($appDir));
 
 try {
     $app = App::boot($paths, Config::fromFile("$appDir/config.php"));

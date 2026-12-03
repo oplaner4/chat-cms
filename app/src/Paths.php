@@ -10,6 +10,16 @@ final readonly class Paths
     {
     }
 
+    /**
+     * app/ is "$root/app"; data/ and public_html/ sit next to it unless CHATCMS_DATA / CHATCMS_PUBLIC
+     * say otherwise (empty values are ignored).
+     */
+    public static function fromRoot(string $root): self
+    {
+        $env = static fn (string $name, string $default): string => (($v = getenv($name)) !== false && $v !== '') ? rtrim($v, '/') : $default;
+        return new self("$root/app", $env('CHATCMS_DATA', "$root/data"), $env('CHATCMS_PUBLIC', "$root/public_html"));
+    }
+
     public function entries(): string { return $this->data . '/entries'; }
     public function releases(): string { return $this->data . '/releases'; }
     public function locks(): string { return $this->data . '/locks'; }
