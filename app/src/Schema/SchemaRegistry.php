@@ -44,9 +44,11 @@ final class SchemaRegistry
             $name = (string) $name;
             $spec = $blockSpecs[$name];
             $fields = self::fields($spec['fields'] ?? [], "block '$name'", $blockSpecs);
-            $obj = self::object($fields['properties'], $spec['required'] ?? [], "block '$name'");
-            $obj['properties'] = ['type' => ['const' => $name]] + $obj['properties'];
-            $obj['required'] = array_values(array_unique(['type', ...$obj['required']]));
+            $obj = self::object(
+                ['type' => ['const' => $name]] + $fields['properties'],
+                array_values(array_unique(['type', ...($spec['required'] ?? [])])),
+                "block '$name'",
+            );
             $blocks[$name] = ['schema' => $obj, 'media' => $fields['media'], 'md' => $fields['md']];
         }
 
@@ -171,7 +173,7 @@ final class SchemaRegistry
         }
         return [
             'type' => 'object',
-            'properties' => $properties,
+            'properties' => $properties === [] ? new \stdClass() : $properties,
             'required' => array_values($required),
             'additionalProperties' => false,
         ];

@@ -78,6 +78,17 @@ final class SchemaRegistryTest extends TestCase
         self::assertSame(['/meta/og'], $t->mediaPaths);
     }
 
+    public function test_empty_fields_encode_as_json_object(): void
+    {
+        $r = SchemaRegistry::fromArray(['types' => ['s' => ['kind' => 'singleton', 'fields' => []]], 'blocks' => ['b' => ['fields' => []]]]);
+        $json = json_encode($r->describe());
+        self::assertStringContainsString('"properties":{}', json_encode($r->type('s')->jsonSchema));
+        $back = json_decode($json);
+        self::assertIsObject($back->types->s->schema->properties);
+        self::assertIsObject($back->blocks->b->properties);
+        self::assertSame('b', $back->blocks->b->properties->type->const);
+    }
+
     public function test_describe(): void
     {
         $d = SchemaRegistry::fromArray($this->demo())->describe();
