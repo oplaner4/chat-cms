@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}{{ settings.siteName ?? '' }}{% endblock %}</title>
+{% if preview %}<meta name="robots" content="noindex">
+{% endif %}
+</head>
+<body>
+{% if preview %}<div class="preview-bar">Preview of release {{ release }} — not published</div>
+{% endif %}
+<header>
+<a href="{{ url('/') }}">{{ settings.siteName ?? '' }}</a>
+<nav>{% for item in settings.menu ?? [] %}<a href="{{ url(item.href) }}">{{ item.label }}</a> {% endfor %}</nav>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

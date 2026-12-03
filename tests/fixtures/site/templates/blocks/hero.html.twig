@@ -1,0 +1,5 @@
+{% set image = (block.image ?? null) ? media(block.image) : null %}
+<section class="hero">
+<h2>{{ block.title }}</h2>
+{% if image %}<img src="{{ image.url }}" alt="{{ image.alt }}"{% if image.width %} width="{{ image.width }}"{% endif %}{% if image.height %} height="{{ image.height }}"{% endif %}{% if image.variants %} srcset="{% for w, u in image.variants %}{{ u }} {{ w }}w{{ loop.last ? '' : ', ' }}{% endfor %}"{% endif %}>{% endif %}
+</section>
