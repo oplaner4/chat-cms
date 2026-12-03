@@ -6,10 +6,14 @@ declare(strict_types=1);
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
-// Public front controller: routes the MCP endpoint and its OAuth metadata; everything else is 404.
-// (Static site files are served by the web server from releases/current/, see .htaccess.)
+// Public front controller: every request it receives goes through the Router: the MCP endpoint and its
+// protected-resource metadata, and (with a 'signin' section in config.php) the OAuth server, the browser
+// sign-in and the draft preview. Anything else is 404. (Static site files are served by the web server from
+// releases/current/, see .htaccess.)
 
 use ChatCms\App;
+use ChatCms\Auth\AuthApp;
+use ChatCms\Auth\Http\Router;
 use ChatCms\Config;
 use ChatCms\Paths;
 use Http\Discovery\Psr17Factory;
@@ -17,7 +21,7 @@ use Laminas\HttpHandlerRunner\Emitter\SapiEmitter;
 
 $paths = null;
 
-/** Plain-text response straight to the client; used for 404 and 500 where no PSR-7 stack is needed. */
+/** Plain-text response straight to the client; used for the 500 where no PSR-7 stack may exist. */
 $plain = static function (int $status, string $text): void {
     if (!headers_sent()) {
         http_response_code($status);
@@ -30,12 +34,6 @@ try {
     $root = dirname(__DIR__);
     require $root . '/app/vendor/autoload.php';
     $paths = Paths::fromRoot($root);
-
-    $path = (string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-    if (!in_array($path, ['/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'], true)) {
-        $plain(404, 'Not found');
-        return;
-    }
 
     // Apache with mod_php can drop the Authorization header from $_SERVER.
     if (!isset($_SERVER['HTTP_AUTHORIZATION'])) {
@@ -53,8 +51,23 @@ try {
     }
 
     $config = Config::fromFile($paths->app . '/config.php');
-    $endpoint = App::boot($paths, $config)->mcp(getenv('CHATCMS_DEV_AUTH') === '1');
-    $response = $endpoint->handle((new Psr17Factory())->createServerRequestFromGlobals());
+    $devAuth = getenv('CHATCMS_DEV_AUTH') === '1';
+    $app = App::boot($paths, $config);
+
+    $router = new Router();
+    // Without a signin section no OAuth key is ever needed: the sign-in routes simply do not exist (404).
+    if ($config->signin !== null) {
+        AuthApp::boot($app, $devAuth)->routes($router);
+    }
+    // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.
+    $mcp = static fn ($request) => $app->mcp($devAuth)->handle($request);
+    foreach (['/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'] as $path) {
+        foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'] as $method) {
+            $router->add($method, $path, $mcp);
+        }
+    }
+
+    $response = $router->dispatch((new Psr17Factory())->createServerRequestFromGlobals());
     (new SapiEmitter())->emit($response);
 } catch (\Throwable $e) {
     if ($paths instanceof Paths) {

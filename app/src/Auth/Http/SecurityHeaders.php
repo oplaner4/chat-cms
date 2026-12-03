@@ -31,4 +31,15 @@ final class SecurityHeaders
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('X-Content-Type-Options', 'nosniff');
     }
+
+    /**
+     * For the draft preview: the site's own pages, with their stylesheets, inline styles, images and fonts
+     * from this origin; no scripts, no forms, no framing. The other headers as for system pages.
+     */
+    public static function preview(ResponseInterface $r): ResponseInterface
+    {
+        return self::apply($r)
+            ->withHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            ->withHeader('X-Robots-Tag', 'noindex');
+    }
 }

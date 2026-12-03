@@ -1,0 +1,20 @@
+{% extends 'base.html.twig' %}
+{% block title %}Development sign-in{% endblock %}
+{% block body %}
+<h1>Development sign-in</h1>
+<p class="muted">No real login: this page exists only with the dev provider and CHATCMS_DEV_AUTH=1. Never enable it on a public server.</p>
+{% if users is empty %}
+<p>No one is on the allow-list. Add people to <code>users</code> in <code>app/config.php</code>.</p>
+{% else %}
+<p>Sign in as:</p>
+<form method="post" action="/signin/dev">
+<input type="hidden" name="state" value="{{ state }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<ul>
+{% for u in users %}
+<li><button type="submit" name="user" value="{{ u.value }}">{{ u.name }}</button> <span class="muted">{{ u.value }}, {{ u.role }}</span></li>
+{% endfor %}
+</ul>
+</form>
+{% endif %}
+{% endblock %}

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Http;
 
+use ChatCms\App;
+use ChatCms\Config;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
 
@@ -19,13 +21,15 @@ final class SmokeTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->site = TempSite::create();
+        // The shipped schema and theme, so the site can be installed and previewed.
+        $this->site = TempSite::createFromShipped();
         $root = $this->site->root();
         $repo = dirname(__DIR__, 2);
 
         // The temp site is laid out like a real one: app/ (with the repo's vendor), data/, public_html/index.php.
         symlink("$repo/app/vendor", "$root/app/vendor");
         copy("$repo/public_html/index.php", "$root/public_html/index.php");
+        symlink("$repo/app/templates-system", "$root/app/templates-system");
 
         $this->port = self::freePort();
         $config = [
@@ -33,6 +37,8 @@ final class SmokeTest extends TestCase
             'base_url' => 'http://localhost:' . $this->port,
             'users' => [['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher']],
             'dev_tokens' => [self::TOKEN => ['provider' => 'github', 'id' => 7, 'client' => 'smoke']],
+            // The dev provider (CHATCMS_DEV_AUTH=1 below): browser sign-in without an upstream.
+            'signin' => ['provider' => 'dev'],
         ];
         file_put_contents("$root/app/config.php", '<?php return ' . var_export($config, true) . ';');
 
@@ -83,8 +89,9 @@ final class SmokeTest extends TestCase
     }
 
     /**
+     * Redirects are not followed. Set-Cookie lines are collected in 'cookies' (name => value).
      * @param array<string,string> $headers
-     * @return array{status:int, headers:array<string,string>, body:string}
+     * @return array{status:int, headers:array<string,string>, cookies:array<string,string>, body:string}
      */
     private function request(string $method, string $path, ?string $body = null, array $headers = []): array
     {
@@ -98,20 +105,31 @@ final class SmokeTest extends TestCase
             'header' => implode("\r\n", $lines),
             'content' => $body ?? '',
             'ignore_errors' => true,
+            'follow_location' => 0,
             'timeout' => 10,
         ]]);
         $text = @file_get_contents("http://127.0.0.1:{$this->port}$path", false, $context);
         self::assertNotFalse($text, "no response for $method $path");
-        $out = ['status' => 0, 'headers' => [], 'body' => $text];
+        $out = ['status' => 0, 'headers' => [], 'cookies' => [], 'body' => $text];
         foreach ($http_response_header as $i => $line) {
             if ($i === 0) {
                 $out['status'] = (int) explode(' ', $line)[1];
             } elseif (str_contains($line, ':')) {
                 [$k, $v] = explode(':', $line, 2);
                 $out['headers'][strtolower($k)] = trim($v);
+                if (strtolower($k) === 'set-cookie') {
+                    [$name, $value] = explode('=', explode(';', trim($v), 2)[0], 2);
+                    $out['cookies'][$name] = $value;
+                }
             }
         }
         return $out;
+    }
+
+    /** @param array<string,string> $cookies */
+    private static function cookieHeader(array $cookies): string
+    {
+        return implode('; ', array_map(static fn (string $k, string $v): string => "$k=$v", array_keys($cookies), $cookies));
     }
 
     /** @return array{status:int, headers:array<string,string>, body:string} */
@@ -184,6 +202,76 @@ final class SmokeTest extends TestCase
         $r = $this->request('GET', '/nope');
         self::assertSame(404, $r['status']);
         self::assertSame('Not found', $r['body']);
+    }
+
+    public function test_browser_signin_and_preview_over_real_http(): void
+    {
+        $base = 'http://localhost:' . $this->port;
+
+        $r = $this->request('GET', '/.well-known/oauth-authorization-server');
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertSame($base, json_decode($r['body'], true)['issuer'] ?? null);
+
+        // No session: to the sign-in, with the way back.
+        $r = $this->request('GET', '/_preview/');
+        self::assertSame(302, $r['status'], $r['body']);
+        self::assertSame('/signin?return=%2F_preview%2F', $r['headers']['location'] ?? null);
+
+        // Install the site (as `cms init` would), then render the draft preview through MCP.
+        App::boot($this->site->paths, Config::fromFile($this->site->root() . '/app/config.php'))->installer->install();
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'preview', 'arguments' => new \stdClass()]]);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertSame($base . '/_preview/', json_decode($r['body'], true)['result']['structuredContent']['url'] ?? null, $r['body']);
+
+        // Browser sign-in with the dev provider: /signin → /signin/dev → /oauth/callback → /_preview/.
+        $r = $this->request('GET', '/signin?return=' . rawurlencode('/_preview/'));
+        self::assertSame(302, $r['status'], $r['body']);
+        $jar = ['chatcms_flow' => $r['cookies']['chatcms_flow'] ?? ''];
+        $location = $r['headers']['location'] ?? '';
+        self::assertStringStartsWith($base . '/signin/dev?state=', $location);
+        $state = substr($location, strlen($base . '/signin/dev?state='));
+
+        $r = $this->request('GET', '/signin/dev?state=' . $state, null, ['Cookie' => self::cookieHeader($jar)]);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertSame(1, preg_match('/name="csrf" value="([0-9a-f]+)"/', $r['body'], $m), $r['body']);
+        $form = http_build_query(['state' => $state, 'csrf' => $m[1], 'user' => 'github:7']);
+        $r = $this->request('POST', '/signin/dev', $form, ['Cookie' => self::cookieHeader($jar), 'Content-Type' => 'application/x-www-form-urlencoded']);
+        self::assertSame(302, $r['status'], $r['body']);
+        $callback = $r['headers']['location'] ?? '';
+        self::assertStringStartsWith($base . '/oauth/callback?', $callback);
+
+        $r = $this->request('GET', substr($callback, strlen($base)), null, ['Cookie' => self::cookieHeader($jar)]);
+        self::assertSame(302, $r['status'], $r['body']);
+        self::assertSame('/_preview/', $r['headers']['location'] ?? null);
+        self::assertNotEmpty($r['cookies']['chatcms_session'] ?? '');
+        $jar = ['chatcms_session' => $r['cookies']['chatcms_session']];
+
+        $r = $this->request('GET', '/_preview/', null, ['Cookie' => self::cookieHeader($jar)]);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertStringStartsWith('text/html', $r['headers']['content-type'] ?? '');
+        self::assertSame('noindex', $r['headers']['x-robots-tag'] ?? null);
+        self::assertStringContainsString('<html', $r['body']);
+        self::assertSame(404, $this->request('GET', '/_preview/../app/config.php', null, ['Cookie' => self::cookieHeader($jar)])['status']);
+    }
+
+    public function test_without_signin_config_only_mcp_and_its_metadata_exist(): void
+    {
+        $file = $this->site->root() . '/app/config.php';
+        $config = require $file;
+        unset($config['signin']);
+        file_put_contents($file, '<?php return ' . var_export($config, true) . ';');
+
+        foreach (['/signin', '/signin/dev?state=x', '/_preview/', '/oauth/authorize', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'] as $path) {
+            $r = $this->request('GET', $path);
+            self::assertSame(404, $r['status'], $path);
+            self::assertSame('Not found', $r['body'], $path);
+        }
+        self::assertSame(404, $this->request('POST', '/oauth/token', 'grant_type=x', ['Content-Type' => 'application/x-www-form-urlencoded'])['status']);
+        self::assertSame(200, $this->request('GET', '/.well-known/oauth-protected-resource/mcp')['status']);
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => ['name' => 'describe_site', 'arguments' => new \stdClass()]]);
+        self::assertSame(200, $r['status'], $r['body']);
+        // No OAuth key was ever needed.
+        self::assertDirectoryDoesNotExist($this->site->root() . '/data/auth/keys');
     }
 
     public function test_server_error_is_generic_and_logged(): void

@@ -30,16 +30,22 @@ final class OAuthHarness
     public string $ip = self::IP;
 
     private function __construct(
-        public readonly App $app,
-        public readonly AuthApp $auth,
+        public App $app,
+        public AuthApp $auth,
         public readonly TempSite $site,
         public readonly FixedClock $clock,
         public readonly FakeUpstream $upstream,
-        private readonly Router $router,
+        private Router $router,
+        private readonly bool $devAuth,
+        private readonly bool $fakeUpstream,
     ) {
     }
 
-    public static function create(): self
+    /**
+     * @param array<string, mixed> $config       merged over the default config (base_url, users)
+     * @param bool                 $fakeUpstream false: the upstream is built from config (e.g. the dev provider)
+     */
+    public static function create(array $config = [], bool $devAuth = false, bool $fakeUpstream = true): self
     {
         $site = TempSite::createFromShipped();
         // The system pages ship with the code under app/templates-system.
@@ -51,15 +57,29 @@ final class OAuthHarness
             ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'],
             ['provider' => 'github', 'id' => 8, 'name' => 'bob', 'role' => 'editor'],
         ];
-        file_put_contents($site->paths->app . '/config.php', '<?php return ' . var_export(['base_url' => self::BASE, 'users' => $users], true) . ';');
+        file_put_contents($site->paths->app . '/config.php', '<?php return ' . var_export(array_merge(['base_url' => self::BASE, 'users' => $users], $config), true) . ';');
         $clock = new FixedClock('2026-12-03T10:00:00Z');
         $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock);
         $app->installer->install();
         $upstream = new FakeUpstream();
-        $auth = AuthApp::boot($app, false, $upstream);
+        $auth = AuthApp::boot($app, $devAuth, $fakeUpstream ? $upstream : null);
         $router = new Router();
         $auth->routes($router);
-        return new self($app, $auth, $site, $clock, $upstream, $router);
+        return new self($app, $auth, $site, $clock, $upstream, $router, $devAuth, $fakeUpstream);
+    }
+
+    /**
+     * Rewrites app/config.php and boots again, as the next request would; the stored records stay.
+     * @param callable(array<string, mixed>): array<string, mixed> $fn
+     */
+    public function reconfigure(callable $fn): void
+    {
+        $file = $this->site->paths->app . '/config.php';
+        file_put_contents($file, '<?php return ' . var_export($fn(require $file), true) . ';');
+        $this->app = App::boot($this->site->paths, Config::fromFile($file), $this->clock);
+        $this->auth = AuthApp::boot($this->app, $this->devAuth, $this->fakeUpstream ? $this->upstream : null);
+        $this->router = new Router();
+        $this->auth->routes($this->router);
     }
 
     public function destroy(): void

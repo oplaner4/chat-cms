@@ -30,7 +30,8 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * GET /oauth/callback (back from the upstream sign-in: allow-list check, issued page) and
+ * GET /oauth/callback (back from the upstream sign-in: allow-list check; for an OAuth flow the issued
+ * page, for a browser flow a session and a redirect to its return path) and
  * POST /oauth/continue (issues the authorization code to the client).
  */
 final class CallbackController
@@ -87,7 +88,8 @@ final class CallbackController
             return $this->errors->badRequest(self::EXPIRED, 'callback: unknown state or state of another flow');
         }
         $flow = $this->flows->get($flowId);
-        if ($flow === null || ($flow['kind'] ?? null) !== 'oauth' || !is_string($flow['upstream_verifier'] ?? null) || isset($flow['identity'])) {
+        $kind = $flow['kind'] ?? null;
+        if ($flow === null || !in_array($kind, ['oauth', 'browser'], true) || !is_string($flow['upstream_verifier'] ?? null) || isset($flow['identity'])) {
             return $this->errors->badRequest(self::EXPIRED, 'callback: flow missing, not approved or already signed in');
         }
 
@@ -102,11 +104,21 @@ final class CallbackController
             return $this->deny($flowId, $e, $provider->name());
         }
 
-        $clientId = (string) $flow['client_id'];
+        $clientId = $kind === 'oauth' ? (string) $flow['client_id'] : BrowserSignInController::CLIENT;
         try {
             $actor = $this->resolver->resolve(['provider' => $who->provider, 'uid' => $who->uid, 'client' => $clientId]);
         } catch (NotAllowed) {
             return $this->deny($flowId, null, $who->provider, $who);
+        }
+        if ($kind === 'browser') {
+            // Browser sign-in: the flow ends here; a session, then back to the page that asked.
+            if ($this->flows->take($flowId) === null) {
+                return $this->errors->badRequest(self::EXPIRED, 'callback: browser flow already used');
+            }
+            $this->audit->append($actor, 'signin', ['provider' => $who->provider, 'uid' => $who->uid, 'client_id' => null]);
+            $return = BrowserSignInController::safeReturn(is_string($flow['return'] ?? null) ? $flow['return'] : null) ?? '/';
+            $res = $this->http->createResponse(302)->withHeader('Location', $return)->withHeader('Cache-Control', 'no-store');
+            return $this->sessions->start($this->flows->clearCookie($res), $who, $r);
         }
         $client = $this->clients->find($clientId);
         if ($client === null) {
@@ -133,7 +145,7 @@ final class CallbackController
             'client_name' => $client->name,
             'csrf' => $csrf,
         ], 200, AuthorizeController::origin((string) $flow['redirect_uri']));
-        return $this->sessions->start($res, $who);
+        return $this->sessions->start($res, $who, $r);
     }
 
     private function doContinue(ServerRequestInterface $r): ResponseInterface

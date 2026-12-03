@@ -7,8 +7,10 @@ namespace ChatCms\Auth;
 use ChatCms\App;
 use ChatCms\Auth\Clients\ClientRegistry;
 use ChatCms\Auth\Controllers\AuthorizeController;
+use ChatCms\Auth\Controllers\BrowserSignInController;
 use ChatCms\Auth\Controllers\CallbackController;
 use ChatCms\Auth\Controllers\MetadataController;
+use ChatCms\Auth\Controllers\PreviewController;
 use ChatCms\Auth\Controllers\RegistrationController;
 use ChatCms\Auth\Controllers\TokenController;
 use ChatCms\Auth\Http\Cookies;
@@ -37,6 +39,7 @@ final class AuthApp
         public readonly RateLimiter $limiter,
         public readonly Flows $flows,
         private readonly UpstreamFactory $upstreamFactory,
+        private readonly bool $devAuth,
         ?UpstreamProvider $upstream,
     ) {
         $this->upstreamProvider = $upstream;
@@ -64,6 +67,7 @@ final class AuthApp
             new RateLimiter($store, $clock),
             new Flows($store, $cookies, $clock),
             new UpstreamFactory($app->config, $devAuth, $store),
+            $devAuth,
             $upstream,
         );
     }
@@ -96,5 +100,15 @@ final class AuthApp
         $token = new TokenController($config, $this->server, $this->families, new Keys($this->app->paths), $this->limiter, $this->errors);
         $r->add('POST', '/oauth/token', $token->token(...));
         $r->add('POST', '/oauth/revoke', $token->revoke(...));
+
+        $browser = new BrowserSignInController($config, $this->devAuth, $this->flows, $this->store, $this->sessions, $this->limiter, $this->html, $this->errors, $upstream);
+        $r->add('GET', '/signin', $browser->signin(...));
+        $r->add('POST', '/signout', $browser->signout(...));
+        $r->add('GET', '/signin/dev', $browser->devPage(...));
+        $r->add('POST', '/signin/dev', $browser->devChoose(...));
+
+        $preview = new PreviewController($this->app->paths, $config, $this->sessions);
+        $r->add('GET', '/_preview', $preview->root(...));
+        $r->add('GET', '/_preview/*', $preview->serve(...));
     }
 }
