@@ -16,6 +16,7 @@ final class CliTest extends TestCase
     private TempSite $site;
     private string $tmpData;
     private string $tmpPublic;
+    private bool $debug = false;
 
     protected function setUp(): void
     {
@@ -102,12 +103,32 @@ final class CliTest extends TestCase
         self::assertStringStartsWith('  page/about: ', $lines[1]);
     }
 
+    public function test_unexpected_errors_exit_1_without_trace(): void
+    {
+        file_put_contents($this->site->paths->app . '/config.php', "<?php return [\n");
+        [$code, $out, $err] = $this->cms('status');
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertStringStartsWith('Error: ', $err);
+        self::assertStringNotContainsString('#0 ', $err);
+
+        $this->debug = true;
+        [$code, , $err] = $this->cms('status');
+        self::assertSame(1, $code);
+        self::assertStringStartsWith('Error: ', $err);
+        self::assertStringContainsString('#0 ', $err);
+    }
+
     /** @return array{int, string, string} exit code, stdout, stderr */
     private function cms(string ...$args): array
     {
         $env = getenv();
         $env['CHATCMS_DATA'] = $this->tmpData;
         $env['CHATCMS_PUBLIC'] = $this->tmpPublic;
+        unset($env['CHATCMS_DEBUG']);
+        if ($this->debug) {
+            $env['CHATCMS_DEBUG'] = '1';
+        }
         $proc = proc_open(
             [PHP_BINARY, $this->site->paths->app . '/bin/cms', ...$args],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],

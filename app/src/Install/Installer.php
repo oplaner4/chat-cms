@@ -35,10 +35,13 @@ final class Installer
         return is_file($this->marker());
     }
 
-    /** @throws \LogicException when already installed or any release exists */
+    /**
+     * Releases that are only 'failed' or 'rendering' (a first publish that died) do not block a retry.
+     * @throws \LogicException when the marker or any ready release exists
+     */
     public function install(): Manifest
     {
-        if ($this->isInstalled() || $this->manifests->releases() !== []) {
+        if ($this->isInstalled() || $this->hasReadyRelease()) {
             throw new \LogicException('Already installed');
         }
         foreach ([$this->p->data, $this->p->entries(), $this->p->releases(), $this->p->locks(), $this->p->cache(), $this->p->public . '/releases'] as $dir) {
@@ -60,6 +63,16 @@ final class Installer
             throw new \RuntimeException('Cannot write ' . $this->marker());
         }
         return $release;
+    }
+
+    private function hasReadyRelease(): bool
+    {
+        foreach ($this->manifests->releases() as $release) {
+            if ($release->status === 'ready') {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function marker(): string

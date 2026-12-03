@@ -6,6 +6,7 @@ declare(strict_types=1);
 // chat-cms command line. Works from any directory.
 // Paths: app/ is the parent of this script's folder; data/ and public_html/ sit next to app/
 // unless CHATCMS_DATA / CHATCMS_PUBLIC say otherwise. Config: app/config.php.
+// Errors exit 1 with 'Error: <message>'; CHATCMS_DEBUG=1 adds the stack trace.
 
 use ChatCms\Actor;
 use ChatCms\App;
@@ -86,10 +87,15 @@ try {
             echo 'Code changed: ' . ($app->releases->codeChanged() ? 'yes' : 'no') . "\n";
             break;
     }
-} catch (DomainError|\LogicException $e) {
+} catch (\Throwable $e) {
+    // DomainError and LogicException are expected; anything else is reported the same way.
     $lines = ['Error: ' . $e->getMessage()];
     if ($e instanceof DomainError) {
         array_push($lines, ...payloadLines($e));
+    }
+    if (getenv('CHATCMS_DEBUG') === '1') {
+        $lines[] = get_class($e) . ' in ' . $e->getFile() . ':' . $e->getLine();
+        $lines[] = $e->getTraceAsString();
     }
     fwrite(STDERR, implode("\n", $lines) . "\n");
     exit(1);
