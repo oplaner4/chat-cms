@@ -25,7 +25,7 @@ final class SiteToolsTest extends TestCase
     public function test_describe_site_for_an_agent(): void
     {
         $r = $this->h->call('describe_site')['structured'];
-        self::assertSame(['name' => 'alice', 'role' => 'publisher'], $r['you']);
+        self::assertSame(['id' => 'github:7', 'name' => 'alice', 'role' => 'publisher'], $r['you']);
         self::assertArrayHasKey('page', $r['types']['types']);
         self::assertSame('r_0001', $r['live_release']);
         self::assertSame(['', 'about'], array_column($r['pages'], 'slug'));
@@ -42,7 +42,7 @@ final class SiteToolsTest extends TestCase
 
     public function test_describe_site_as_editor(): void
     {
-        self::assertSame(['name' => 'bob', 'role' => 'editor'], $this->h->call('describe_site', [], 'bob')['structured']['you']);
+        self::assertSame(['id' => 'github:8', 'name' => 'bob', 'role' => 'editor'], $this->h->call('describe_site', [], 'bob')['structured']['you']);
     }
 
     public function test_instructions_cover_the_workflow(): void

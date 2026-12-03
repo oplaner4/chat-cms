@@ -57,7 +57,7 @@ final class SiteTools
         return [
             'site_name' => $siteName,
             'base_url' => $app->config->baseUrl,
-            'you' => ['name' => $actor->name, 'role' => $actor->role->value],
+            'you' => ['id' => $actor->id, 'name' => $actor->name, 'role' => $actor->role->value],
             'types' => $app->schema->describe(),
             'pages' => $pages,
             'guidelines' => [

@@ -198,4 +198,13 @@ final class SmokeTest extends TestCase
         self::assertIsArray($line);
         self::assertSame(['at', 'class', 'message', 'file', 'line'], array_keys($line));
     }
+
+    public function test_php_warnings_never_reach_the_body(): void
+    {
+        // A config that emits a warning before failing: display_errors must be off, so the body stays generic.
+        file_put_contents($this->site->root() . '/app/config.php', '<?php trigger_error("leaky-warning", E_USER_WARNING); return "nope";');
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list']);
+        self::assertSame(500, $r['status'], $r['body']);
+        self::assertSame('Server error', $r['body']);
+    }
 }

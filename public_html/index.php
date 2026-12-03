@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+// PHP notices and warnings go to the log, never into a response body.
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
 // Public front controller: routes the MCP endpoint and its OAuth metadata; everything else is 404.
 // (Static site files are served by the web server from releases/current/, see .htaccess.)
 

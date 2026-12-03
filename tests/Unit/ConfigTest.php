@@ -90,4 +90,55 @@ final class ConfigTest extends TestCase
             }
         }
     }
+
+    #[DataProvider('badUsers')]
+    public function test_rejects_bad_user_entry(mixed $entry, string $message): void
+    {
+        $ok = ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'];
+        try {
+            Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'users' => [$ok, $ok, $entry]]));
+            self::fail('expected SchemaError');
+        } catch (SchemaError $e) {
+            self::assertStringContainsString($message, $e->getMessage());
+        }
+    }
+
+    public static function badUsers(): array
+    {
+        $ok = ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'];
+        return [
+            'not an array' => ['x', 'users[2] must be an array'],
+            'missing provider' => [array_diff_key($ok, ['provider' => 1]), 'users[2].provider must be a non-empty string'],
+            'empty provider' => [['provider' => ''] + $ok, 'users[2].provider must be a non-empty string'],
+            'missing id' => [array_diff_key($ok, ['id' => 1]), 'users[2].id must be an integer or a non-empty string'],
+            'empty id' => [['id' => ''] + $ok, 'users[2].id must be an integer or a non-empty string'],
+            'float id' => [['id' => 1.5] + $ok, 'users[2].id must be an integer or a non-empty string'],
+            'missing name' => [array_diff_key($ok, ['name' => 1]), 'users[2].name must be a non-empty string'],
+            'int name' => [['name' => 3] + $ok, 'users[2].name must be a non-empty string'],
+            'missing role' => [array_diff_key($ok, ['role' => 1]), "users[2].role must be 'editor' or 'publisher'"],
+            'bad role' => [['role' => 'admin'] + $ok, "users[2].role must be 'editor' or 'publisher'"],
+        ];
+    }
+
+    public function test_valid_users_load(): void
+    {
+        $users = [['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'], ['provider' => 'google', 'id' => 'abc', 'name' => 'bob', 'role' => 'editor']];
+        self::assertSame($users, Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'users' => $users]))->users);
+    }
+
+    public function test_dev_token_with_bad_characters_rejected_without_echoing_it(): void
+    {
+        foreach (['bad token ' . str_repeat('x', 32), 'bad"token' . str_repeat('x', 32), str_repeat('x', 32) . '=abc', "tok\n" . str_repeat('x', 32)] as $t) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'http://localhost:8080', 'dev_tokens' => [$t => ['provider' => 'github', 'id' => 7]]]));
+                self::fail('expected SchemaError');
+            } catch (SchemaError $e) {
+                self::assertStringContainsString('dev_tokens', $e->getMessage());
+                self::assertStringNotContainsString($t, $e->getMessage());
+                self::assertStringNotContainsString(str_repeat('x', 32), $e->getMessage());
+            }
+        }
+        $ok = 'Ab0-._~+/' . str_repeat('z', 30) . '==';
+        self::assertArrayHasKey($ok, Config::fromFile($this->cfg(['base_url' => 'http://localhost:8080', 'dev_tokens' => [$ok => ['provider' => 'github', 'id' => 7]]]))->devTokens);
+    }
 }

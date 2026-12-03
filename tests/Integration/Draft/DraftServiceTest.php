@@ -84,7 +84,7 @@ final class DraftServiceTest extends TestCase
             $this->svc->save(Actors::editor(), 'page', 'new', $this->page('new'), 1);
             self::fail();
         } catch (NotFound $e) {
-            self::assertSame('page/new (not in the draft; create it without baseVersion)', $e->what);
+            self::assertSame('page/new (not in the draft; create it without base_version)', $e->what);
         }
         self::assertSame([], $this->entries->versions('page', 'new'));
         $this->svc->save(Actors::editor('ann'), 'page', 'new', $this->page('new'), null);

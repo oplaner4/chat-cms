@@ -98,6 +98,12 @@ final class EntryToolsTest extends TestCase
         self::assertSame(['type' => 'object'], $this->h->definition('save_entry')->inputSchema['properties']['data']);
     }
 
+    public function test_descriptions_name_the_right_fields(): void
+    {
+        self::assertStringContainsString('draft_version', $this->h->definition('get_entry')->description);
+        self::assertStringStartsWith('Remove an entry from the draft', $this->h->definition('delete_entry')->description);
+    }
+
     public function test_history_and_restore(): void
     {
         $this->patchTitle('A', 1);

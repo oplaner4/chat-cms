@@ -298,7 +298,7 @@ final class ReleaseService
             throw new DraftHasChanges($draft->changes, $draft->revision);
         }
         if ($draftRevision === null) {
-            throw new ValidationFailed([new FieldError('/draftRevision', 'is required when discarding changes')]);
+            throw new ValidationFailed([new FieldError('/draft_revision', 'is required when discarding changes')]);
         }
         if ($draftRevision !== $draft->revision) {
             throw new StaleDraft($draft->revision, $this->d->changes($draftRevision)->changes);

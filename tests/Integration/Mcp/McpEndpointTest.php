@@ -165,7 +165,7 @@ final class McpEndpointTest extends TestCase
     public function test_foreign_host_is_rejected(): void
     {
         foreach (['evil.example', 'evil.example:8080', 'localhost:9999'] as $host) {
-            self::assertContains($this->raw('tools/call', $this->token, ['name' => 'describe_site', 'arguments' => new \stdClass()], host: $host)->getStatusCode(), [403, 421], $host);
+            self::assertSame(421, $this->raw('tools/call', $this->token, ['name' => 'describe_site', 'arguments' => new \stdClass()], host: $host)->getStatusCode(), $host);
         }
     }
 

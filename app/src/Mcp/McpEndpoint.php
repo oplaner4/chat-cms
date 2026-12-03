@@ -43,9 +43,9 @@ final class McpEndpoint
 
         // The SDK's DNS-rebinding check compares the host name only; the port must match too.
         if (!$this->hostMatches($request->getHeaderLine('Host'))) {
-            return $factory->createResponse(403)
+            return $factory->createResponse(421)
                 ->withHeader('Content-Type', 'text/plain')
-                ->withBody($factory->createStream('Forbidden: Invalid Host header.'));
+                ->withBody($factory->createStream('Misdirected request: invalid Host header.'));
         }
 
         $metadata = new ProtectedResourceMetadata(

@@ -215,7 +215,7 @@ final class DraftService
             throw $this->conflict($type, $id, $current);
         }
         if ($current === null && $baseVersion !== null) {
-            throw new NotFound("{$key} (not in the draft; create it without baseVersion)");
+            throw new NotFound("{$key} (not in the draft; create it without base_version)");
         }
 
         $errors = $this->validator->validate($type, $data, $this->mediaExists(...));

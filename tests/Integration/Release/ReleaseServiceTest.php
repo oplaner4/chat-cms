@@ -443,7 +443,7 @@ final class ReleaseServiceTest extends TestCase
             $this->rel->rollback(Actors::publisher(), 'r_0001', discardDraft: true);
             self::fail('expected ValidationFailed');
         } catch (ValidationFailed $e) {
-            self::assertSame('/draftRevision', $e->errors[0]->path);
+            self::assertSame('/draft_revision', $e->errors[0]->path);
             self::assertSame('is required when discarding changes', $e->errors[0]->message);
         }
         self::assertSame('r_0002', $this->switch->liveId());

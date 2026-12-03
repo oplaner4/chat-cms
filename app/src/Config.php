@@ -47,7 +47,39 @@ final readonly class Config
         if (!is_array($users)) {
             throw new SchemaError('Config: users must be a list');
         }
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, array_values($users), self::devTokens($raw['dev_tokens'] ?? []));
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []));
+    }
+
+    /**
+     * @param array<mixed> $raw
+     * @return list<array{provider:string,id:string|int,name:string,role:string}>
+     */
+    private static function users(array $raw): array
+    {
+        $out = [];
+        foreach (array_values($raw) as $i => $u) {
+            if (!is_array($u)) {
+                throw new SchemaError("Config: users[$i] must be an array with provider, id, name and role");
+            }
+            $provider = $u['provider'] ?? null;
+            if (!is_string($provider) || $provider === '') {
+                throw new SchemaError("Config: users[$i].provider must be a non-empty string");
+            }
+            $id = $u['id'] ?? null;
+            if (!(is_int($id) || (is_string($id) && $id !== ''))) {
+                throw new SchemaError("Config: users[$i].id must be an integer or a non-empty string");
+            }
+            $name = $u['name'] ?? null;
+            if (!is_string($name) || $name === '') {
+                throw new SchemaError("Config: users[$i].name must be a non-empty string");
+            }
+            $role = $u['role'] ?? null;
+            if (!is_string($role) || Role::tryFrom($role) === null) {
+                throw new SchemaError("Config: users[$i].role must be 'editor' or 'publisher'");
+            }
+            $out[] = $u;
+        }
+        return $out;
     }
 
     /** @return array<string, array{provider:string, id:string|int, client:string}> */
@@ -61,6 +93,10 @@ final readonly class Config
             $token = (string) $token;
             if (strlen($token) < 32) {
                 throw new SchemaError('Config: every dev_tokens key must be at least 32 characters');
+            }
+            // The bearer token charset (RFC 6750 b64token) the MCP SDK accepts.
+            if (preg_match('#^[A-Za-z0-9\-._~+/]+=*$#D', $token) !== 1) {
+                throw new SchemaError('Config: every dev_tokens key may only use A-Z a-z 0-9 - . _ ~ + / with trailing = padding');
             }
             if (!is_array($v)) {
                 throw new SchemaError('Config: every dev_tokens value must be an array with provider and id');

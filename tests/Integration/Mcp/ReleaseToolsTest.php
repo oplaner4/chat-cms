@@ -68,7 +68,7 @@ final class ReleaseToolsTest extends TestCase
         self::assertSame('page/about', $first['details']['changes'][0]['key']);
         $bad = $this->h->call('rollback', ['release' => 'r_0001', 'discard_draft' => true])['structured'];
         self::assertSame('ValidationFailed', $bad['error']);
-        self::assertSame('/draftRevision', $bad['details']['errors'][0]['path']);
+        self::assertSame('/draft_revision', $bad['details']['errors'][0]['path']);
         $ok = $this->h->call('rollback', ['release' => 'r_0001', 'discard_draft' => true, 'draft_revision' => $rev])['structured'];
         self::assertSame('r_0001', $ok['release']);
         self::assertTrue($ok['live']);

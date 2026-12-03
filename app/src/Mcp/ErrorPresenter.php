@@ -87,7 +87,7 @@ final class ErrorPresenter
     {
         try {
             $dir = $this->paths->data . '/logs';
-            if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+            if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
                 return;
             }
             $line = json_encode([
