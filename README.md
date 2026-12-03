@@ -37,4 +37,4 @@ docker compose run --rm dev composer install
 docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled
 ```
 
-The same check runs in CI on every push and pull request. Commits made before the rules were added are not checked.
+Commits made before the rules were added are not checked.
