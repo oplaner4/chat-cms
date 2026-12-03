@@ -1,0 +1,46 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Unit\Auth\Http;
+
+use ChatCms\Auth\Http\Html;
+use ChatCms\Paths;
+use PHPUnit\Framework\TestCase;
+
+final class HtmlTest extends TestCase
+{
+    private function html(): Html
+    {
+        return new Html(new Paths(dirname(__DIR__, 4) . '/app', '/nonexistent', '/nonexistent'));
+    }
+
+    public function test_page_carries_security_headers(): void
+    {
+        $r = $this->html()->page('error.html.twig', ['title' => 'Oops', 'message' => 'Nope', 'incident_id' => 'abc123'], 500);
+        self::assertSame(500, $r->getStatusCode());
+        self::assertSame("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", $r->getHeaderLine('Content-Security-Policy'));
+        self::assertSame('DENY', $r->getHeaderLine('X-Frame-Options'));
+        self::assertSame('no-referrer', $r->getHeaderLine('Referrer-Policy'));
+        self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $r->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame('text/html; charset=utf-8', $r->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('abc123', (string) $r->getBody());
+    }
+
+    public function test_form_action_origin_appended_and_validated(): void
+    {
+        $r = $this->html()->page('denied.html.twig', ['title' => 'T', 'message' => 'M'], 403, 'http://127.0.0.1:3000');
+        self::assertStringContainsString("form-action 'self' http://127.0.0.1:3000;", $r->getHeaderLine('Content-Security-Policy'));
+        $this->expectException(\InvalidArgumentException::class);
+        $this->html()->page('denied.html.twig', ['title' => 'T', 'message' => 'M'], 403, "https://x.com; script-src *");
+    }
+
+    public function test_context_is_escaped_and_error_incident_optional(): void
+    {
+        $body = (string) $this->html()->page('error.html.twig', ['title' => '<b>x</b>', 'message' => '<script>1</script>'])->getBody();
+        self::assertStringNotContainsString('<script>1', $body);
+        self::assertStringContainsString('&lt;b&gt;x', $body);
+        self::assertStringNotContainsString('Incident', $body);
+    }
+}
