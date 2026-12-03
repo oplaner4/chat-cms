@@ -311,4 +311,70 @@ final class DraftServiceTest extends TestCase
         self::assertSame('entry.restore', $row['action']);
         self::assertSame(['key' => 'page/a', 'version' => 2, 'from' => 1], $row['details']);
     }
+
+    public function test_new_page_at_redirect_source_prunes_the_redirect(): void
+    {
+        $ed = Actors::editor();
+        $this->svc->save($ed, 'page', 'a', $this->page('old'), null);
+        $this->svc->save($ed, 'page', 'a', $this->page('new'), 1);
+        self::assertSame(['old' => 'new'], $this->manifests->draft()->redirects);
+        $this->svc->save($ed, 'page', 'b', $this->page('old'), null);
+        self::assertSame([], $this->manifests->draft()->redirects);
+        self::assertSame('new', $this->svc->get('page', 'a')->data['slug']);
+    }
+
+    public function test_restore_at_redirect_source_prunes_the_redirect(): void
+    {
+        $ed = Actors::editor();
+        $this->svc->save($ed, 'page', 'b', $this->page('old'), null);
+        $this->svc->delete($ed, 'page', 'b', 1);
+        $this->svc->save($ed, 'page', 'a', $this->page('x'), null);
+        $this->svc->save($ed, 'page', 'a', $this->page('new'), 1);
+        $d = $this->manifests->draft();
+        $d->redirects = ['old' => 'new'];
+        $this->manifests->saveDraft($d);
+        $this->svc->restore($ed, 'page', 'b', 1);
+        self::assertSame([], $this->manifests->draft()->redirects);
+    }
+
+    public function test_failures_change_neither_revision_nor_audit(): void
+    {
+        $ed = Actors::editor();
+        $this->svc->save($ed, 'page', 'a', $this->page('a'), null);
+        $rev = $this->manifests->draft()->revision;
+        $rows = count($this->audit->read(100));
+        $attempts = [
+            fn () => $this->svc->save($ed, 'page', 'a', $this->page('a'), null),
+            fn () => $this->svc->save($ed, 'page', 'b', $this->page('a'), null),
+            fn () => $this->svc->save($ed, 'guidelines', 'guidelines', ['text' => 'x'], null),
+            fn () => $this->svc->save($ed, 'page', 'c', ['slug' => 'c'], null),
+            fn () => $this->svc->delete($ed, 'page', 'a', 9),
+        ];
+        foreach ($attempts as $f) {
+            try {
+                $f();
+                self::fail('expected failure');
+            } catch (\ChatCms\Error\DomainError) {
+            }
+        }
+        self::assertSame($rev, $this->manifests->draft()->revision);
+        self::assertCount($rows, $this->audit->read(100));
+    }
+
+    public function test_restore_fails_when_slug_is_now_taken(): void
+    {
+        $ed = Actors::editor();
+        $this->svc->save($ed, 'page', 'a', $this->page('about'), null);
+        $this->svc->delete($ed, 'page', 'a', 1);
+        $this->svc->save($ed, 'page', 'b', $this->page('about'), null);
+        $rev = $this->manifests->draft()->revision;
+        try {
+            $this->svc->restore($ed, 'page', 'a', 1);
+            self::fail();
+        } catch (SlugTaken $e) {
+            self::assertSame('page/b', $e->byEntry);
+        }
+        self::assertSame($rev, $this->manifests->draft()->revision);
+        self::assertSame([1], $this->entries->versions('page', 'a'));
+    }
 }

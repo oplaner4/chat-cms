@@ -225,8 +225,10 @@ final class DraftService
 
         $version = $this->entries->append($type, $id, $data, VersionMeta::from($a, $this->clock, $note));
         $draft->entries[$key] = $version;
-        if ($slug !== null && $oldSlug !== null && $oldSlug !== $slug) {
-            $draft->redirects = Redirects::afterSlugChange($draft->redirects, $oldSlug, $slug, $this->liveSlugs($draft));
+        if ($slug !== null) {
+            $draft->redirects = $oldSlug !== null && $oldSlug !== $slug
+                ? Redirects::afterSlugChange($draft->redirects, $oldSlug, $slug, $this->liveSlugs($draft))
+                : Redirects::pruneLive($draft->redirects, $this->liveSlugs($draft));
         }
         $draft->revision++;
         $draft->changedAt[$key] = $draft->revision;

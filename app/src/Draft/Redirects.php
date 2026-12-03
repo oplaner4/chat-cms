@@ -21,13 +21,25 @@ final class Redirects
         if ($old !== $new) {
             $out[$old] = $new;
         }
+        return self::pruneLive($out, $live);
+    }
+
+    /**
+     * Drops redirects whose source is a live slug or equals its target.
+     * @param array<string,string> $map
+     * @param list<string> $liveSlugs
+     * @return array<string,string>
+     */
+    public static function pruneLive(array $map, array $liveSlugs): array
+    {
+        $live = array_map('strval', $liveSlugs);
         $result = [];
-        foreach ($out as $from => $to) {
+        foreach ($map as $from => $to) {
             $from = (string) $from;
-            if ($from === $to || in_array($from, $live, true)) {
+            if ($from === (string) $to || in_array($from, $live, true)) {
                 continue;
             }
-            $result[$from] = $to;
+            $result[$from] = (string) $to;
         }
         return $result;
     }
