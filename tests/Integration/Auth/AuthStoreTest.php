@@ -58,6 +58,24 @@ final class AuthStoreTest extends TestCase
         self::assertSame(0660, fileperms($this->site->paths->data . '/auth/counters/' . hash('sha256', 'k') . '.json') & 0777);
     }
 
+    public function test_update_existing_never_recreates(): void
+    {
+        $inc = static function (array $r): array {
+            $r['n']++;
+            return $r;
+        };
+        self::assertNull($this->s->updateExisting('flows', 'missing', $inc, 60));
+        self::assertNull($this->s->get('flows', 'missing'));
+
+        $this->s->put('flows', 'k', ['n' => 1], 10);
+        self::assertSame(['n' => 2], $this->s->updateExisting('flows', 'k', $inc, 60));
+        $this->clock->advance('+59 seconds');
+        self::assertSame(['n' => 2], $this->s->get('flows', 'k'), 'ttl taken from the update');
+        $this->clock->advance('+1 second');
+        self::assertNull($this->s->updateExisting('flows', 'k', $inc, 60), 'expired record is not revived');
+        self::assertNull($this->s->get('flows', 'k'));
+    }
+
     public function test_take_is_single_use(): void
     {
         $this->s->put('states', 'abc', ['x' => 1], 60);

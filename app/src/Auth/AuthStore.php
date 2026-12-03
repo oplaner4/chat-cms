@@ -45,6 +45,28 @@ final class AuthStore
         });
     }
 
+    /**
+     * Like update(), but only for a record that exists and has not expired: a missing one is left
+     * missing (never re-created) and null is returned.
+     *
+     * @param callable(array<mixed>): array<mixed> $fn
+     * @return array<mixed>|null the data written
+     */
+    public function updateExisting(string $kind, string $key, callable $fn, int $ttlSeconds): ?array
+    {
+        $file = $this->file($kind, $key);
+        $this->ensureDir($this->dir($kind));
+        return $this->locked($kind, function () use ($file, $fn, $ttlSeconds): ?array {
+            $old = $this->load($file);
+            if ($old === null) {
+                return null;
+            }
+            $new = $fn($old);
+            $this->write($file, $new, $ttlSeconds);
+            return $new;
+        });
+    }
+
     /** @param array<mixed> $data */
     private function write(string $file, array $data, int $ttlSeconds): void
     {
