@@ -377,4 +377,27 @@ final class DraftServiceTest extends TestCase
         self::assertSame($rev, $this->manifests->draft()->revision);
         self::assertSame([1], $this->entries->versions('page', 'a'));
     }
+
+    public function test_patch_saves_validated_new_version(): void
+    {
+        $ed = Actors::editor();
+        $this->svc->save($ed, 'page', 'a', $this->page('a'), null);
+        self::assertSame(2, $this->svc->patch($ed, 'page', 'a', [['op' => 'set', 'path' => '/title', 'value' => 'New']], 1, 'rename'));
+        self::assertSame('New', $this->svc->get('page', 'a')->data['title']);
+        $row = $this->audit->read(1)[0];
+        self::assertSame('entry.save', $row['action']);
+        self::assertTrue($row['details']['patched']);
+        self::assertSame(2, $row['details']['version']);
+        $this->expectException(ValidationFailed::class);
+        $this->svc->patch($ed, 'page', 'a', [['op' => 'set', 'path' => '/title', 'value' => 5]], 2);
+    }
+
+    public function test_patch_with_stale_base_conflicts(): void
+    {
+        $ed = Actors::editor();
+        $this->svc->save($ed, 'page', 'a', $this->page('a'), null);
+        $this->svc->save($ed, 'page', 'a', $this->page('a'), 1);
+        $this->expectException(Conflict::class);
+        $this->svc->patch($ed, 'page', 'a', [['op' => 'set', 'path' => '/title', 'value' => 'N']], 1);
+    }
 }

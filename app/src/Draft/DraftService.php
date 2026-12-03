@@ -52,6 +52,22 @@ final class DraftService
         return $this->lock->run(fn (): int => $this->write($a, $type, $id, $data, $baseVersion, $note, 'entry.save', null));
     }
 
+    /**
+     * Applies small edit operations to the current draft of an entry and saves the result as a new version.
+     * @param array<mixed> $ops @return int new version
+     */
+    public function patch(Actor $a, string $type, string $id, array $ops, int $baseVersion, ?string $note = null): int
+    {
+        return $this->lock->run(function () use ($a, $type, $id, $ops, $baseVersion, $note): int {
+            $current = $this->get($type, $id);
+            if ($current->version !== $baseVersion) {
+                throw $this->conflict($type, $id, $current->version);
+            }
+            $data = EntryPatcher::apply($current->data, $ops);
+            return $this->write($a, $type, $id, $data, $baseVersion, $note, 'entry.save', null, ['patched' => true]);
+        });
+    }
+
     public function delete(Actor $a, string $type, string $id, int $baseVersion): void
     {
         $this->lock->run(function () use ($a, $type, $id, $baseVersion): void {
@@ -170,7 +186,7 @@ final class DraftService
     }
 
     /** Caller holds the write lock. @param array<mixed> $data */
-    private function write(Actor $a, string $type, string $id, array $data, ?int $baseVersion, ?string $note, string $action, ?int $from): int
+    private function write(Actor $a, string $type, string $id, array $data, ?int $baseVersion, ?string $note, string $action, ?int $from, array $extra = []): int
     {
         $def = $this->schema->type($type);
         $this->requireRole($a, $def);
@@ -237,7 +253,7 @@ final class DraftService
         if ($from !== null) {
             $details['from'] = $from;
         }
-        $this->audit->append($a, $action, $details);
+        $this->audit->append($a, $action, $details + $extra);
         return $version;
     }
 
