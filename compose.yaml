@@ -12,9 +12,15 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.web
+      args:
+        UID: "${UID:-1000}"
+        GID: "${GID:-1000}"
     ports:
       - "8080:80"
     volumes:
       - .:/var/www/site
     environment:
       CHATCMS_DEV_AUTH: "1"
+      # Run Apache as the host user, who owns data/ after `cms init` in the dev container.
+      APACHE_RUN_USER: "#${UID:-1000}"
+      APACHE_RUN_GROUP: "#${GID:-1000}"
