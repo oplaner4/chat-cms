@@ -14,6 +14,20 @@ final class ScopeRepository implements ScopeRepositoryInterface
 {
     public const SCOPE = 'site';
 
+    /**
+     * The requested scope parameter with only the scopes this server knows, or null when none is left
+     * (then league applies the default, 'site'). Unknown scopes (offline_access, openid, ...) are ignored
+     * rather than refused: league would answer invalid_scope for them.
+     */
+    public static function knownScopes(?string $scope): ?string
+    {
+        $known = array_values(array_unique(array_filter(
+            preg_split('/ +/', trim((string) $scope)) ?: [],
+            static fn (string $s): bool => $s === self::SCOPE,
+        )));
+        return $known === [] ? null : implode(' ', $known);
+    }
+
     public function getScopeEntityByIdentifier(string $identifier): ?ScopeEntityInterface
     {
         return $identifier === self::SCOPE ? new ScopeEntity(self::SCOPE) : null;

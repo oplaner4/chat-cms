@@ -8,7 +8,11 @@ use ChatCms\Auth\Entities\RefreshTokenEntity;
 use ChatCms\Auth\ExchangeContext;
 use ChatCms\Auth\TokenFamilies;
 use ChatCms\Clock;
+use ChatCms\Config;
+use ChatCms\Error\NotAllowed;
+use ChatCms\Mcp\ActorResolver;
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Exception\UniqueTokenIdentifierConstraintViolationException;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 
@@ -19,6 +23,7 @@ final class RefreshTokenRepository implements RefreshTokenRepositoryInterface
         private readonly TokenFamilies $families,
         private readonly ExchangeContext $context,
         private readonly Clock $clock,
+        private readonly Config $config,
     ) {
     }
 
@@ -45,14 +50,42 @@ final class RefreshTokenRepository implements RefreshTokenRepositoryInterface
         $this->families->rotate($tokenId);
     }
 
-    /** True for 'reused' (the family is revoked by now) and 'unknown' (also: expired, revoked family). */
+    /**
+     * True for 'reused' (the family is revoked by now) and 'unknown' (also: expired, revoked family).
+     * A person no longer on the allow-list: the family is revoked ('user removed'), so adding them back
+     * later does not revive it, and the answer is invalid_grant.
+     *
+     * @throws OAuthServerException
+     */
     public function isRefreshTokenRevoked(string $tokenId): bool
     {
         $state = $this->families->presentRefreshToken($tokenId);
-        if ($state === 'ok' || $state === 'grace') {
-            $this->context->refreshId = $tokenId;
+        if ($state !== 'ok' && $state !== 'grace') {
+            return true;
+        }
+        $familyId = $this->families->familyIdOfRefreshToken($tokenId);
+        $userId = $familyId === null ? null : $this->families->userOfFamily($familyId);
+        if ($familyId === null || $userId === null || !$this->allowed($userId)) {
+            if ($familyId !== null) {
+                $this->families->revokeFamily($familyId, 'user removed');
+            }
+            throw OAuthServerException::invalidGrant('The person is no longer allowed to edit this site');
+        }
+        $this->context->refreshId = $tokenId;
+        return false;
+    }
+
+    /** $userId is "provider:uid", checked as ActorResolver does for /mcp. */
+    private function allowed(string $userId): bool
+    {
+        if (preg_match('/^([^:]+):(.+)$/sD', $userId, $m) !== 1) {
             return false;
         }
-        return true;
+        try {
+            (new ActorResolver($this->config))->resolve(['provider' => $m[1], 'uid' => $m[2], 'client' => '']);
+            return true;
+        } catch (NotAllowed) {
+            return false;
+        }
     }
 }

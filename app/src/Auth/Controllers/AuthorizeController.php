@@ -14,6 +14,7 @@ use ChatCms\Auth\Http\ErrorPages;
 use ChatCms\Auth\Http\Html;
 use ChatCms\Auth\Http\Requests;
 use ChatCms\Auth\RateLimiter;
+use ChatCms\Auth\Repositories\ScopeRepository;
 use ChatCms\Auth\ServerFactory;
 use ChatCms\Auth\Upstream\UpstreamProvider;
 use ChatCms\Config;
@@ -97,8 +98,9 @@ final class AuthorizeController
             return $this->errors->badRequest('This application is not known to this site. Go back to it and connect again.', 'authorize: unknown client');
         }
         $redirect = Requests::str($q, 'redirect_uri');
-        // Exact string equality: league's own check ignores loopback ports.
-        if ($redirect === null || !in_array($redirect, $client->redirectUris, true)) {
+        // https: exact string equality; http loopback: any port (RFC 8252 §7.3), all else equal.
+        $registered = $redirect === null ? null : ClientRegistry::matchRedirect($redirect, $client->redirectUris);
+        if ($redirect === null || $registered === null) {
             return $this->errors->badRequest('The application asked to return to an address it did not register.', 'authorize: redirect_uri does not match client ' . $clientId);
         }
 
@@ -123,8 +125,17 @@ final class AuthorizeController
             return $this->redirectError($redirect, $state, 'invalid_target', 'resource must be ' . $this->resource());
         }
 
+        // league sees the registered URI (its own loopback rule leaves out localhost) and only the scopes
+        // this server knows: unknown ones (offline_access, openid, ...) are ignored, the token gets 'site'.
+        $leagueQuery = ['redirect_uri' => $registered] + $q;
+        $scope = ScopeRepository::knownScopes(Requests::str($q, 'scope'));
+        if ($scope === null) {
+            unset($leagueQuery['scope']);
+        } else {
+            $leagueQuery['scope'] = $scope;
+        }
         try {
-            $request = $this->server->authorizationServer()->validateAuthorizationRequest($r);
+            $request = $this->server->authorizationServer()->validateAuthorizationRequest($r->withQueryParams($leagueQuery));
         } catch (OAuthServerException $e) {
             return $this->redirectError($redirect, $state, $e->getErrorType(), $e->getMessage());
         }
@@ -163,6 +174,9 @@ final class AuthorizeController
         if (isset($flow['identity'])) {
             return $this->errors->badRequest('This sign-in was already completed. Go back to the application and connect again.', 'consent: flow already signed in');
         }
+        if (isset($flow['upstream_started'])) {
+            return $this->errors->badRequest('This sign-in was already approved. Finish it in the window that opened, or go back to the application and connect again.', 'consent: flow already approved');
+        }
         $redirect = (string) $flow['redirect_uri'];
         $state = is_string($flow['state'] ?? null) ? $flow['state'] : null;
 
@@ -174,7 +188,7 @@ final class AuthorizeController
                 $consentId = bin2hex(random_bytes(32));
                 $this->store->put(self::CONSENT_KIND, $consentId, [
                     'client_id' => (string) $flow['client_id'],
-                    'redirect_uris_hash' => hash('sha256', $redirect),
+                    'redirect_uris_hash' => hash('sha256', ClientRegistry::redirectKey($redirect)),
                 ], self::CONSENT_TTL);
                 $res = $this->toUpstream($flowId);
                 return $this->cookies->set($res, self::CONSENT_COOKIE, $consentId, self::CONSENT_TTL);
@@ -183,7 +197,7 @@ final class AuthorizeController
         }
     }
 
-    /** This browser approved exactly this client_id and redirect URI within the last 30 days. */
+    /** This browser approved this client_id and redirect URI (loopback: any port) within the last 30 days. */
     private function hasConsent(ServerRequestInterface $r, string $clientId, string $redirect): bool
     {
         $id = $this->cookies->read($r, self::CONSENT_COOKIE);
@@ -191,10 +205,13 @@ final class AuthorizeController
         return $rec !== null
             && ($rec['client_id'] ?? null) === $clientId
             && is_string($rec['redirect_uris_hash'] ?? null)
-            && hash_equals($rec['redirect_uris_hash'], hash('sha256', $redirect));
+            && hash_equals($rec['redirect_uris_hash'], hash('sha256', ClientRegistry::redirectKey($redirect)));
     }
 
-    /** A single-use upstream state bound to the flow, the upstream PKCE verifier kept in the flow. */
+    /**
+     * A single-use upstream state bound to the flow, carrying the upstream PKCE verifier issued with it
+     * ({flow_ref, verifier}). The flow is marked upstream_started once: a second approval is refused.
+     */
     private function toUpstream(string $flowId): ResponseInterface
     {
         $remaining = $this->flows->remaining($flowId);
@@ -202,18 +219,24 @@ final class AuthorizeController
             return $this->errors->badRequest('This sign-in has expired. Go back to the application and connect again.', 'consent: flow expired');
         }
         $provider = ($this->upstream)();
-        $upstreamState = bin2hex(random_bytes(32));
-        $auth = $provider->authorizationUrl($upstreamState, $this->callbackUrl());
-        $this->store->put(self::STATE_KIND, $upstreamState, ['flow_ref' => Flows::ref($flowId)], $remaining);
-        $updated = $this->flows->update($flowId, static function (array $d) use ($auth, $provider): array {
-            $d['upstream_verifier'] = $auth['verifier'];
-            $d['upstream_provider'] = $provider->name();
+        $first = false;
+        $updated = $this->flows->update($flowId, static function (array $d) use ($provider, &$first): array {
+            if (!isset($d['upstream_started'])) {
+                $first = true;
+                $d['upstream_started'] = true;
+                $d['upstream_provider'] = $provider->name();
+            }
             return $d;
         });
         if ($updated === null) {
-            $this->store->delete(self::STATE_KIND, $upstreamState);
             return $this->errors->badRequest('This sign-in has expired. Go back to the application and connect again.', 'consent: flow expired');
         }
+        if (!$first) {
+            return $this->errors->badRequest('This sign-in was already approved. Finish it in the window that opened, or go back to the application and connect again.', 'consent: flow already approved');
+        }
+        $upstreamState = bin2hex(random_bytes(32));
+        $auth = $provider->authorizationUrl($upstreamState, $this->callbackUrl());
+        $this->store->put(self::STATE_KIND, $upstreamState, ['flow_ref' => Flows::ref($flowId), 'verifier' => $auth['verifier']], $remaining);
         return $this->http->createResponse(302)
             ->withHeader('Location', $auth['url'])
             ->withHeader('Cache-Control', 'no-store');

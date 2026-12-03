@@ -131,6 +131,13 @@ final class TokenFamilies
         ];
     }
 
+    /** The family's person ("provider:uid"), or null when the family is not stored. */
+    public function userOfFamily(string $familyId): ?string
+    {
+        $user = $this->family($familyId)['user_id'] ?? null;
+        return is_string($user) ? $user : null;
+    }
+
     /** The family a (possibly rotated) refresh token belongs to, or null if it is not stored. */
     public function familyIdOfRefreshToken(string $refreshId): ?string
     {

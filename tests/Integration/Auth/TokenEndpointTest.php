@@ -132,6 +132,32 @@ final class TokenEndpointTest extends TestCase
         self::assertTrue($fam->isAccessTokenActive(self::jti($t3['access_token'])));
     }
 
+    public function test_refresh_rechecks_the_allow_list(): void
+    {
+        $t = $this->h->fullLogin(new Identity('github', '8', 'bob'));
+        $refresh = fn (): ResponseInterface => $this->h->request('POST', '/oauth/token', ['grant_type' => 'refresh_token', 'client_id' => $t['client_id'], 'refresh_token' => $t['refresh_token']]);
+        $users = null;
+        $this->h->reconfigure(static function (array $c) use (&$users): array {
+            $users = $c['users'];
+            $c['users'] = array_values(array_filter($c['users'], static fn (array $u): bool => $u['id'] !== 8));
+            return $c;
+        });
+
+        self::assertJsonError($refresh(), 400, 'invalid_grant');
+        $jti = self::jti($t['access_token']);
+        self::assertFalse($this->h->auth->families->isAccessTokenActive($jti), 'family revoked');
+        $family = $this->h->auth->store->get('oauth_families', $this->h->auth->families->familyOfAccessToken($jti)['family_id']);
+        self::assertSame('user removed', $family['reason']);
+
+        // Adding bob back does not revive the old tokens.
+        $this->h->reconfigure(static function (array $c) use ($users): array {
+            $c['users'] = $users;
+            return $c;
+        });
+        self::assertJsonError($refresh(), 400, 'invalid_grant');
+        self::assertFalse($this->h->auth->families->isAccessTokenActive($jti));
+    }
+
     public function test_token_rate_limit(): void
     {
         for ($i = 0; $i < 120; $i++) {

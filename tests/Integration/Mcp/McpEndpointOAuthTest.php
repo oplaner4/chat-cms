@@ -93,6 +93,14 @@ final class McpEndpointOAuthTest extends TestCase
         $res = $this->toolResult($this->call($t2['access_token']));
         self::assertTrue($res['isError']);
         self::assertSame('NotAllowed', $res['structuredContent']['error']);
+        // That revoked the token's family: adding bob back does not revive it.
+        $this->writeConfig([self::ALICE, self::BOB]);
+        self::assertSame(401, $this->call($t2['access_token'])->getStatusCode());
+        $refresh = $this->h->request('POST', '/oauth/token', ['grant_type' => 'refresh_token', 'client_id' => $t2['client_id'], 'refresh_token' => $t2['refresh_token']]);
+        self::assertSame(400, $refresh->getStatusCode());
+        self::assertSame('invalid_grant', json_decode((string) $refresh->getBody(), true)['error']);
+        // Dev tokens are untouched by this.
+        self::assertSame(200, $this->call(self::DEV_TOKEN, devAuth: true)->getStatusCode());
     }
 
     public function test_expired_tampered_or_foreign_tokens(): void

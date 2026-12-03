@@ -83,13 +83,15 @@ final class CallbackController
         $state = Requests::str($q, 'state');
         $rec = $state === null || $state === '' ? null : $this->store->take(AuthorizeController::STATE_KIND, $state);
         $flowId = $this->flows->idFrom($r);
-        // The state is single use and must belong to the flow of this very browser.
-        if ($rec === null || $flowId === null || !is_string($rec['flow_ref'] ?? null) || !hash_equals($rec['flow_ref'], Flows::ref($flowId))) {
+        // The state is single use and must belong to the flow of this very browser; it carries the
+        // upstream PKCE verifier issued with it.
+        if ($rec === null || $flowId === null || !is_string($rec['flow_ref'] ?? null) || !hash_equals($rec['flow_ref'], Flows::ref($flowId))
+            || !is_string($rec['verifier'] ?? null)) {
             return $this->errors->badRequest(self::EXPIRED, 'callback: unknown state or state of another flow');
         }
         $flow = $this->flows->get($flowId);
         $kind = $flow['kind'] ?? null;
-        if ($flow === null || !in_array($kind, ['oauth', 'browser'], true) || !is_string($flow['upstream_verifier'] ?? null) || isset($flow['identity'])) {
+        if ($flow === null || !in_array($kind, ['oauth', 'browser'], true) || ($flow['upstream_started'] ?? null) !== true || isset($flow['identity'])) {
             return $this->errors->badRequest(self::EXPIRED, 'callback: flow missing, not approved or already signed in');
         }
 
@@ -99,7 +101,7 @@ final class CallbackController
             return $this->deny($flowId, new UpstreamFailed('The sign-in at ' . self::providerLabel($provider->name()) . ' was cancelled or did not complete. Go back to the application and try again.'), $provider->name());
         }
         try {
-            $who = $provider->identity($code, $flow['upstream_verifier'], $this->config->baseUrl . '/oauth/callback');
+            $who = $provider->identity($code, $rec['verifier'], $this->config->baseUrl . '/oauth/callback');
         } catch (UpstreamFailed $e) {
             return $this->deny($flowId, $e, $provider->name());
         }
@@ -130,7 +132,6 @@ final class CallbackController
         $updated = $this->flows->update($flowId, static function (array $d) use ($who, $csrf): array {
             $d['identity'] = ['provider' => $who->provider, 'uid' => $who->uid, 'name' => $who->displayName];
             $d['csrf'] = $csrf;
-            unset($d['upstream_verifier']);
             return $d;
         });
         if ($updated === null) {
@@ -172,11 +173,19 @@ final class CallbackController
         try {
             $this->resolver->resolve(['provider' => $provider, 'uid' => $uid, 'client' => $clientId]);
         } catch (NotAllowed) {
-            return $this->flows->clearCookie($this->html->page('denied.html.twig', ['title' => 'Access denied', 'message' => self::NOT_ALLOWED], 403));
+            // Removed from the allow-list since the callback: audited, and the browser session ends too.
+            $this->audit->append(null, 'signin.denied', [
+                'provider' => $provider,
+                'uid' => $uid,
+                'display_name' => is_string($identity['name'] ?? null) ? $identity['name'] : null,
+                'client_id' => $clientId,
+            ]);
+            $res = $this->html->page('denied.html.twig', ['title' => 'Access denied', 'message' => self::NOT_ALLOWED], 403);
+            return $this->sessions->end($r, $this->flows->clearCookie($res));
         }
         $client = $this->clients->find($clientId);
         $entity = (new ClientRepository($this->clients))->getClientEntity($clientId);
-        if ($client === null || $entity === null || !in_array($redirect, $client->redirectUris, true)) {
+        if ($client === null || $entity === null || ClientRegistry::matchRedirect($redirect, $client->redirectUris) === null) {
             return $this->flows->clearCookie($this->errors->badRequest(self::EXPIRED, 'continue: client or redirect no longer registered'));
         }
 

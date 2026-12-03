@@ -178,7 +178,8 @@ final class AuthorizeFlowTest extends TestCase
 
     public function test_consent_is_bound_to_client_and_redirect(): void
     {
-        $other = 'http://127.0.0.1:40000/cb';
+        // Loopback ports do not count (RFC 8252 §7.3): another path is another redirect URI.
+        $other = 'http://127.0.0.1:33418/other';
         $a = $this->h->auth->clients->register(['redirect_uris' => [self::REDIRECT, $other], 'client_name' => 'A'])->clientId;
         $b = $this->h->registerClient(self::REDIRECT, 'B');
 
@@ -284,7 +285,6 @@ final class AuthorizeFlowTest extends TestCase
             self::assertRedirectError($this->authorize($id, self::REDIRECT, ['resource' => $resource]), self::REDIRECT, 'invalid_target');
         }
         self::assertRedirectError($this->authorize($id, self::REDIRECT, ['response_type' => 'token']), self::REDIRECT, 'unsupported_response_type');
-        self::assertRedirectError($this->authorize($id, self::REDIRECT, ['scope' => 'admin']), self::REDIRECT, 'invalid_scope');
         // no state from the client: none in the response
         $q = self::assertRedirectError($this->authorize($id, self::REDIRECT, ['resource' => null, 'state' => null]), self::REDIRECT, 'invalid_target');
         self::assertArrayNotHasKey('state', $q);
@@ -296,7 +296,7 @@ final class AuthorizeFlowTest extends TestCase
         $id = $this->h->registerClient();
         self::assertErrorPage($this->authorize('c_000000000000000000000000'));
         self::assertErrorPage($this->authorize('https://evil.example/x', 'https://evil.example/cb'));
-        self::assertErrorPage($this->authorize($id, 'http://127.0.0.1:9999/cb'), 400); // loopback port differs
+        self::assertErrorPage($this->authorize($id, 'http://127.0.0.1:9999/other'), 400); // loopback path differs
         self::assertErrorPage($this->authorize($id, 'http://127.0.0.1:33418/cb/'));
         self::assertErrorPage($this->authorize($id, 'https://evil.example/cb'));
         self::assertErrorPage($this->authorize($id, self::REDIRECT, ['redirect_uri' => null]));
@@ -378,6 +378,107 @@ final class AuthorizeFlowTest extends TestCase
         $q = OAuthHarness::query($res->getHeaderLine('Location'));
         self::assertArrayNotHasKey('state', $q);
         self::assertSame('http://localhost:8080', $q['iss']);
+    }
+
+    public function test_second_approve_is_refused_and_the_first_state_keeps_its_verifier(): void
+    {
+        $id = $this->h->registerClient();
+        $csrf = OAuthHarness::csrf($this->authorize($id));
+        $first = $this->h->browse('POST', '/oauth/consent', ['csrf' => $csrf, 'decision' => 'approve']);
+        self::assertSame(302, $first->getStatusCode());
+        $state = OAuthHarness::query($first->getHeaderLine('Location'))['state'];
+
+        // A second Approve (double click, back button) is refused and issues no second state.
+        self::assertErrorPage($this->h->browse('POST', '/oauth/consent', ['csrf' => $csrf, 'decision' => 'approve']));
+        self::assertSame(1, $this->h->auth->store->count('states'));
+
+        // The first state still completes, with the verifier issued together with it.
+        $this->h->signInAs(self::alice());
+        $issued = $this->h->browse('GET', '/oauth/callback?code=x&state=' . $state);
+        self::assertSame(200, $issued->getStatusCode(), (string) $issued->getBody());
+        self::assertSame($this->h->upstream->issued[$state], $this->h->upstream->exchanges[0]['verifier']);
+        self::assertSame(302, $this->h->browse('POST', '/oauth/continue', ['csrf' => OAuthHarness::csrf($issued)])->getStatusCode());
+    }
+
+    public function test_refusal_at_continue_is_audited_and_ends_the_session(): void
+    {
+        $id = $this->h->registerClient();
+        $up = $this->h->browse('POST', '/oauth/consent', ['csrf' => OAuthHarness::csrf($this->authorize($id)), 'decision' => 'approve']);
+        $this->h->signInAs(self::alice());
+        $issued = $this->h->browse('GET', '/oauth/callback?code=x&state=' . OAuthHarness::query($up->getHeaderLine('Location'))['state']);
+        self::assertSame(200, $issued->getStatusCode());
+        self::assertSame(1, $this->h->auth->store->count('sessions'));
+
+        // alice is removed from the allow-list while the issued page is open.
+        $this->h->reconfigure(static function (array $c): array {
+            $c['users'] = array_values(array_filter($c['users'], static fn (array $u): bool => $u['id'] !== 7));
+            return $c;
+        });
+        $res = $this->h->browse('POST', '/oauth/continue', ['csrf' => OAuthHarness::csrf($issued)]);
+        self::assertSame(403, $res->getStatusCode());
+        self::assertSame('', $res->getHeaderLine('Location'));
+        self::assertSame(0, $this->h->auth->store->count('sessions'));
+        self::assertArrayNotHasKey('chatcms_session', $this->h->jar);
+        $rows = $this->h->app->audit->read(10, null, 'signin.denied');
+        self::assertCount(1, $rows);
+        self::assertNull($rows[0]['userId']);
+        self::assertSame(['provider' => 'github', 'uid' => '7', 'display_name' => 'alice', 'client_id' => $id], $rows[0]['details']);
+    }
+
+    public function test_loopback_redirect_port_is_ignored(): void
+    {
+        $id = $this->h->registerClient('http://127.0.0.1:33418/cb');
+        $asked = 'http://127.0.0.1:40000/cb';
+        $r = $this->h->authorizeAndContinue($id, $asked, self::alice());
+        self::assertStringStartsWith($asked . '?', $r['location']);
+        $t = $this->h->exchange($id, $asked, $r['code'], $r['verifier']);
+        self::assertSame(200, $t['status'], json_encode($t['json']));
+
+        // Consent is remembered across loopback ports.
+        $res = $this->authorize($id, 'http://127.0.0.1:50000/cb');
+        self::assertSame(302, $res->getStatusCode());
+        self::assertStringStartsWith(FakeUpstream::ORIGIN . '/authorize?', $res->getHeaderLine('Location'));
+
+        // localhost and [::1] too; scheme, host, path and query must still match.
+        $this->h->jar = [];
+        $local = $this->h->registerClient('http://localhost:33418/cb?x=1');
+        self::assertSame(200, $this->authorize($local, 'http://localhost:40000/cb?x=1')->getStatusCode());
+        self::assertErrorPage($this->authorize($local, 'http://localhost:40000/cb?x=2'));
+        self::assertErrorPage($this->authorize($local, 'http://127.0.0.1:33418/cb?x=1'));
+        $v6 = $this->h->registerClient('http://[::1]:33418/cb');
+        self::assertSame(200, $this->authorize($v6, 'http://[::1]:40000/cb')->getStatusCode());
+        self::assertErrorPage($this->authorize($id, 'http://127.0.0.1:40000/cb/'));
+        self::assertErrorPage($this->authorize($id, 'http://127.0.0.1:40000/other'));
+
+        // https stays exact.
+        $web = $this->h->registerClient('https://app.example.org/cb');
+        self::assertErrorPage($this->authorize($web, 'https://app.example.org:8443/cb'));
+        $webPort = $this->h->registerClient('https://app.example.org:8443/cb');
+        self::assertErrorPage($this->authorize($webPort, 'https://app.example.org:9443/cb'));
+    }
+
+    public function test_unknown_scopes_are_ignored(): void
+    {
+        $id = $this->h->registerClient();
+        foreach (['site offline_access', 'openid', 'admin', ''] as $scope) {
+            $this->h->jar = [];
+            [$verifier, $challenge] = OAuthHarness::pkce();
+            $res = $this->h->browse('GET', OAuthHarness::authorizeUri($id, self::REDIRECT, $challenge, ['scope' => $scope]));
+            self::assertSame(200, $res->getStatusCode(), "scope '$scope': " . $res->getHeaderLine('Location'));
+            $up = $this->h->browse('POST', '/oauth/consent', ['csrf' => OAuthHarness::csrf($res), 'decision' => 'approve']);
+            $this->h->signInAs(self::alice());
+            $issued = $this->h->browse('GET', '/oauth/callback?code=x&state=' . OAuthHarness::query($up->getHeaderLine('Location'))['state']);
+            $res = $this->h->browse('POST', '/oauth/continue', ['csrf' => OAuthHarness::csrf($issued)]);
+            $code = OAuthHarness::query($res->getHeaderLine('Location'))['code'];
+            $t = $this->h->exchange($id, self::REDIRECT, $code, $verifier, ['scope' => $scope]);
+            self::assertSame(200, $t['status'], json_encode($t['json']));
+            $claims = json_decode((string) base64_decode(strtr(explode('.', $t['json']['access_token'])[1], '-_', '+/')), true);
+            self::assertSame(['site'], $claims['scopes']);
+
+            // Refresh asking for unknown scopes as well.
+            $refresh = $this->h->request('POST', '/oauth/token', ['grant_type' => 'refresh_token', 'client_id' => $id, 'refresh_token' => $t['json']['refresh_token'], 'scope' => 'site offline_access']);
+            self::assertSame(200, $refresh->getStatusCode(), (string) $refresh->getBody());
+        }
     }
 
     public function test_rate_limits(): void

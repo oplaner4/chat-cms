@@ -8,6 +8,7 @@ use ChatCms\Auth\Http\ErrorPages;
 use ChatCms\Auth\Http\Requests;
 use ChatCms\Auth\Keys;
 use ChatCms\Auth\RateLimiter;
+use ChatCms\Auth\Repositories\ScopeRepository;
 use ChatCms\Auth\ServerFactory;
 use ChatCms\Auth\TokenFamilies;
 use ChatCms\Config;
@@ -50,6 +51,15 @@ final class TokenController
             return $limited;
         }
         $form = Requests::form($r);
+        // Unknown scopes (offline_access, openid, ...) are ignored, not refused; the token gets 'site'.
+        if (array_key_exists('scope', $form)) {
+            $scope = ScopeRepository::knownScopes(is_string($form['scope']) ? $form['scope'] : null);
+            if ($scope === null) {
+                unset($form['scope']);
+            } else {
+                $form['scope'] = $scope;
+            }
+        }
         $r = $r->withParsedBody($form);
         if (array_key_exists('resource', $form) && $form['resource'] !== $this->config->baseUrl . '/mcp') {
             return $this->json(400, ['error' => 'invalid_target', 'error_description' => 'resource must be ' . $this->config->baseUrl . '/mcp']);

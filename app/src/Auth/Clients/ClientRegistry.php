@@ -67,7 +67,7 @@ final class ClientRegistry
         $redirects = self::redirectList($metadata['redirect_uris'] ?? null, self::MAX_DCR_REDIRECTS);
         if ($redirects === null) {
             $errors[] = new FieldError('/redirect_uris', 'must be a list of 1 to ' . self::MAX_DCR_REDIRECTS
-                . ' https URLs (or http://127.0.0.1 / http://localhost) without fragments or credentials');
+                . ' https URLs (or http://127.0.0.1 / http://localhost / http://[::1]) without fragments or credentials');
         }
 
         $name = self::DEFAULT_NAME;
@@ -78,9 +78,8 @@ final class ClientRegistry
             }
         }
 
-        if (array_key_exists('token_endpoint_auth_method', $metadata) && $metadata['token_endpoint_auth_method'] !== 'none') {
-            $errors[] = new FieldError('/token_endpoint_auth_method', 'only "none" is supported (public clients with PKCE)');
-        }
+        // token_endpoint_auth_method: whatever is asked, the client is registered as public ("none", no
+        // secret, PKCE); the response says so, which RFC 7591 §3.2.1 allows the server to substitute.
         $lists = [];
         foreach (['grant_types' => self::GRANT_TYPES, 'response_types' => self::RESPONSE_TYPES] as $field => $allowed) {
             $lists[$field] = array_key_exists($field, $metadata) ? self::canonicalSubset($metadata[$field], $allowed) : $allowed;
@@ -159,7 +158,40 @@ final class ClientRegistry
     }
 
     /**
-     * https URLs, or http with host exactly 127.0.0.1 or localhost (any port, any path).
+     * The registered URI that $asked matches, or null. https (and anything else) by exact string equality;
+     * an http loopback URI (127.0.0.1, localhost, [::1]) ignoring the port (RFC 8252 §7.3): scheme, host,
+     * path and query must still be equal.
+     *
+     * @param list<string> $registered
+     */
+    public static function matchRedirect(string $asked, array $registered): ?string
+    {
+        if (!self::isAllowedRedirect($asked)) {
+            return null;
+        }
+        if (in_array($asked, $registered, true)) {
+            return $asked;
+        }
+        $key = self::redirectKey($asked);
+        if ($key === $asked) {
+            return null;
+        }
+        foreach ($registered as $uri) {
+            if (self::redirectKey($uri) === $key) {
+                return $uri;
+            }
+        }
+        return null;
+    }
+
+    /** The URI as redirect matching compares it: an http loopback URI without its port, anything else as is. */
+    public static function redirectKey(string $uri): string
+    {
+        return (string) preg_replace('#^(http://(?:127\.0\.0\.1|localhost|\[::1\]))(?::\d*)?(?=[/?]|$)#D', '$1', $uri);
+    }
+
+    /**
+     * https URLs, or http with host exactly 127.0.0.1, localhost or [::1] (any port, any path).
      * No fragment, no userinfo, no whitespace or control characters, at most 2000 characters.
      */
     public static function isAllowedRedirect(string $uri): bool
@@ -178,7 +210,7 @@ final class ClientRegistry
         $scheme = strtolower($p['scheme']);
         $host = $p['host'];
         if ($scheme === 'http') {
-            return $host === '127.0.0.1' || $host === 'localhost';
+            return $host === '127.0.0.1' || $host === 'localhost' || $host === '[::1]';
         }
         return $scheme === 'https' && self::isValidHost($host);
     }

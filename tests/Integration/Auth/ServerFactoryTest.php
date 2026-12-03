@@ -45,7 +45,8 @@ final class ServerFactoryTest extends TestCase
         });
         $this->factory = new ServerFactory(
             $this->site->paths,
-            new Config('https://cms.example.com', false, 20, []),
+            // github:7 is on the allow-list: a refresh re-checks it.
+            new Config('https://cms.example.com', false, 20, [['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher']]),
             $this->store,
             $this->families,
             $this->clients,

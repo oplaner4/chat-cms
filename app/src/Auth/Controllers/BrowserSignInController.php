@@ -132,12 +132,13 @@ final class BrowserSignInController
         $flowId = $this->flows->create(['kind' => 'browser', 'return' => $return ?? self::DEFAULT_RETURN]);
         $state = bin2hex(random_bytes(32));
         $auth = $provider->authorizationUrl($state, $this->config->baseUrl . '/oauth/callback');
-        $this->store->put(AuthorizeController::STATE_KIND, $state, ['flow_ref' => Flows::ref($flowId)], $this->flows->remaining($flowId));
-        $this->flows->update($flowId, static function (array $d) use ($auth, $provider): array {
-            $d['upstream_verifier'] = $auth['verifier'];
+        $this->flows->update($flowId, static function (array $d) use ($provider): array {
+            $d['upstream_started'] = true;
             $d['upstream_provider'] = $provider->name();
             return $d;
         });
+        // The upstream PKCE verifier lives with its state, as in AuthorizeController::toUpstream().
+        $this->store->put(AuthorizeController::STATE_KIND, $state, ['flow_ref' => Flows::ref($flowId), 'verifier' => $auth['verifier']], $this->flows->remaining($flowId));
         return $this->flows->setCookie($this->redirect($auth['url']), $flowId);
     }
 
@@ -209,7 +210,7 @@ final class BrowserSignInController
             return null;
         }
         $flow = $this->flows->get($flowId);
-        return $flow !== null && is_string($flow['upstream_verifier'] ?? null) && !isset($flow['identity']) ? $flowId : null;
+        return $flow !== null && ($flow['upstream_started'] ?? null) === true && !isset($flow['identity']) ? $flowId : null;
     }
 
     /** The dev picker exists only with the dev provider configured and CHATCMS_DEV_AUTH=1. */

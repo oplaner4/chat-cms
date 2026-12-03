@@ -47,7 +47,7 @@ final class ServerFactory
     {
         $context = new ExchangeContext($resource);
         $accessTokens = new AccessTokenRepository($this->s, $this->f, $context, $this->clients, $this->clock);
-        $refreshTokens = new RefreshTokenRepository($this->f, $context, $this->clock);
+        $refreshTokens = new RefreshTokenRepository($this->f, $context, $this->clock, $this->c);
         $codes = new AuthCodeRepository($this->s, $this->f, $context, $this->clock);
 
         $server = new AuthorizationServer(

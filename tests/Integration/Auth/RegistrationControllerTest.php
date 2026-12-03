@@ -99,13 +99,25 @@ final class RegistrationControllerTest extends TestCase
         self::assertSame('none', $minimal['token_endpoint_auth_method']);
     }
 
+    public function test_confidential_auth_method_is_registered_as_public(): void
+    {
+        foreach (['client_secret_post', 'client_secret_basic', 'private_key_jwt'] as $method) {
+            $res = $this->post(self::valid(['token_endpoint_auth_method' => $method]));
+            self::assertSame(201, $res->getStatusCode(), (string) $res->getBody());
+            $data = self::json($res);
+            self::assertSame('none', $data['token_endpoint_auth_method']);
+            self::assertArrayNotHasKey('client_secret', $data);
+            self::assertArrayNotHasKey('client_secret_expires_at', $data);
+        }
+        self::assertSame(3, $this->store->count('clients'));
+    }
+
     public function test_registration_errors_use_rfc7591_shapes(): void
     {
         $cases = [
             [self::valid(['redirect_uris' => ['http://evil.example/cb']]), 'application/json', 'invalid_redirect_uri'],
             [self::valid(['redirect_uris' => []]), 'application/json', 'invalid_redirect_uri'],
             [(string) json_encode(['client_name' => 'x']), 'application/json', 'invalid_redirect_uri'],
-            [self::valid(['token_endpoint_auth_method' => 'client_secret_post']), 'application/json', 'invalid_client_metadata'],
             [self::valid(['grant_types' => ['implicit']]), 'application/json', 'invalid_client_metadata'],
             [self::valid(['grant_types' => ['refresh_token']]), 'application/json', 'invalid_client_metadata'],
             [self::valid(['client_name' => "Claude\u{202E}"]), 'application/json', 'invalid_client_metadata'],

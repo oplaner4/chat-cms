@@ -90,11 +90,13 @@ final class OAuthTokenValidatorTest extends TestCase
         self::assertNull($this->validator()->validate($t['access_token']));
     }
 
-    public function test_token_not_yet_valid_is_refused_without_leeway(): void
+    public function test_clock_leeway_is_five_seconds(): void
     {
         $t = $this->h->fullLogin(new Identity('github', '8', 'bob'));
-        $this->h->clock->advance('-1 second');
-        self::assertNull($this->validator()->validate($t['access_token']));
+        $this->h->clock->advance('-3 seconds');
+        self::assertNotNull($this->validator()->validate($t['access_token']), 'nbf 3 s ahead');
+        $this->h->clock->advance('-7 seconds');
+        self::assertNull($this->validator()->validate($t['access_token']), 'nbf 10 s ahead');
     }
 
     public function test_tampered_signature_and_payload(): void
