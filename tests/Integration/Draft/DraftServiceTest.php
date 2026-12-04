@@ -121,6 +121,8 @@ final class DraftServiceTest extends TestCase
         foreach ([
             'media/x' => 'is reserved (cannot start with media)',
             '_preview' => 'is reserved (cannot start with _preview)',
+            'signin' => 'is reserved (cannot start with signin)',
+            'signout/x' => 'is reserved (cannot start with signout)',
             'About Us' => 'must be lowercase letters, digits and hyphens, separated by /',
             'a//b' => 'must be lowercase letters, digits and hyphens, separated by /',
         ] as $slug => $msg) {

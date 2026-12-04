@@ -19,6 +19,7 @@ use Mcp\Server\Transport\Http\Middleware\AuthorizationMiddleware;
 use Mcp\Server\Transport\Http\Middleware\DnsRebindingProtectionMiddleware;
 use Mcp\Server\Transport\Http\Middleware\ProtectedResourceMetadataMiddleware;
 use Mcp\Server\Transport\Http\OAuth\ProtectedResourceMetadata;
+use Mcp\Server\Transport\Http\OAuth\ScopePolicy;
 use Mcp\Server\Transport\StreamableHttpTransport;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
@@ -76,7 +77,9 @@ final class McpEndpoint
             middleware: [
                 new DnsRebindingProtectionMiddleware(allowedHosts: [(string) parse_url($base, PHP_URL_HOST)], responseFactory: $factory, streamFactory: $factory),
                 new ProtectedResourceMetadataMiddleware($metadata, $factory, $factory),
-                new AuthorizationMiddleware(new SdkValidatorAdapter($this->tokens), $metadata, responseFactory: $factory, streamFactory: $factory),
+                // Safeguard: every request needs the scope site. Our validators already refuse a token without
+                // it (401), so the policy's 403 insufficient_scope is not expected in practice.
+                new AuthorizationMiddleware(new SdkValidatorAdapter($this->tokens), $metadata, new ScopePolicy(default: ['site']), responseFactory: $factory, streamFactory: $factory),
             ],
         );
         return $builder->build()->run($transport);

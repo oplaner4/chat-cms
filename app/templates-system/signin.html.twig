@@ -1,0 +1,17 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ state == 'signed_in' ? 'Signed in' : 'Signed out' }}{% endblock %}
+{% block body %}
+{% if state == 'signed_in' %}
+<h1>Signed in as {{ name }}</h1>
+<p>Your role on this site: <strong>{{ role }}</strong>.</p>
+<p><a href="/_preview/">Open the draft preview</a></p>
+<form method="post" action="/signout">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button type="submit">Sign out</button>
+</form>
+{% else %}
+<h1>Signed out</h1>
+<p>You are signed out of this site.</p>
+<p><a href="/">Go to the website</a></p>
+{% endif %}
+{% endblock %}

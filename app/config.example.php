@@ -24,4 +24,16 @@ return [
     // 'dev_tokens' => [
     //     'replace-with-a-long-random-string-of-32+chars' => ['provider' => 'github', 'id' => 1234567, 'client' => 'dev'],
     // ],
+
+    // How people sign in to the chat (OAuth). One of:
+    // 'signin' => ['provider' => 'github', 'client_id' => '...', 'client_secret' => '...'],
+    // 'signin' => [
+    //     'provider' => 'oidc',
+    //     'discovery_url' => 'https://idp.example.com/.well-known/openid-configuration', // must be https://
+    //     'client_id' => '...',
+    //     'client_secret' => '...',
+    //     'require_verified_email' => true, // default true
+    // ],
+    // Development only: no upstream login; usable only when the environment variable CHATCMS_DEV_AUTH=1.
+    // 'signin' => ['provider' => 'dev'],
 ];

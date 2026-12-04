@@ -22,6 +22,8 @@ final class FixedClock implements Clock
 
     public function advance(string $interval): void
     {
-        $this->now = $this->now->modify($interval);
+        $this->now = str_starts_with($interval, 'P')
+            ? $this->now->add(new \DateInterval($interval))
+            : $this->now->modify($interval);
     }
 }

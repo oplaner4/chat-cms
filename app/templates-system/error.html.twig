@@ -1,0 +1,7 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ title }}{% endblock %}
+{% block body %}
+<h1>{{ title }}</h1>
+<p>{{ message }}</p>
+{% if incident_id is defined and incident_id %}<p class="muted">Incident id: {{ incident_id }}</p>{% endif %}
+{% endblock %}

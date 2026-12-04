@@ -6,6 +6,9 @@ namespace ChatCms;
 
 use ChatCms\Draft\DraftService;
 use ChatCms\Install\Installer;
+use ChatCms\Auth\AuthApp;
+use ChatCms\Auth\OAuthTokenValidator;
+use ChatCms\Mcp\Auth\CompositeTokenValidator;
 use ChatCms\Mcp\Auth\DevTokenValidator;
 use ChatCms\Mcp\McpEndpoint;
 use ChatCms\Release\LiveSwitch;
@@ -39,6 +42,7 @@ final class App
         public readonly AuditLog $audit,
         public readonly LiveSwitch $live,
         public readonly Installer $installer,
+        public readonly Clock $clock,
     ) {
     }
 
@@ -59,12 +63,33 @@ final class App
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);
         $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
         $installer = new Installer($draft, $releases, $manifests, $p, $clock);
-        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer);
+        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock);
     }
 
-    /** The /mcp endpoint for one request. Development tokens count only when $devAuth (CHATCMS_DEV_AUTH=1). */
+    /**
+     * The /mcp endpoint for one request. Development tokens count only when $devAuth (CHATCMS_DEV_AUTH=1);
+     * OAuth access tokens only when sign-in is configured.
+     */
     public function mcp(bool $devAuth): McpEndpoint
     {
-        return new McpEndpoint($this, new DevTokenValidator($this->config, $devAuth));
+        $validators = [];
+        if ($devAuth) {
+            $validators[] = new DevTokenValidator($this->config, true);
+        }
+        if (($oauth = $this->oauthTokens($devAuth)) !== null) {
+            $validators[] = $oauth;
+        }
+        return new McpEndpoint($this, new CompositeTokenValidator(...$validators));
+    }
+
+    /** Null without a signin section: then no token was ever issued. The key path is resolved only when a token is checked. */
+    private function oauthTokens(bool $devAuth): ?OAuthTokenValidator
+    {
+        if ($this->config->signin === null) {
+            return null;
+        }
+        $auth = AuthApp::boot($this, $devAuth);
+        $server = $auth->server;
+        return new OAuthTokenValidator(static fn (): string => $server->publicKeyPath(), $auth->families, $this->config, $this->clock);
     }
 }
