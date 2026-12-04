@@ -14,7 +14,7 @@ rollback is just as quick.
 - **I want a website:** [Getting started](docs/getting-started.md). It covers the zip and the fork path. Then
   [Configuration](docs/configuration.md), [Customizing](docs/customizing.md), [Operating](docs/operating.md) and
   [Reference](docs/reference.md). The release zip contains the same guide in `docs/`.
-- **I want to work on chat-cms:** [CONTRIBUTING.md](CONTRIBUTING.md).
+- **I want to work on chat-cms:** [CONTRIBUTING.md](https://github.com/oplaner4/chat-cms/blob/main/CONTRIBUTING.md).
 
 ## Requirements
 
