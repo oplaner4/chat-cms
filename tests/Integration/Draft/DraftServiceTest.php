@@ -137,6 +137,51 @@ final class DraftServiceTest extends TestCase
         self::assertSame([], $this->entries->versions('page', 'c'));
     }
 
+    /** Characterization: when a save breaks several rules, the first check in this order decides the error. */
+    public function test_save_check_order(): void
+    {
+        $this->svc->save(Actors::editor('ann'), 'page', 'a', $this->page('taken'), null);
+        $this->svc->save(Actors::editor('ann'), 'page', 'a', $this->page('taken'), 1);
+        $cases = [
+            'role before singleton id' => [fn () => $this->svc->save(Actors::editor(), 'guidelines', 'other', [], 5), Forbidden::class],
+            'singleton id before base' => [fn () => $this->svc->save(Actors::publisher(), 'guidelines', 'other', [], 5), NotFound::class],
+            'entry id before base' => [fn () => $this->svc->save(Actors::editor(), 'page', 'Bad Id', [], 5), \ChatCms\Error\InvalidId::class],
+            'conflict before validation' => [fn () => $this->svc->save(Actors::editor(), 'page', 'a', ['slug' => 'taken'], 1), Conflict::class],
+            'missing before validation' => [fn () => $this->svc->save(Actors::editor(), 'page', 'b', ['slug' => 'taken'], 1), NotFound::class],
+            'validation before slug' => [fn () => $this->svc->save(Actors::editor(), 'page', 'b', ['slug' => 'taken', 'title' => 'T'], null), ValidationFailed::class],
+            'bad slug before taken check' => [fn () => $this->svc->save(Actors::editor(), 'page', 'b', $this->page('Taken'), null), ValidationFailed::class],
+            'slug taken' => [fn () => $this->svc->save(Actors::editor(), 'page', 'b', $this->page('taken'), null), SlugTaken::class],
+        ];
+        foreach ($cases as $label => [$fn, $class]) {
+            try {
+                $fn();
+                self::fail("$label: accepted");
+            } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                self::assertSame($class, $e::class, "$label: " . $e->getMessage());
+            }
+        }
+        self::assertSame(2, $this->manifests->draft()->revision);
+    }
+
+    /** Characterization: a page keeps its own slug; an unchanged slug records no redirect; the audit row carries `from` only for restores. */
+    public function test_resave_keeps_slug_and_audit_details(): void
+    {
+        $ed = Actors::editor();
+        $this->svc->save($ed, 'page', 'a', $this->page('x'), null);
+        $this->svc->save($ed, 'settings', 'settings', ['siteName' => 'S'], null);
+        self::assertSame(2, $this->svc->save($ed, 'page', 'a', $this->page('x'), 1));
+        self::assertSame([], $this->manifests->draft()->redirects);
+        self::assertSame(1, $this->svc->save($ed, 'page', 'b', $this->page('y'), null));
+        self::assertSame(3, $this->svc->restore($ed, 'page', 'a', 1));
+        $draft = $this->manifests->draft();
+        self::assertSame(['page/a' => 3, 'settings/settings' => 1, 'page/b' => 1], $draft->entries);
+        self::assertSame(5, $draft->revision);
+        self::assertSame(['page/a' => 5, 'settings/settings' => 2, 'page/b' => 4], $draft->changedAt);
+        self::assertSame(['key' => 'page/a', 'version' => 3, 'from' => 1], $this->audit->read(1)[0]['details']);
+    }
+
     public function test_write_role_is_enforced(): void
     {
         $this->expectException(Forbidden::class);

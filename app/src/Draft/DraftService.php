@@ -286,59 +286,23 @@ final class DraftService
         return $errors;
     }
 
-    /** Caller holds the write lock. @param array<mixed> $data */
+    /**
+     * Caller holds the write lock. Checks run in this order: role, kind and id, base version, schema, slug.
+     *
+     * @param array<mixed> $data
+     */
     private function write(Actor $a, string $type, string $id, array $data, ?int $baseVersion, ?string $note, string $action, ?int $from, array $extra = []): int
     {
-        $def = $this->schema->type($type);
-        $this->requireRole($a, $def);
-        if ($def->kind === Kind::Media) {
-            throw new NotAllowed(self::MEDIA_NOT_ALLOWED);
-        }
-        if ($def->kind === Kind::Singleton) {
-            if ($id !== $type) {
-                throw new NotFound(Manifest::key($type, $id));
-            }
-        } else {
-            Ids::entryId($id);
-        }
-
+        $def = $this->writableType($a, $type, $id);
         $draft = $this->manifests->draft();
         $key = Manifest::key($type, $id);
-        $current = $draft->version($type, $id);
-        if ($current !== null && $baseVersion !== $current) {
-            throw $this->conflict($type, $id, $current);
-        }
-        if ($current === null && $baseVersion !== null) {
-            throw new NotFound("{$key} (not in the draft; create it without base_version)");
-        }
+        $current = $this->checkBase($draft, $type, $id, $baseVersion);
 
         $errors = $this->validator->validate($type, $data, $this->mediaExists(...));
         if ($errors !== []) {
             throw new ValidationFailed($errors);
         }
-
-        $slug = null;
-        $oldSlug = null;
-        if ($def->kind === Kind::Page) {
-            $slug = self::validSlug((string) ($data['slug'] ?? ''));
-            foreach ($draft->entries as $other => $ov) {
-                $other = (string) $other;
-                if ($other === $key) {
-                    continue;
-                }
-                [$ot, $oid] = explode('/', $other, 2);
-                if (!$this->isPage($ot)) {
-                    continue;
-                }
-                $oe = $this->entries->get($ot, $oid, $ov);
-                if ($oe !== null && (string) ($oe->data['slug'] ?? '') === $slug) {
-                    throw new SlugTaken($slug, $other);
-                }
-            }
-            if ($current !== null) {
-                $oldSlug = (string) ($this->entries->get($type, $id, $current)?->data['slug'] ?? '');
-            }
-        }
+        [$slug, $oldSlug] = $def->kind === Kind::Page ? $this->pageSlugs($draft, $type, $id, $data, $current) : [null, null];
 
         $version = $this->entries->append($type, $id, $data, VersionMeta::from($a, $this->clock, $note));
         $draft->entries[$key] = $version;
@@ -356,6 +320,73 @@ final class DraftService
         }
         $this->audit->append($a, $action, $details + $extra);
         return $version;
+    }
+
+    /** The type, when $a may write it and $id is a valid id for it. */
+    private function writableType(Actor $a, string $type, string $id): TypeDef
+    {
+        $def = $this->schema->type($type);
+        $this->requireRole($a, $def);
+        if ($def->kind === Kind::Media) {
+            throw new NotAllowed(self::MEDIA_NOT_ALLOWED);
+        }
+        if ($def->kind === Kind::Singleton) {
+            if ($id !== $type) {
+                throw new NotFound(Manifest::key($type, $id));
+            }
+        } else {
+            Ids::entryId($id);
+        }
+        return $def;
+    }
+
+    /** The entry's draft version, when $baseVersion matches it (null: the entry is new). */
+    private function checkBase(Manifest $draft, string $type, string $id, ?int $baseVersion): ?int
+    {
+        $current = $draft->version($type, $id);
+        if ($current !== null && $baseVersion !== $current) {
+            throw $this->conflict($type, $id, $current);
+        }
+        if ($current === null && $baseVersion !== null) {
+            throw new NotFound(Manifest::key($type, $id) . ' (not in the draft; create it without base_version)');
+        }
+        return $current;
+    }
+
+    /**
+     * The page's new slug, checked to be valid and free, and its slug before this write (null: new page).
+     *
+     * @param array<mixed> $data
+     * @return array{0: string, 1: ?string}
+     */
+    private function pageSlugs(Manifest $draft, string $type, string $id, array $data, ?int $current): array
+    {
+        $slug = self::validSlug((string) ($data['slug'] ?? ''));
+        $this->requireFreeSlug($draft, Manifest::key($type, $id), $slug);
+        $oldSlug = null;
+        if ($current !== null) {
+            $oldSlug = (string) ($this->entries->get($type, $id, $current)?->data['slug'] ?? '');
+        }
+        return [$slug, $oldSlug];
+    }
+
+    /** Refuses a slug another page of the draft already has. */
+    private function requireFreeSlug(Manifest $draft, string $key, string $slug): void
+    {
+        foreach ($draft->entries as $other => $ov) {
+            $other = (string) $other;
+            if ($other === $key) {
+                continue;
+            }
+            [$ot, $oid] = explode('/', $other, 2);
+            if (!$this->isPage($ot)) {
+                continue;
+            }
+            $oe = $this->entries->get($ot, $oid, $ov);
+            if ($oe !== null && (string) ($oe->data['slug'] ?? '') === $slug) {
+                throw new SlugTaken($slug, $other);
+            }
+        }
     }
 
     /** Ids::slug, reported as a field error. */
