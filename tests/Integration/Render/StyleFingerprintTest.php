@@ -113,6 +113,11 @@ final class StyleFingerprintTest extends TestCase
         $this->put('templates/sub dir/Zed.twig', 'upper');
         $this->put('templates/site.css', 'ignored');
         $this->put('templates/.hidden', 'ignored');
+        $this->put('templates/blocks/.cache/x', 'ignored');
+        $this->put('shared/x.twig', 'linked');
+        symlink('../shared/x.twig', $this->paths->app . '/templates/partial.twig');
+        symlink('../shared', $this->paths->app . '/templates/linked-dir');
+        symlink('missing.twig', $this->paths->app . '/templates/broken.twig');
 
         $script = dirname(__DIR__, 3) . '/css';
         $out = [];
@@ -120,5 +125,52 @@ final class StyleFingerprintTest extends TestCase
         exec('sh ' . escapeshellarg($script) . ' --fingerprint ' . escapeshellarg($this->paths->app) . ' 2>&1', $out, $code);
         self::assertSame(0, $code, implode("\n", $out));
         self::assertSame(StyleFingerprint::current($this->paths), trim(implode("\n", $out)));
+    }
+
+    private function shellFingerprint(): array
+    {
+        $out = [];
+        $code = 0;
+        exec('sh ' . escapeshellarg(dirname(__DIR__, 3) . '/css') . ' --fingerprint ' . escapeshellarg($this->paths->app) . ' 2>&1', $out, $code);
+        return [$code, trim(implode("\n", $out))];
+    }
+
+    public function test_directory_with_backslash_is_rejected_by_both(): void
+    {
+        $this->put('styles/site.css', 'a');
+        $dir = $this->paths->app . '/templates/a\\b';
+        if (!@mkdir($dir) || @file_put_contents($dir . '/x.twig', 'x') === false) {
+            self::markTestSkipped('This file system refuses backslashes in names.');
+        }
+        [$code] = $this->shellFingerprint();
+        self::assertNotSame(0, $code);
+        $this->expectException(\RuntimeException::class);
+        StyleFingerprint::current($this->paths);
+    }
+
+    public function test_directory_with_newline_is_rejected_by_both(): void
+    {
+        $this->put('styles/site.css', 'a');
+        $dir = $this->paths->app . "/templates/a\nb";
+        if (!@mkdir($dir) || @file_put_contents($dir . '/x.twig', 'x') === false) {
+            self::markTestSkipped('This file system refuses newlines in names.');
+        }
+        [$code] = $this->shellFingerprint();
+        self::assertNotSame(0, $code);
+        $this->expectException(\RuntimeException::class);
+        StyleFingerprint::current($this->paths);
+    }
+
+    public function test_unreadable_file_fails_the_shell_fingerprint(): void
+    {
+        if (posix_geteuid() === 0) {
+            self::markTestSkipped('root can read everything.');
+        }
+        $this->put('styles/site.css', 'a');
+        $this->put('templates/secret.twig', 'x');
+        chmod($this->paths->app . '/templates/secret.twig', 0000);
+        [$code, $out] = $this->shellFingerprint();
+        self::assertNotSame(0, $code);
+        self::assertDoesNotMatchRegularExpression('/^[0-9a-f]{64}$/m', $out);
     }
 }
