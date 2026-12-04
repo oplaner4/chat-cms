@@ -355,6 +355,7 @@ Everything runs in Docker. You need neither PHP nor Node on your computer.
 ./t                 # the test suite (PHPUnit in the dev container)
 ./t-http            # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
 ./css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
+./lint              # complexity check (phpcs.xml): fails at cyclomatic complexity 20, warns from 15
 ./release [version] # dist/chat-cms-<version>.zip from the committed HEAD
 ```
 

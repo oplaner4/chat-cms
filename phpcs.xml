@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!--
+  Complexity check, run with ./lint. Cyclomatic complexity per function or method:
+  15 or more is a warning (refactor when you touch it), 20 or more is an error (fails ./lint).
+-->
+<ruleset name="chat-cms">
+  <description>Cyclomatic complexity limits for chat-cms</description>
+
+  <file>app/src</file>
+  <file>app/bin/cms</file>
+  <file>app/schema.php</file>
+  <arg name="extensions" value="php"/>
+  <arg value="sp"/>
+  <arg name="colors"/>
+
+  <!-- Warnings are listed but do not fail ./lint. -->
+  <config name="ignore_warnings_on_exit" value="1"/>
+
+  <rule ref="Generic.Metrics.CyclomaticComplexity">
+    <properties>
+      <property name="complexity" value="14"/>
+      <property name="absoluteComplexity" value="19"/>
+    </properties>
+  </rule>
+</ruleset>

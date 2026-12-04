@@ -1,0 +1,4 @@
+#!/bin/sh
+# Complexity check (PHP_CodeSniffer, rules in phpcs.xml): fails on a method with cyclomatic complexity 20+,
+# lists 15+ as warnings. Extra arguments go to phpcs, e.g. ./lint app/src/Draft
+exec docker compose run --rm -T dev app/vendor/bin/phpcs "$@"
