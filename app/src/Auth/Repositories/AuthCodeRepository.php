@@ -70,10 +70,12 @@ final class AuthCodeRepository implements AuthCodeRepositoryInterface
     {
         $claimed = false;
         $issuedFamily = null;
+        $reusedBy = null;
         $now = $this->now();
-        $this->store->updateExisting('oauth_codes', $codeId, static function (array $r) use (&$claimed, &$issuedFamily, $now): array {
+        $this->store->updateExisting('oauth_codes', $codeId, static function (array $r) use (&$claimed, &$issuedFamily, &$reusedBy, $now): array {
             if ($r['used'] === true) {
                 $issuedFamily = $r['family_id'] ?? null;
+                $reusedBy = $r['client_id'] ?? null;
             } elseif ($r['expires_at'] > $now) {
                 $r['used'] = true;
                 $claimed = true;
@@ -82,6 +84,9 @@ final class AuthCodeRepository implements AuthCodeRepositoryInterface
         }, self::TTL);
         if (is_string($issuedFamily)) {
             $this->families->revokeFamily($issuedFamily, 'auth code reuse');
+        }
+        if (is_string($reusedBy)) {
+            $this->families->codeReused($reusedBy);
         }
         if ($claimed) {
             $this->context->codeId = $codeId;

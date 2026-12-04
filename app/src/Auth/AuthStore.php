@@ -125,6 +125,27 @@ final class AuthStore
         @unlink($this->file($kind, $key));
     }
 
+    /**
+     * Deletes the records of a kind for which $match(record) is true, under the kind's lock.
+     *
+     * @param callable(array<mixed>): bool $match
+     * @return int how many were deleted
+     */
+    public function deleteWhere(string $kind, callable $match): int
+    {
+        $dir = $this->dir($kind);
+        return $this->locked($kind, function () use ($dir, $match): int {
+            $n = 0;
+            foreach (glob($dir . '/*.json') ?: [] as $file) {
+                $data = $this->load($file);
+                if ($data !== null && $match($data) && @unlink($file)) {
+                    $n++;
+                }
+            }
+            return $n;
+        });
+    }
+
     public function count(string $kind): int
     {
         $n = 0;

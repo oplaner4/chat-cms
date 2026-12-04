@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 use ChatCms\Actor;
 use ChatCms\App;
+use ChatCms\Auth\AuthApp;
 use ChatCms\Config;
 use ChatCms\Draft\Change;
 use ChatCms\Error\ContentInvalid;
@@ -40,6 +41,8 @@ const USAGE = <<<'TXT'
       check    Run the local health checks (exit 1 when one fails)
       gc       Run the clean-up now (expired sign-in records, old releases, abandoned media, old exports)
       backup   Write a backup zip to data/exports/ (content, release history, media up to the size limit)
+      revoke-user <provider:id>
+               Revoke every sign-in of one person (e.g. github:1234): tokens and browser sessions
       restore <zip> [--replace]
                Restore a backup, then re-render the live release; --replace is needed on an installed site
 
@@ -70,9 +73,11 @@ if (in_array($command, ['help', '-h', '--help'], true)) {
     exit(0);
 }
 // restore takes the zip and an optional --replace; every other command takes nothing.
-$valid = $command === 'restore'
-    ? (count($argv) === 3 || (count($argv) === 4 && $argv[3] === '--replace')) && !str_starts_with($argv[2], '-')
-    : in_array($command, ['init', 'render', 'status', 'check', 'gc', 'backup'], true) && count($argv) === 2;
+$valid = match ($command) {
+    'restore' => (count($argv) === 3 || (count($argv) === 4 && $argv[3] === '--replace')) && !str_starts_with($argv[2], '-'),
+    'revoke-user' => count($argv) === 3 && preg_match('/^[a-z][a-z0-9_-]*:[^\s:]+$/D', $argv[2]) === 1,
+    default => in_array($command, ['init', 'render', 'status', 'check', 'gc', 'backup'], true) && count($argv) === 2,
+};
 if (!$valid) {
     fwrite(STDERR, USAGE);
     exit(2);
@@ -126,6 +131,13 @@ try {
                 throw $e;
             }
             echo "Restored. Live release: {$release->id}\n";
+            break;
+        case 'revoke-user':
+            $auth = AuthApp::boot($app, false);
+            $families = $auth->families->revokeByUser($argv[2]);
+            $sessions = $auth->sessions->endAllFor($argv[2]);
+            $app->audit->append(null, 'user.revoked', ['user' => $argv[2], 'families' => $families, 'sessions' => $sessions]);
+            echo "Revoked $families token families and $sessions sessions for $argv[2]\n";
             break;
         case 'status':
             echo 'Live release: ' . ($app->live->liveId() ?? 'none') . "\n";

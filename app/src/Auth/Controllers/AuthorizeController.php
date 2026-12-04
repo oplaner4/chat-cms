@@ -18,6 +18,7 @@ use ChatCms\Auth\Repositories\ScopeRepository;
 use ChatCms\Auth\ServerFactory;
 use ChatCms\Auth\Upstream\UpstreamProvider;
 use ChatCms\Config;
+use ChatCms\Store\AuditLog;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -54,6 +55,7 @@ final class AuthorizeController
         private readonly Html $html,
         private readonly ErrorPages $errors,
         private readonly \Closure $upstream,
+        private readonly AuditLog $audit,
     ) {
         $this->http = new Psr17Factory();
     }
@@ -78,7 +80,7 @@ final class AuthorizeController
 
     private function doAuthorize(ServerRequestInterface $r): ResponseInterface
     {
-        $wait = $this->limiter->hit('authorize', Requests::ip($r), self::RATE_LIMIT, self::RATE_WINDOW);
+        $wait = $this->limiter->hit('authorize', Requests::ip($r, $this->config->trustedProxies), self::RATE_LIMIT, self::RATE_WINDOW);
         if ($wait > 0) {
             return $this->html->page('error.html.twig', [
                 'title' => 'Too many sign-in attempts',
@@ -190,6 +192,8 @@ final class AuthorizeController
                     'client_id' => (string) $flow['client_id'],
                     'redirect_uris_hash' => hash('sha256', ClientRegistry::redirectKey($redirect)),
                 ], self::CONSENT_TTL);
+                $client = $this->clients->find((string) $flow['client_id']);
+                $this->audit->append(null, 'consent.given', ['client_id' => (string) $flow['client_id'], 'client_name' => $client?->name]);
                 $res = $this->toUpstream($flowId);
                 return $this->cookies->set($res, self::CONSENT_COOKIE, $consentId, self::CONSENT_TTL);
             default:

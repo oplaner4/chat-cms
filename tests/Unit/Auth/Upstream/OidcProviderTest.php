@@ -118,6 +118,41 @@ final class OidcProviderTest extends TestCase
         $p->identity('c', 'v', 'https://cms.test/cb');
     }
 
+    private static function idToken(array $claims): string
+    {
+        $b64 = static fn (string $s): string => rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
+        return $b64('{"alg":"RS256"}') . '.' . $b64(json_encode($claims, JSON_THROW_ON_ERROR)) . '.sig';
+    }
+
+    public function test_oidc_issuer_mismatch_refused(): void
+    {
+        // userinfo from another issuer
+        $p = $this->provider(self::flow(['sub' => 'u1', 'iss' => 'https://evil.test', 'email_verified' => true]));
+        try {
+            $p->identity('c', 'v', 'https://cms.test/cb');
+            self::fail('expected UpstreamFailed');
+        } catch (UpstreamFailed) {
+            self::addToAssertionCount(1);
+        }
+        // ID token from another issuer (discovery is cached from here on)
+        $p = $this->provider([
+            self::json(['access_token' => 't', 'token_type' => 'Bearer', 'id_token' => self::idToken(['iss' => 'https://evil.test', 'sub' => 'u1'])]),
+            self::json(['sub' => 'u1', 'email_verified' => true]),
+        ]);
+        try {
+            $p->identity('c', 'v', 'https://cms.test/cb');
+            self::fail('expected UpstreamFailed');
+        } catch (UpstreamFailed) {
+            self::addToAssertionCount(1);
+        }
+        // The matching issuer (and an absent one) is accepted; the identity stays ('oidc', sub).
+        $p = $this->provider([
+            self::json(['access_token' => 't', 'token_type' => 'Bearer', 'id_token' => self::idToken(['iss' => 'https://idp.test', 'sub' => 'u1'])]),
+            self::json(['sub' => 'u1', 'iss' => 'https://idp.test', 'name' => 'Alice', 'email_verified' => true]),
+        ]);
+        self::assertEquals(new Identity('oidc', 'u1', 'Alice', null, true), $p->identity('c', 'v', 'https://cms.test/cb'));
+    }
+
     public function test_discovery_must_be_complete_and_https(): void
     {
         foreach ([self::doc(['userinfo_endpoint' => 'http://idp.test/userinfo']), array_diff_key(self::doc(), ['issuer' => 1])] as $bad) {

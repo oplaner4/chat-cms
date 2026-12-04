@@ -135,7 +135,7 @@ final class TokenController
 
     private function limited(ServerRequestInterface $r): ?ResponseInterface
     {
-        $wait = $this->limiter->hit('token', Requests::ip($r), self::RATE_LIMIT, self::RATE_WINDOW);
+        $wait = $this->limiter->hit('token', Requests::ip($r, $this->config->trustedProxies), self::RATE_LIMIT, self::RATE_WINDOW);
         return $wait > 0 ? $this->json(429, ['error' => 'slow_down'])->withHeader('Retry-After', (string) $wait) : null;
     }
 

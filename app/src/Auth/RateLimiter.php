@@ -6,7 +6,7 @@ namespace ChatCms\Auth;
 
 use ChatCms\Clock;
 
-/** Fixed-window limiter per (bucket, ip). */
+/** Fixed-window limiter per (bucket, ip); IPv6 addresses share a bucket per /64. */
 final class RateLimiter
 {
     public function __construct(private AuthStore $store, private Clock $clock)
@@ -16,6 +16,7 @@ final class RateLimiter
     /** @return int seconds to wait, 0 when allowed */
     public function hit(string $bucket, string $ip, int $limit, int $windowSeconds): int
     {
+        $ip = self::bucketOf($ip);
         $now = $this->clock->now()->getTimestamp();
         $wait = 0;
         $this->store->update('ratelimit', $bucket . '|' . $ip, function (?array $rec) use ($now, $limit, $windowSeconds, &$wait): array {
@@ -33,5 +34,12 @@ final class RateLimiter
             return ['window_start' => $start, 'count' => $count];
         }, $windowSeconds);
         return $wait;
+    }
+
+    /** An IPv6 address becomes its /64 prefix; anything else is kept. */
+    private static function bucketOf(string $ip): string
+    {
+        $bin = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? inet_pton($ip) : false;
+        return $bin === false ? $ip : bin2hex(substr($bin, 0, 8)) . '/64';
     }
 }

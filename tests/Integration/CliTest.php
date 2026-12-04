@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Integration;
 
+use ChatCms\Auth\AuthStore;
+use ChatCms\Auth\TokenFamilies;
+use ChatCms\Paths;
+use ChatCms\Store\AuditLog;
+use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
 
@@ -26,6 +31,11 @@ final class CliTest extends TestCase
         mkdir("$app/bin");
         copy("$repoApp/bin/cms", "$app/bin/cms");
         symlink("$repoApp/vendor", "$app/vendor");
+        // The sign-in pages ship with the code (revoke-user boots the auth wiring).
+        mkdir("$app/templates-system");
+        foreach (glob("$repoApp/templates-system/*.twig") ?: [] as $t) {
+            copy($t, "$app/templates-system/" . basename($t));
+        }
         file_put_contents("$app/config.php", "<?php return ['base_url' => 'http://localhost:8080'];\n");
         // Env overrides point somewhere other than the defaults next to app/, to prove they are honoured.
         $this->tmpData = $this->site->root() . '/elsewhere/data';
@@ -119,6 +129,40 @@ final class CliTest extends TestCase
         self::assertSame(2, $code);
         self::assertStringContainsString('Usage:', $err);
         self::assertSame(2, $this->cms()[0]);
+    }
+
+    public function test_revoke_user_ends_tokens_and_sessions(): void
+    {
+        $this->cms('init');
+        $paths = new Paths($this->site->paths->app, $this->tmpData, $this->tmpPublic);
+        $clock = new FixedClock(gmdate('Y-m-d\TH:i:s\Z')); // the CLI runs on the real clock
+        $store = new AuthStore($paths, $clock);
+        $families = new TokenFamilies($store, $clock, new AuditLog($paths, $clock));
+        $bobA = $families->start('github:8', 'c_000000000000000000000001', 'http://localhost:8080/mcp');
+        $bobB = $families->start('github:8', 'c_000000000000000000000002', 'http://localhost:8080/mcp');
+        $alice = $families->start('github:7', 'c_000000000000000000000001', 'http://localhost:8080/mcp');
+        foreach (['b1' => '8', 'b2' => '8', 'a1' => '7'] as $id => $uid) {
+            $store->put('sessions', $id, ['provider' => 'github', 'uid' => $uid, 'name' => 'x', 'created_at' => 0], 3600);
+        }
+
+        [$code, $out, $err] = $this->cms('revoke-user', 'github:8');
+        self::assertSame(0, $code, $err);
+        self::assertSame("Revoked 2 token families and 2 sessions for github:8\n", $out);
+        self::assertNotNull($store->get('oauth_families', $bobA)['revoked_at']);
+        self::assertNotNull($store->get('oauth_families', $bobB)['revoked_at']);
+        self::assertNull($store->get('oauth_families', $alice)['revoked_at']);
+        self::assertNull($store->get('sessions', 'b1'));
+        self::assertNull($store->get('sessions', 'b2'));
+        self::assertNotNull($store->get('sessions', 'a1'));
+        $rows = (new AuditLog($paths, $clock))->read(10, null, 'user.revoked');
+        self::assertCount(1, $rows);
+        self::assertNull($rows[0]['userId']);
+        self::assertSame(['user' => 'github:8', 'families' => 2, 'sessions' => 2], $rows[0]['details']);
+
+        // Argument validation: exactly one provider:id.
+        self::assertSame(2, $this->cms('revoke-user')[0]);
+        self::assertSame(2, $this->cms('revoke-user', 'bob')[0]);
+        self::assertSame(2, $this->cms('revoke-user', 'github:8', 'extra')[0]);
     }
 
     public function test_backup_then_restore_on_an_empty_site(): void

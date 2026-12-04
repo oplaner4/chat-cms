@@ -63,6 +63,8 @@ Register a web application with the provider, redirect URI `{base_url}/oauth/cal
 
 Sign-ins with an unverified e-mail are refused unless `'require_verified_email' => false`.
 
+Known limitation: one sign-in flow per browser at a time; starting a second one in the same browser invalidates the first.
+
 ### Local testing without an outside account
 
 With `'signin' => ['provider' => 'dev']` and the environment variable `CHATCMS_DEV_AUTH=1` (set for the

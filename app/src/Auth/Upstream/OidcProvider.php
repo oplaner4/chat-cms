@@ -55,6 +55,13 @@ final class OidcProvider implements UpstreamProvider
             $p->setPkceCode($verifier);
             $token = $p->getAccessToken('authorization_code', ['code' => $code]);
             $user = $p->getResourceOwner($token)->toArray();
+            // One provider per site: an ID token or userinfo from another issuer is refused (the identity is
+            // ('oidc', sub), which is only unique within one issuer). The ID token came straight from the token endpoint.
+            $issuer = $this->discovery()['issuer'];
+            $idToken = $token->getValues()['id_token'] ?? null;
+            if (($idToken !== null && self::issuerOf($idToken) !== $issuer) || (array_key_exists('iss', $user) && $user['iss'] !== $issuer)) {
+                throw new UpstreamFailed();
+            }
         } catch (\Throwable) {
             throw new UpstreamFailed();
         }
@@ -70,6 +77,15 @@ final class OidcProvider implements UpstreamProvider
         }
         $name = $str($user['name'] ?? null) ?? $str($user['preferred_username'] ?? null) ?? $email ?? $sub;
         return new Identity('oidc', $sub, $name, $email, $verified);
+    }
+
+    /** The 'iss' claim of a JWT's payload (not verified here), or null. */
+    private static function issuerOf(mixed $jwt): ?string
+    {
+        $parts = is_string($jwt) ? explode('.', $jwt) : [];
+        $payload = count($parts) === 3 ? base64_decode(strtr($parts[1], '-_', '+/'), true) : false;
+        $claims = $payload === false ? null : json_decode($payload, true, 8);
+        return is_array($claims) && is_string($claims['iss'] ?? null) ? $claims['iss'] : null;
     }
 
     private function league(string $redirectUri): GenericProvider

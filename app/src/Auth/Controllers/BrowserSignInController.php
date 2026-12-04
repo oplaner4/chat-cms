@@ -120,7 +120,7 @@ final class BrowserSignInController
             ]);
         }
 
-        $wait = $this->limiter->hit('authorize', Requests::ip($r), self::RATE_LIMIT, self::RATE_WINDOW);
+        $wait = $this->limiter->hit('authorize', Requests::ip($r, $this->config->trustedProxies), self::RATE_LIMIT, self::RATE_WINDOW);
         if ($wait > 0) {
             return $this->html->page('error.html.twig', [
                 'title' => 'Too many sign-in attempts',
