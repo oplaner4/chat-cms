@@ -128,6 +128,18 @@ final class TokenFamiliesTest extends TestCase
         self::assertSame(0, $this->families->revokeByUser('github:7'));
     }
 
+    public function test_token_revoked_is_audited_once_per_family(): void
+    {
+        [, , $rid] = $this->family('github:7');
+        $audit = new AuditLog($this->site->paths, $this->clock);
+        $this->families->revokeToken($rid);
+        $this->families->revokeToken($rid);
+        $this->families->revokeToken('unknown-token');
+        $rows = $audit->read(10, null, 'token.revoked');
+        self::assertCount(1, $rows);
+        self::assertSame(['client_id' => 'c_000000000000000000000001'], $rows[0]['details']);
+    }
+
     public function test_revoke_token(): void
     {
         [, $jti1, $rid1] = $this->family('github:7');

@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Integration;
 
+use ChatCms\Auth\AuthStore;
+use ChatCms\Auth\TokenFamilies;
+use ChatCms\Paths;
+use ChatCms\Store\AuditLog;
+use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
 
@@ -26,6 +31,11 @@ final class CliTest extends TestCase
         mkdir("$app/bin");
         copy("$repoApp/bin/cms", "$app/bin/cms");
         symlink("$repoApp/vendor", "$app/vendor");
+        // The sign-in pages ship with the code (revoke-user boots the auth wiring).
+        mkdir("$app/templates-system");
+        foreach (glob("$repoApp/templates-system/*.twig") ?: [] as $t) {
+            copy($t, "$app/templates-system/" . basename($t));
+        }
         file_put_contents("$app/config.php", "<?php return ['base_url' => 'http://localhost:8080'];\n");
         // Env overrides point somewhere other than the defaults next to app/, to prove they are honoured.
         $this->tmpData = $this->site->root() . '/elsewhere/data';
@@ -60,6 +70,27 @@ final class CliTest extends TestCase
         self::assertStringContainsString('Live release: r_0002', $this->cms('status')[1]);
     }
 
+    public function test_check_prints_results_and_exits_1_on_fail(): void
+    {
+        [$code, $out] = $this->cms('check');
+        self::assertSame(1, $code, 'no live release before install');
+        self::assertStringContainsString('FAIL pointer: There is no live release', $out);
+
+        $this->cms('init');
+        [$code, $out, $err] = $this->cms('check');
+        self::assertSame(0, $code, $out . $err);
+        self::assertStringContainsString('OK   php_version:', $out);
+        self::assertStringContainsString('OK   pointer:', $out);
+    }
+
+    public function test_gc_prints_the_counts(): void
+    {
+        $this->cms('init');
+        [$code, $out, $err] = $this->cms('gc');
+        self::assertSame(0, $code, $err);
+        self::assertSame("auth_records: 0\nstale_releases: 0\nretention: 0\nabandoned_media: 0\nstaging: 0\nexports: 0\n", $out);
+    }
+
     public function test_status_before_install_and_after_code_change(): void
     {
         [$code, $out] = $this->cms('status');
@@ -70,6 +101,20 @@ final class CliTest extends TestCase
         $this->cms('init');
         file_put_contents($this->site->paths->templates() . '/404.html.twig', "{% extends 'layout.html.twig' %}\n{% block content %}<h1>Gone</h1>{% endblock %}\n");
         self::assertStringContainsString("Code changed: yes\n", $this->cms('status')[1]);
+    }
+
+    public function test_init_ignores_allow_setup_and_refuses_when_installed(): void
+    {
+        file_put_contents($this->site->paths->app . '/config.php', "<?php return ['base_url' => 'http://localhost:8080', 'allow_setup' => false];\n");
+        [$code, $out, $err] = $this->cms('init');
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('Installed. Live release: r_0001', $out);
+
+        [$code, $out, $err] = $this->cms('init');
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertSame("Error: Already installed\n", $err);
+        self::assertFileDoesNotExist($this->tmpData . '/releases/r_0002.json');
     }
 
     public function test_errors_exit_non_zero(): void
@@ -84,6 +129,101 @@ final class CliTest extends TestCase
         self::assertSame(2, $code);
         self::assertStringContainsString('Usage:', $err);
         self::assertSame(2, $this->cms()[0]);
+    }
+
+    public function test_revoke_user_ends_tokens_and_sessions(): void
+    {
+        $this->cms('init');
+        $paths = new Paths($this->site->paths->app, $this->tmpData, $this->tmpPublic);
+        $clock = new FixedClock(gmdate('Y-m-d\TH:i:s\Z')); // the CLI runs on the real clock
+        $store = new AuthStore($paths, $clock);
+        $families = new TokenFamilies($store, $clock, new AuditLog($paths, $clock));
+        $bobA = $families->start('github:8', 'c_000000000000000000000001', 'http://localhost:8080/mcp');
+        $bobB = $families->start('github:8', 'c_000000000000000000000002', 'http://localhost:8080/mcp');
+        $alice = $families->start('github:7', 'c_000000000000000000000001', 'http://localhost:8080/mcp');
+        foreach (['b1' => '8', 'b2' => '8', 'a1' => '7'] as $id => $uid) {
+            $store->put('sessions', $id, ['provider' => 'github', 'uid' => $uid, 'name' => 'x', 'created_at' => 0], 3600);
+        }
+
+        [$code, $out, $err] = $this->cms('revoke-user', 'github:8');
+        self::assertSame(0, $code, $err);
+        self::assertSame("Revoked 2 token families and 2 sessions for github:8\n", $out);
+        self::assertNotNull($store->get('oauth_families', $bobA)['revoked_at']);
+        self::assertNotNull($store->get('oauth_families', $bobB)['revoked_at']);
+        self::assertNull($store->get('oauth_families', $alice)['revoked_at']);
+        self::assertNull($store->get('sessions', 'b1'));
+        self::assertNull($store->get('sessions', 'b2'));
+        self::assertNotNull($store->get('sessions', 'a1'));
+        $rows = (new AuditLog($paths, $clock))->read(10, null, 'user.revoked');
+        self::assertCount(1, $rows);
+        self::assertNull($rows[0]['userId']);
+        self::assertSame(['user' => 'github:8', 'families' => 2, 'sessions' => 2], $rows[0]['details']);
+
+        // Argument validation: exactly one provider:id.
+        self::assertSame(2, $this->cms('revoke-user')[0]);
+        self::assertSame(2, $this->cms('revoke-user', 'bob')[0]);
+        self::assertSame(2, $this->cms('revoke-user', 'github:8', 'extra')[0]);
+        self::assertSame(2, $this->cms('revoke-user', 'github:')[0]);
+        self::assertSame(2, $this->cms('revoke-user', ':8')[0]);
+
+        // The id may contain colons (OIDC subjects): split on the first one.
+        $urn = $families->start('oidc:urn:x:42', 'c_000000000000000000000001', 'http://localhost:8080/mcp');
+        [$code, $out, $err] = $this->cms('revoke-user', 'oidc:urn:x:42');
+        self::assertSame(0, $code, $err);
+        self::assertSame("Revoked 1 token families and 0 sessions for oidc:urn:x:42\n", $out);
+        self::assertNotNull($store->get('oauth_families', $urn)['revoked_at']);
+    }
+
+    public function test_backup_then_restore_on_an_empty_site(): void
+    {
+        $this->cms('init');
+        [$code, $out, $err] = $this->cms('backup');
+        self::assertSame(0, $code, $err);
+        self::assertSame(1, preg_match('#^Backup: (\S+/data/exports/export-[0-9-]+-[0-9a-f]{8}\.zip) \(\d+ bytes, media included\)$#m', $out, $m), $out);
+        $zip = $this->site->root() . '/backup.zip';
+        rename($m[1], $zip);
+
+        // Over the installed site: refused without --replace.
+        [$code, $out, $err] = $this->cms('restore', $zip);
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertStringContainsString('--replace', $err);
+
+        // A new host: empty data/ and web root. Restore, then the live release is rendered again.
+        exec('rm -rf ' . escapeshellarg($this->tmpData) . ' ' . escapeshellarg($this->tmpPublic));
+        mkdir($this->tmpPublic, 0777, true);
+        [$code, $out, $err] = $this->cms('restore', $zip);
+        self::assertSame(0, $code, $err);
+        self::assertSame("Restored. Live release: r_0002\n", $out);
+        self::assertFileExists($this->tmpPublic . '/releases/r_0002/index.html');
+        self::assertStringContainsString("Draft revision: 4\n", $this->cms('status')[1]);
+
+        [$code, $out, $err] = $this->cms('restore', $zip, '--replace');
+        self::assertSame(0, $code, $err);
+        self::assertSame("Restored. Live release: r_0002\n", $out);
+
+        self::assertSame(2, $this->cms('restore')[0]);
+        self::assertSame(2, $this->cms('restore', $zip, '--force')[0]);
+        self::assertSame(2, $this->cms('backup', 'x')[0]);
+    }
+
+    public function test_restore_says_the_site_is_offline_when_rendering_fails(): void
+    {
+        $this->cms('init');
+        [, $out] = $this->cms('backup');
+        self::assertSame(1, preg_match('#^Backup: (\S+\.zip) #m', $out, $m), $out);
+        // The schema no longer fits the backup's content (no 'columns' block): the restore works, the render does not.
+        $schemaFile = $this->site->paths->schemaFile();
+        $schema = require $schemaFile;
+        unset($schema['blocks']['columns']);
+        $schema['types']['page']['fields']['blocks']['items']['blocks'] = ['hero', 'text', 'gallery', 'cta'];
+        file_put_contents($schemaFile, '<?php return ' . var_export($schema, true) . ';');
+
+        [$code, $out, $err] = $this->cms('restore', $m[1], '--replace');
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertStringContainsString('The backup was restored, but the live release could not be rendered: the site is offline until `cms render` succeeds.', $err);
+        self::assertStringContainsString('page/about: ', $err);
     }
 
     public function test_render_failure_lists_payload_lines(): void

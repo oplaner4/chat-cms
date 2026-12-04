@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Auth\Controllers;
 
 use ChatCms\Auth\Clients\ClientRegistry;
+use ChatCms\Auth\Http\Requests;
 use ChatCms\Auth\RateLimiter;
 use ChatCms\Error\Busy;
 use ChatCms\Error\ValidationFailed;
@@ -22,15 +23,15 @@ final class RegistrationController
 
     private readonly Psr17Factory $factory;
 
-    public function __construct(private readonly ClientRegistry $registry, private readonly RateLimiter $limiter)
+    /** @param list<string> $trustedProxies */
+    public function __construct(private readonly ClientRegistry $registry, private readonly RateLimiter $limiter, private readonly array $trustedProxies = [])
     {
         $this->factory = new Psr17Factory();
     }
 
     public function __invoke(ServerRequestInterface $request): ResponseInterface
     {
-        $ip = $request->getServerParams()['REMOTE_ADDR'] ?? null; // never X-Forwarded-For
-        $wait = $this->limiter->hit('register', is_string($ip) && $ip !== '' ? $ip : 'unknown', self::RATE_LIMIT, self::RATE_WINDOW);
+        $wait = $this->limiter->hit('register', Requests::ip($request, $this->trustedProxies), self::RATE_LIMIT, self::RATE_WINDOW);
         if ($wait > 0) {
             return $this->json(429, ['error' => 'slow_down', 'error_description' => 'Too many registrations, try again later'])
                 ->withHeader('Retry-After', (string) $wait);

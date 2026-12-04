@@ -1,0 +1,181 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Ops;
+
+use ChatCms\App;
+use ChatCms\Auth\AuthStore;
+use ChatCms\Config;
+use ChatCms\Ops\Export\SiteExporter;
+use ChatCms\Tests\Support\Actors;
+use ChatCms\Tests\Support\FixedClock;
+use ChatCms\Tests\Support\McpHarness;
+use PHPUnit\Framework\TestCase;
+
+final class SiteExporterTest extends TestCase
+{
+    private McpHarness $h;
+
+    protected function setUp(): void
+    {
+        $this->h = McpHarness::create();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->h->destroy();
+    }
+
+    private function exporter(?App $app = null): SiteExporter
+    {
+        $app ??= $this->h->app;
+        return new SiteExporter($app, new AuthStore($app->paths, $app->clock), $app->clock);
+    }
+
+    /** @return list<string> */
+    private function entries(string $zip): array
+    {
+        $z = new \ZipArchive();
+        self::assertTrue($z->open($zip, \ZipArchive::RDONLY));
+        $names = [];
+        for ($i = 0; $i < $z->numFiles; $i++) {
+            $names[] = (string) $z->getNameIndex($i);
+        }
+        $z->close();
+        return $names;
+    }
+
+    private static function put(string $file, string $content = 'x'): void
+    {
+        if (!is_dir(dirname($file))) {
+            mkdir(dirname($file), 0777, true);
+        }
+        file_put_contents($file, $content);
+    }
+
+    public function test_export_excludes_secrets(): void
+    {
+        $p = $this->h->app->paths;
+        foreach (['auth/keys/private.key', 'auth/sessions/abc.json', 'locks/write.lock', 'preview/index.html', 'cache/twig/x.php',
+            'logs/cleanup.log', 'exports/old.zip', 'entries/page/half-written.json.tmp.abc123'] as $rel) {
+            self::put("$p->data/$rel", 'secret');
+        }
+        self::put($p->media() . '/m_000000000001/original.png', str_repeat('p', 100));
+        self::put($p->mediaStaging() . '/u1/upload.bin', 'staged');
+        self::put($p->media() . '/.htaccess', 'shipped');
+        // Names the site never writes under data/ are left out (a restore would refuse them); data/.htaccess is the site's own.
+        self::put("$p->data/stray.php", '<?php');
+        self::put("$p->data/entries/notes.txt", 'x');
+        self::assertFileExists("$p->data/.htaccess");
+
+        $built = $this->exporter()->build();
+        self::assertMatchesRegularExpression('/^export-\d{8}-\d{6}-[0-9a-f]{8}\.zip$/D', $built['file']);
+        $zip = "$p->data/exports/" . $built['file'];
+        self::assertFileExists($zip);
+        self::assertSame(filesize($zip), $built['bytes']);
+        self::assertTrue($built['media_included']);
+        self::assertSame(100, $built['media_bytes']);
+        // Only the finished zip is left in exports/ (plus the planted one).
+        self::assertSame([$built['file'], 'old.zip'], array_values(array_diff(scandir("$p->data/exports"), ['.', '..'])));
+
+        $names = $this->entries($zip);
+        foreach ($names as $n) {
+            self::assertMatchesRegularExpression('#^(manifest\.json|data/|media/)#', $n);
+            foreach (['data/auth', 'data/locks', 'data/preview', 'data/cache', 'data/logs', 'data/exports', 'media/.staging', 'media/.htaccess', 'data/.htaccess', 'data/stray.php', 'data/entries/notes.txt'] as $no) {
+                self::assertStringStartsNotWith($no, $n);
+            }
+            self::assertStringNotContainsString('.tmp.', $n);
+        }
+        self::assertContains('manifest.json', $names);
+        self::assertContains('data/installed', $names);
+        self::assertContains('data/releases/current.json', $names);
+        self::assertContains('data/releases/draft.json', $names);
+        self::assertContains('data/releases/r_0001.json', $names);
+        self::assertNotEmpty(preg_grep('#^data/entries/.+\.json$#', $names));
+        self::assertNotEmpty(preg_grep('#^data/audit-\d{4}\.log$#', $names));
+        self::assertContains('media/m_000000000001/original.png', $names);
+
+        $z = new \ZipArchive();
+        $z->open($zip, \ZipArchive::RDONLY);
+        $manifest = json_decode((string) $z->getFromName('manifest.json'), true);
+        $z->close();
+        self::assertSame(['created_at' => '2026-12-03T10:00:00Z', 'release' => 'r_0001', 'media_included' => true], $manifest);
+
+        // Above the limit (1 byte): media left out entirely.
+        $c = $this->h->app->config;
+        $small = App::boot($p, new Config($c->baseUrl, false, 20, $c->users, exportMaxMediaBytes: 1), new FixedClock('2026-12-03T10:00:00Z'));
+        $built = $this->exporter($small)->build();
+        self::assertFalse($built['media_included']);
+        self::assertSame(100, $built['media_bytes']);
+        $names = $this->entries("$p->data/exports/" . $built['file']);
+        self::assertSame([], array_values(preg_grep('#^media/#', $names)));
+        self::assertContains('data/installed', $names);
+    }
+
+    public function test_symlinks_are_not_followed(): void
+    {
+        $p = $this->h->app->paths;
+        $outside = $this->h->site->root() . '/outside';
+        self::put("$outside/secret.txt", 'secret');
+        symlink($outside, "$p->data/entries/linked");
+        self::put($p->media() . '/m_000000000001/original.png');
+        symlink("$outside/secret.txt", $p->media() . '/secret.txt');
+
+        $names = $this->entries("$p->data/exports/" . $this->exporter()->build()['file']);
+        self::assertSame([], array_values(preg_grep('#linked|secret#', $names)));
+    }
+
+    public function test_download_is_single_use_and_bound(): void
+    {
+        $e = $this->exporter();
+        $built = $e->build();
+        $alice = Actors::publisher('alice');
+        $link = $e->issueDownload($alice, $built['file']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $link['url_token']);
+        self::assertNotSame('', $link['download_id']);
+        self::assertSame('2026-12-03T10:15:00Z', $link['expires_at']);
+        $path = $this->h->app->paths->data . '/exports/' . $built['file'];
+
+        // Another user cannot use it, and that does not burn it.
+        self::assertNull($e->claimDownload($link['url_token'], Actors::publisher('mallory')->id));
+        self::assertNull($e->checkDownload($link['url_token'], Actors::publisher('mallory')->id));
+        // Checking does not burn it either.
+        self::assertSame($path, $e->checkDownload($link['url_token'], $alice->id));
+        self::assertSame($path, $e->claimDownload($link['url_token'], $alice->id));
+        self::assertNull($e->claimDownload($link['url_token'], $alice->id));
+        self::assertNull($e->checkDownload($link['url_token'], $alice->id));
+
+        // Expired after 900 s.
+        $late = $e->issueDownload($alice, $built['file']);
+        $this->h->app->clock->advance('+901 seconds');
+        self::assertNull($e->claimDownload($late['url_token'], $alice->id));
+        // Garbage tokens and unknown files.
+        self::assertNull($e->claimDownload('../../etc/passwd', $alice->id));
+        $this->expectException(\InvalidArgumentException::class);
+        $e->issueDownload($alice, '../installed');
+    }
+
+    public function test_unavailable_without_zip(): void
+    {
+        $app = $this->h->app;
+        $e = new SiteExporter($app, new AuthStore($app->paths, $app->clock), $app->clock, static fn (): bool => false);
+        self::assertFalse($e->available());
+        self::assertTrue($this->exporter()->available());
+        $this->expectException(\RuntimeException::class);
+        $e->build();
+    }
+
+    public function test_keeps_the_three_newest_exports(): void
+    {
+        $p = $this->h->app->paths;
+        self::put("$p->data/exports/old.zip", 'not ours');   // not an export name: left alone
+        $files = [];
+        for ($i = 0; $i < 4; $i++) {
+            $files[] = $this->exporter()->build()['file'];
+            $this->h->app->clock->advance('+1 second');
+        }
+        $left = array_values(array_diff(scandir("$p->data/exports"), ['.', '..']));
+        self::assertSame([...array_slice($files, 1), 'old.zip'], $left);
+    }
+}

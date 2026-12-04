@@ -7,9 +7,12 @@ ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
 // Public front controller: every request it receives goes through the Router: the MCP endpoint and its
-// protected-resource metadata, the one-time upload links (/upload), and (with a 'signin' section in
-// config.php) the OAuth server, the browser sign-in and the draft preview. Anything else is 404. (Static site
-// files are served by the web server from releases/current/ and media/, see .htaccess.)
+// protected-resource metadata, the one-time upload links (/upload), the first setup (/setup), and (with a
+// 'signin' section in config.php) the OAuth server, the browser sign-in, the draft preview and the backup
+// downloads (/export). Anything else is 404. Until the site is installed every path but /setup answers 503
+// "not installed". (Static site files are served by the web server from releases/current/ and media/, see
+// .htaccess.)
+// app/ is looked for next to this folder first, then inside it; data/ sits next to app/ (see Paths::fromPublic).
 
 use ChatCms\App;
 use ChatCms\Auth\AuthApp;
@@ -21,9 +24,14 @@ use ChatCms\Mcp\ActorResolver;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
+use ChatCms\Ops\CanonicalHost;
+use ChatCms\Ops\Export\ExportController;
+use ChatCms\Ops\Health\ProbeController;
+use ChatCms\Ops\Setup;
+use ChatCms\Ops\SetupController;
 use ChatCms\Paths;
 use Http\Discovery\Psr17Factory;
-use Laminas\HttpHandlerRunner\Emitter\SapiEmitter;
+use Laminas\HttpHandlerRunner\Emitter\SapiStreamEmitter;
 
 $paths = null;
 
@@ -37,9 +45,14 @@ $plain = static function (int $status, string $text): void {
 };
 
 try {
-    $root = dirname(__DIR__);
-    require $root . '/app/vendor/autoload.php';
-    $paths = Paths::fromRoot($root);
+    // Same rule as Paths::fromPublic() / Paths::isApp(), which cannot be loaded before the autoloader.
+    $isApp = static fn (string $dir): bool => is_file("$dir/vendor/autoload.php") && is_file("$dir/src/App.php");
+    $appDir = $isApp(dirname(__DIR__) . '/app') ? dirname(__DIR__) . '/app' : __DIR__ . '/app';
+    if (!$isApp($appDir)) {
+        throw new \RuntimeException('app/ not found');   // no log possible yet: plain 500 below
+    }
+    require $appDir . '/vendor/autoload.php';
+    $paths = Paths::fromPublic(__DIR__);
 
     // Apache with mod_php can drop the Authorization header from $_SERVER.
     if (!isset($_SERVER['HTTP_AUTHORIZATION'])) {
@@ -57,34 +70,98 @@ try {
     }
 
     $config = Config::fromFile($paths->app . '/config.php');
+    // Every dynamic route belongs to the canonical host only; this runs before anything else, setup pages included.
+    if (!CanonicalHost::matches($config, (string) ($_SERVER['HTTP_HOST'] ?? ''))) {
+        $plain(421, 'Misdirected request');
+        return;
+    }
     $devAuth = getenv('CHATCMS_DEV_AUTH') === '1';
     $app = App::boot($paths, $config);
 
+    $html = new Html($paths);
+    $setup = new Setup($app, $app->clock);
+    $installed = $setup->installed();
+    $request = (new Psr17Factory())->createServerRequestFromGlobals();
+
     $router = new Router();
-    // Without a signin section no OAuth key is ever needed: the sign-in routes simply do not exist (404).
-    if ($config->signin !== null) {
-        AuthApp::boot($app, $devAuth)->routes($router);
-    }
-    // Upload links work without sign-in (the ticket is the credential), so these routes always exist.
-    $upload = static fn (): UploadController => new UploadController(
-        new UploadTickets(new AuthStore($paths, $app->clock), $app->clock),
-        new ActorResolver($config),
-        $app->media,
-        new MediaLimits($config),
-        new Html($paths),
-    );
-    $router->add('GET', '/upload', static fn ($request) => $upload()->show($request));
-    $router->add('POST', '/upload', static fn ($request) => $upload()->receive($request));
-    // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.
-    $mcp = static fn ($request) => $app->mcp($devAuth)->handle($request);
-    foreach (['/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'] as $path) {
-        foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'] as $method) {
-            $router->add($method, $path, $mcp);
+    // GET shows the Install button, POST installs; both are 404 unless setup is allowed.
+    $router->add('GET', '/setup', static fn ($request) => (new SetupController($setup, $html))->show($request));
+    $router->add('POST', '/setup', static fn ($request) => (new SetupController($setup, $html))->install($request));
+    if ($installed) {
+        // Without a signin section no OAuth key is ever needed: the sign-in routes simply do not exist (404).
+        if ($config->signin !== null) {
+            $auth = AuthApp::boot($app, $devAuth);
+            $auth->routes($router);
+            // Backup downloads need the browser session of the publisher who asked (HEAD never uses the link up).
+            $router->add('GET', '/export', static fn ($request) => (new ExportController($app->exporter(), $auth->sessions, $config))->download($request));
+        }
+        // Upload links work without sign-in (the ticket is the credential), so these routes always exist.
+        $upload = static fn (): UploadController => new UploadController(
+            new UploadTickets(new AuthStore($paths, $app->clock), $app->clock),
+            new ActorResolver($config),
+            $app->media,
+            new MediaLimits($config),
+            $html,
+        );
+        $router->add('GET', '/upload', static fn ($request) => $upload()->show($request));
+        $router->add('POST', '/upload', static fn ($request) => $upload()->receive($request));
+        // Self-probe target for site_health: is the Authorization header handed to PHP?
+        $router->add('GET', '/_health/auth', static fn ($request) => (new ProbeController())->auth($request));
+        // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.
+        $mcp = static fn ($request) => $app->mcp($devAuth)->handle($request);
+        foreach (['/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'] as $path) {
+            foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'] as $method) {
+                $router->add($method, $path, $mcp);
+            }
         }
     }
+    if ($installed || $request->getUri()->getPath() === '/setup') {
+        $response = $router->dispatch($request);
+    } else {
+        // Generic text; the setup link only while config.php allows setup.
+        $response = $html->page('not-installed.html.twig', ['setup' => $config->allowSetup], 503)
+            ->withHeader('Retry-After', '3600')
+            ->withHeader('Cache-Control', 'no-store');
+    }
+    // Streamed in 8 KiB chunks: a backup download can be larger than memory_limit.
+    (new SapiStreamEmitter())->emit($response);
 
-    $response = $router->dispatch((new Psr17Factory())->createServerRequestFromGlobals());
-    (new SapiEmitter())->emit($response);
+    // Housekeeping after the response is out (once an hour, one run at a time); it never reaches the client.
+    // Nothing to keep house for before the site is installed.
+    if ($installed) {
+        if (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        } else {
+            while (ob_get_level() > 0) {
+                @ob_end_flush();
+            }
+            flush();
+        }
+        // A failing step is logged to data/logs/cleanup.log and never stops the other.
+        $logStep = static function (string $step, \Throwable $e) use ($paths): void {
+            try {
+                $dir = $paths->data . '/logs';
+                if (!is_dir($dir)) {
+                    @mkdir($dir, 0775, true);
+                }
+                @file_put_contents($dir . '/cleanup.log', json_encode(['at' => gmdate('c'), 'step' => $step, 'class' => get_class($e)], JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
+            } catch (\Throwable) {
+                // logging must never throw
+            }
+        };
+        try {
+            // A site set up by an older version gets the marker .htaccess needs and, without symlinks, today's
+            // releases/.htaccess pointer rules (same live release; skipped while a publish runs).
+            $app->live->upgrade();
+        } catch (\Throwable $e) {
+            $logStep('live_marker', $e);
+        }
+        try {
+            $app->cleanup()->maybeRun();
+        } catch (\Throwable $e) {
+            $logStep('run', $e);
+        }
+    }
 } catch (\Throwable $e) {
     if ($paths instanceof Paths) {
         try {

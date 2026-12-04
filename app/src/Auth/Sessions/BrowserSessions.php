@@ -70,6 +70,16 @@ final class BrowserSessions
         return $this->c->clear($resp, self::COOKIE);
     }
 
+    /**
+     * Ends every session of the person (provider:uid). Their CSRF records (1 h) are unusable without a session
+     * and expire by themselves. @return int how many sessions
+     */
+    public function endAllFor(string $userId): int
+    {
+        return $this->s->deleteWhere(self::KIND, static fn (array $rec): bool => is_string($rec['provider'] ?? null)
+            && is_string($rec['uid'] ?? null) && $rec['provider'] . ':' . $rec['uid'] === $userId);
+    }
+
     /** The CSRF token for forms of the current session (stable for an hour); null without a session. */
     public function csrfToken(ServerRequestInterface $r): ?string
     {

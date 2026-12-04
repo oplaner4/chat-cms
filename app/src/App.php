@@ -13,10 +13,17 @@ use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
 use ChatCms\Auth\AuthApp;
+use ChatCms\Auth\AuthStore;
 use ChatCms\Auth\OAuthTokenValidator;
 use ChatCms\Mcp\Auth\CompositeTokenValidator;
 use ChatCms\Mcp\Auth\DevTokenValidator;
 use ChatCms\Mcp\McpEndpoint;
+use ChatCms\Ops\Cleanup;
+use ChatCms\Ops\Export\SiteExporter;
+use ChatCms\Ops\Export\SiteRestorer;
+use ChatCms\Ops\Health\HealthCheck;
+use ChatCms\Ops\Health\HttpProbes;
+use ChatCms\Ops\Health\LocalChecks;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\PreviewService;
 use ChatCms\Release\ReleaseService;
@@ -36,6 +43,8 @@ use ChatCms\Store\WriteLock;
 /** Wires every service. The schema is read once, at boot. */
 final class App
 {
+    private ?Cleanup $cleanup = null;
+
     private function __construct(
         public readonly Paths $paths,
         public readonly Config $config,
@@ -65,7 +74,7 @@ final class App
         $publishLock = new PublishLock($p);
         $audit = new AuditLog($p, $clock);
         $draft = new DraftService($schema, $validator, $entries, $manifests, $writeLock, $audit, $clock);
-        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes()], $c->baseUrl);
+        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes($c->cspOrigins)], $c->baseUrl);
         $live = new LiveSwitch($p, $manifests);
         $retention = new Retention($p, $manifests, $live);
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);
@@ -78,6 +87,36 @@ final class App
         );
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,
             new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c));
+    }
+
+    /** The hourly clean-up (no OAuth server is booted, so it never creates keys). */
+    public function cleanup(): Cleanup
+    {
+        return $this->cleanup ??= new Cleanup($this, $this->clock);
+    }
+
+    /** Backups: export_site, GET /export and cms backup. */
+    public function exporter(): SiteExporter
+    {
+        return new SiteExporter($this, new AuthStore($this->paths, $this->clock), $this->clock);
+    }
+
+    /** cms restore. */
+    public function restorer(): SiteRestorer
+    {
+        return new SiteRestorer($this->paths);
+    }
+
+    /** The local checks plus the HTTP self-probes (the site requests itself at base_url or CHATCMS_PROBE_BASE). */
+    public function healthCheck(): HealthCheck
+    {
+        return new HealthCheck($this->localChecks(), new HttpProbes($this->config, null, null, fn (): ?string => $this->live->liveId()));
+    }
+
+    /** The local health checks with the real PHP environment. */
+    public function localChecks(): LocalChecks
+    {
+        return new LocalChecks($this);
     }
 
     /**

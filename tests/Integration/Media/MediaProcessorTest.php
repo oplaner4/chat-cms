@@ -9,6 +9,7 @@ use ChatCms\Error\MediaRejected;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Tests\Support\ImageFixtures;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class MediaProcessorTest extends TestCase
@@ -334,5 +335,45 @@ final class MediaProcessorTest extends TestCase
         $p = $this->proc(webp: false)->process(ImageFixtures::gif(1000, 20), $this->dir);
         self::assertSame([800 => 'w800.png'], $p->variants);
         self::assertSame(IMAGETYPE_PNG, getimagesize("$this->dir/w800.png")[2]);
+    }
+
+    /** @return array<string, array{string, string, string}> input kind, variant file, variant mime */
+    public static function tallImages(): array
+    {
+        return [
+            'png stays png' => ['png', 'w100.png', 'image/png'],
+            'jpeg stays jpeg' => ['jpeg', 'w100.jpg', 'image/jpeg'],
+        ];
+    }
+
+    /**
+     * 200x40000 is 8 MP; the variant (100x20000) is above WebP's 16 383 px limit, so it falls back to the
+     * original's format. Run in a child process with memory_limit=768M because the test PHP's own limit
+     * (128M) cannot hold 8 MP and cannot be restored once raised.
+     */
+    #[DataProvider('tallImages')]
+    public function test_tall_image_gets_a_safe_variant(string $kind, string $file, string $mime): void
+    {
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'memory_limit=768M', __DIR__ . '/../../Support/process_tall_image.php', $kind, $this->dir],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        self::assertSame(0, proc_close($proc), "child failed: $out $err");
+        $r = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([100 => ['file' => $file, 'mime' => $mime, 'size' => [100, 20000]]], array_combine(array_keys($r['variants']), array_values($r['variants'])));
+        self::assertSame([], $r['warnings']);
+    }
+
+    public function test_tall_webp_original_is_rejected(): void
+    {
+        // WebP's VP8X header can claim up to 2^24 px; GD could not encode such an image again
+        $header = 'WEBP' . 'VP8X' . pack('V', 10) . "\0\0\0\0" . substr(pack('V', 9), 0, 3) . substr(pack('V', 19999), 0, 3);
+        $bytes = 'RIFF' . pack('V', strlen($header)) . $header;
+        $e = $this->reason($this->proc(), $bytes);
+        self::assertSame('too_many_pixels', $e->reason);
+        self::assertStringContainsString('smaller image', $e->getMessage());
     }
 }

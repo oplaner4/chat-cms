@@ -32,6 +32,7 @@ final class SmokeTest extends TestCase
 
         // The temp site is laid out like a real one: app/ (with the repo's vendor), data/, public_html/index.php.
         symlink("$repo/app/vendor", "$root/app/vendor");
+        symlink("$repo/app/src", "$root/app/src"); // index.php recognises a chat-cms app/ by vendor/ and src/
         copy("$repo/public_html/index.php", "$root/public_html/index.php");
         symlink("$repo/app/templates-system", "$root/app/templates-system");
         // php -S has no .htaccess: like Apache, it serves uploaded media files itself and sends the rest to index.php.
@@ -76,7 +77,8 @@ final class SmokeTest extends TestCase
         return $port;
     }
 
-    private function startServer(): void
+    /** @param list<string> $phpArgs extra php CLI options for the server process (e.g. -d settings) */
+    private function startServer(array $phpArgs = []): void
     {
         $root = $this->site->root();
         $env = [
@@ -85,7 +87,7 @@ final class SmokeTest extends TestCase
             'CHATCMS_DEV_AUTH' => '1',
             'PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin',
         ];
-        $command = [PHP_BINARY, '-S', "127.0.0.1:{$this->port}", '-t', "$root/public_html", "$root/router.php"];
+        $command = [PHP_BINARY, ...$phpArgs, '-S', "127.0.0.1:{$this->port}", '-t', "$root/public_html", "$root/router.php"];
         $this->process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root, $env);
         self::assertIsResource($this->process);
 
@@ -179,8 +181,15 @@ final class SmokeTest extends TestCase
         ]);
     }
 
+    /** Installs the site as `cms init` would (dynamic routes answer 503 until then). */
+    private function install(): void
+    {
+        App::boot($this->site->paths, Config::fromFile($this->site->root() . '/app/config.php'))->installer->install();
+    }
+
     public function test_smoke_over_real_http(): void
     {
+        $this->install();
         // Handshake era: initialize.
         $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => [
             'protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => ['name' => 'smoke', 'version' => '1'],
@@ -220,6 +229,7 @@ final class SmokeTest extends TestCase
     public function test_browser_signin_and_preview_over_real_http(): void
     {
         $base = 'http://localhost:' . $this->port;
+        $this->install();
 
         $r = $this->request('GET', '/.well-known/oauth-authorization-server');
         self::assertSame(200, $r['status'], $r['body']);
@@ -230,14 +240,30 @@ final class SmokeTest extends TestCase
         self::assertSame(302, $r['status'], $r['body']);
         self::assertSame('/signin?return=%2F_preview%2F', $r['headers']['location'] ?? null);
 
-        // Install the site (as `cms init` would), then render the draft preview through MCP.
-        App::boot($this->site->paths, Config::fromFile($this->site->root() . '/app/config.php'))->installer->install();
+        // Render the draft preview through MCP.
         $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'preview', 'arguments' => new \stdClass()]]);
         self::assertSame(200, $r['status'], $r['body']);
         self::assertSame($base . '/_preview/', json_decode($r['body'], true)['result']['structuredContent']['url'] ?? null, $r['body']);
 
         // Browser sign-in with the dev provider: /signin → /signin/dev → /oauth/callback → /_preview/.
-        $r = $this->request('GET', '/signin?return=' . rawurlencode('/_preview/'));
+        $jar = $this->signInDev('/_preview/');
+
+        $r = $this->request('GET', '/_preview/', null, ['Cookie' => self::cookieHeader($jar)]);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertStringStartsWith('text/html', $r['headers']['content-type'] ?? '');
+        self::assertSame('noindex', $r['headers']['x-robots-tag'] ?? null);
+        self::assertStringContainsString('<html', $r['body']);
+        self::assertSame(404, $this->request('GET', '/_preview/../app/config.php', null, ['Cookie' => self::cookieHeader($jar)])['status']);
+    }
+
+    /**
+     * Browser sign-in as github:7 with the dev provider: /signin → /signin/dev → /oauth/callback → $return.
+     * @return array{chatcms_session:string} the cookie jar
+     */
+    private function signInDev(string $return): array
+    {
+        $base = 'http://localhost:' . $this->port;
+        $r = $this->request('GET', '/signin?return=' . rawurlencode($return));
         self::assertSame(302, $r['status'], $r['body']);
         $jar = ['chatcms_flow' => $r['cookies']['chatcms_flow'] ?? ''];
         $location = $r['headers']['location'] ?? '';
@@ -255,16 +281,88 @@ final class SmokeTest extends TestCase
 
         $r = $this->request('GET', substr($callback, strlen($base)), null, ['Cookie' => self::cookieHeader($jar)]);
         self::assertSame(302, $r['status'], $r['body']);
-        self::assertSame('/_preview/', $r['headers']['location'] ?? null);
+        self::assertSame($return, $r['headers']['location'] ?? null);
         self::assertNotEmpty($r['cookies']['chatcms_session'] ?? '');
-        $jar = ['chatcms_session' => $r['cookies']['chatcms_session']];
+        return ['chatcms_session' => $r['cookies']['chatcms_session']];
+    }
 
-        $r = $this->request('GET', '/_preview/', null, ['Cookie' => self::cookieHeader($jar)]);
+    public function test_export_download_over_real_http(): void
+    {
+        $base = 'http://localhost:' . $this->port;
+        $this->install();
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'export_site', 'arguments' => new \stdClass()]]);
         self::assertSame(200, $r['status'], $r['body']);
-        self::assertStringStartsWith('text/html', $r['headers']['content-type'] ?? '');
-        self::assertSame('noindex', $r['headers']['x-robots-tag'] ?? null);
-        self::assertStringContainsString('<html', $r['body']);
-        self::assertSame(404, $this->request('GET', '/_preview/../app/config.php', null, ['Cookie' => self::cookieHeader($jar)])['status']);
+        $url = json_decode($r['body'], true)['result']['structuredContent']['url'] ?? '';
+        self::assertStringStartsWith($base . '/export?t=', $url, $r['body']);
+        $path = substr($url, strlen($base));
+
+        // No session: to the sign-in, with the way back (the token included).
+        $r = $this->request('GET', $path);
+        self::assertSame(302, $r['status'], $r['body']);
+        self::assertSame('/signin?return=' . rawurlencode($path), $r['headers']['location'] ?? null);
+
+        $cookie = ['Cookie' => self::cookieHeader($this->signInDev($path))];
+        // HEAD does not use the link up.
+        self::assertSame(200, $this->request('HEAD', $path, null, $cookie)['status']);
+        $r = $this->request('GET', $path, null, $cookie);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertSame('application/zip', $r['headers']['content-type'] ?? null);
+        self::assertStringStartsWith('attachment; filename="export-', $r['headers']['content-disposition'] ?? '');
+        self::assertSame('no-store', $r['headers']['cache-control'] ?? null);
+        self::assertStringStartsWith("PK\x03\x04", $r['body']);
+        self::assertSame(410, $this->request('GET', $path, null, $cookie)['status']);
+    }
+
+    public function test_export_larger_than_the_memory_limit_downloads_intact(): void
+    {
+        // The server gets a 32M memory_limit; the backup is 40 MB, so it must be streamed, not read into memory.
+        proc_terminate($this->process);
+        proc_close($this->process);
+        $this->process = null;
+        $this->startServer(['-d', 'memory_limit=32M']);
+
+        $base = 'http://localhost:' . $this->port;
+        $this->install();
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'export_site', 'arguments' => new \stdClass()]]);
+        self::assertSame(200, $r['status'], $r['body']);
+        $url = json_decode($r['body'], true)['result']['structuredContent']['url'] ?? '';
+        self::assertStringStartsWith($base . '/export?t=', $url, $r['body']);
+        $path = substr($url, strlen($base));
+
+        // Swap the small zip for a 40 MB one under the same name (incompressible bytes, so any copy shows).
+        $zips = glob($this->site->root() . '/data/exports/*.zip') ?: [];
+        self::assertCount(1, $zips);
+        $out = fopen($zips[0], 'wb');
+        self::assertIsResource($out);
+        for ($i = 0; $i < 40; $i++) {
+            fwrite($out, random_bytes(1024 * 1024));
+        }
+        fclose($out);
+        $expected = hash_file('sha256', $zips[0]);
+
+        // Read and hash in chunks: the test process must not hold the 40 MB either.
+        $cookie = self::cookieHeader($this->signInDev($path));
+        $context = stream_context_create(['http' => [
+            'header' => "Host: localhost:{$this->port}\r\nCookie: $cookie",
+            'ignore_errors' => true,
+            'follow_location' => 0,
+            'timeout' => 30,
+        ]]);
+        $in = @fopen("http://127.0.0.1:{$this->port}$path", 'rb', false, $context);
+        self::assertIsResource($in);
+        $meta = stream_get_meta_data($in)['wrapper_data'] ?? [];
+        self::assertStringContainsString(' 200 ', (string) ($meta[0] ?? ''));
+        self::assertContains('Content-Length: ' . (40 * 1024 * 1024), $meta);
+        $hash = hash_init('sha256');
+        $bytes = 0;
+        while (!feof($in)) {
+            $chunk = (string) fread($in, 1 << 16);
+            $bytes += strlen($chunk);
+            hash_update($hash, $chunk);
+        }
+        fclose($in);
+        self::assertSame(40 * 1024 * 1024, $bytes);
+        self::assertSame($expected, hash_final($hash));
     }
 
     public function test_without_signin_config_only_mcp_and_its_metadata_exist(): void
@@ -273,8 +371,9 @@ final class SmokeTest extends TestCase
         $config = require $file;
         unset($config['signin']);
         file_put_contents($file, '<?php return ' . var_export($config, true) . ';');
+        $this->install();
 
-        foreach (['/signin', '/signin/dev?state=x', '/_preview/', '/oauth/authorize', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'] as $path) {
+        foreach (['/signin', '/signin/dev?state=x', '/_preview/', '/export?t=x', '/oauth/authorize', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'] as $path) {
             $r = $this->request('GET', $path);
             self::assertSame(404, $r['status'], $path);
             self::assertSame('Not found', $r['body'], $path);
@@ -291,6 +390,7 @@ final class SmokeTest extends TestCase
 
     public function test_upload_endpoint_end_to_end(): void
     {
+        $this->install();
         $tickets = new UploadTickets(new AuthStore($this->site->paths, new SystemClock()), new SystemClock());
         $issued = $tickets->issue(['provider' => 'github', 'uid' => '7', 'client' => 'smoke'], 'A red and blue square', 'smoke test');
         $path = '/upload?t=' . $issued['url_token'];
@@ -314,6 +414,123 @@ final class SmokeTest extends TestCase
         // used up
         self::assertSame(410, $this->request('POST', $path, ImageFixtures::png(8, 8), ['Content-Type' => 'image/png'])['status']);
         self::assertSame(410, $this->request('GET', $path)['status']);
+    }
+
+    public function test_not_installed_is_503(): void
+    {
+        // Empty data/ and allow_setup off (the default): every dynamic route says "not installed", without a setup link.
+        foreach ([['POST', '/mcp'], ['GET', '/oauth/authorize'], ['GET', '/upload'], ['GET', '/signin']] as [$method, $path]) {
+            $r = $this->request($method, $path);
+            self::assertSame(503, $r['status'], "$method $path");
+            self::assertSame('3600', $r['headers']['retry-after'] ?? null, $path);
+            self::assertStringStartsWith('text/html', $r['headers']['content-type'] ?? '');
+            self::assertStringContainsString('This site is not installed yet.', $r['body']);
+            self::assertStringNotContainsString('/setup', $r['body']);
+        }
+        self::assertSame(404, $this->request('GET', '/setup')['status']);
+        // No clean-up and no install on an empty site.
+        self::assertFileDoesNotExist($this->site->root() . '/data/cleanup-last');
+        self::assertFileDoesNotExist($this->site->root() . '/data/installed');
+    }
+
+    public function test_foreign_host_is_421_on_every_dynamic_route(): void
+    {
+        // Before the install (setup pages included) and after it, whatever the route or method.
+        for ($round = 0; $round < 2; $round++) {
+            foreach ([
+                ['POST', '/mcp'], ['GET', '/.well-known/oauth-authorization-server'], ['GET', '/oauth/authorize'], ['GET', '/signin'],
+                ['GET', '/signout'], ['GET', '/_preview/'], ['GET', '/upload?t=x'], ['POST', '/upload?t=x'], ['GET', '/setup'],
+                ['POST', '/setup'], ['GET', '/export?t=x'], ['GET', '/_health/auth'], ['GET', '/anything'],
+            ] as [$method, $path]) {
+                $r = $this->request($method, $path, $method === 'POST' ? '' : null, ['Host' => 'evil.example']);
+                self::assertSame(421, $r['status'], "$method $path round $round");
+                self::assertSame('Misdirected request', $r['body'], $path);
+            }
+            // The right host is not refused with a 421.
+            self::assertNotSame(421, $this->request('GET', '/signin')['status']);
+            if ($round === 0) {
+                $this->install();
+            }
+        }
+        // The port counts too.
+        self::assertSame(421, $this->request('GET', '/signin', null, ['Host' => 'localhost'])['status']);
+    }
+
+    public function test_mcp_cors_preflight(): void
+    {
+        $this->install();
+        $r = $this->request('OPTIONS', '/mcp', null, ['Origin' => 'https://app.example', 'Access-Control-Request-Method' => 'POST']);
+        self::assertSame(204, $r['status']);
+        self::assertSame('*', $r['headers']['access-control-allow-origin'] ?? null);
+        self::assertSame('Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version', $r['headers']['access-control-allow-headers'] ?? null);
+        self::assertStringContainsString('POST', $r['headers']['access-control-allow-methods'] ?? '');
+        self::assertSame('WWW-Authenticate, Mcp-Session-Id', $r['headers']['access-control-expose-headers'] ?? null);
+        self::assertArrayNotHasKey('access-control-allow-credentials', $r['headers']);
+
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], false, ['Origin' => 'https://app.example']);
+        self::assertSame(401, $r['status']);
+        self::assertStringContainsString('WWW-Authenticate', $r['headers']['access-control-expose-headers'] ?? '');
+        self::assertSame('*', $r['headers']['access-control-allow-origin'] ?? null);
+
+        $r = $this->request('OPTIONS', '/.well-known/oauth-protected-resource/mcp', null, ['Origin' => 'https://app.example', 'Access-Control-Request-Method' => 'GET']);
+        self::assertSame(204, $r['status']);
+        self::assertSame('*', $r['headers']['access-control-allow-origin'] ?? null);
+        $r = $this->request('GET', '/.well-known/oauth-protected-resource/mcp', null, ['Origin' => 'https://app.example']);
+        self::assertSame(200, $r['status']);
+        self::assertSame('*', $r['headers']['access-control-allow-origin'] ?? null);
+    }
+
+    public function test_setup_over_real_http(): void
+    {
+        $file = $this->site->root() . '/app/config.php';
+        file_put_contents($file, '<?php return ' . var_export(['allow_setup' => true] + require $file, true) . ';');
+
+        $r = $this->request('GET', '/mcp');
+        self::assertSame(503, $r['status']);
+        self::assertStringContainsString('<a href="/setup">', $r['body']);
+
+        $r = $this->request('GET', '/setup');
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertStringContainsString('action="/setup"', $r['body']);
+
+        $r = $this->request('POST', '/setup', '', ['Content-Type' => 'application/x-www-form-urlencoded']);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertStringContainsString('Installed', $r['body']);
+        self::assertFileExists($this->site->root() . '/public_html/releases/.live');
+
+        // Installed: /setup is gone and the dynamic routes answer again.
+        self::assertSame(404, $this->request('GET', '/setup')['status']);
+        self::assertSame(200, $this->request('GET', '/.well-known/oauth-protected-resource/mcp')['status']);
+    }
+
+    public function test_front_controller_finds_only_a_chat_cms_app(): void
+    {
+        $repo = dirname(__DIR__, 2);
+        $www = $this->site->root() . '/lonely/www';
+        mkdir($www, 0777, true);
+        mkdir($this->site->root() . '/lonely/app'); // an unrelated app/ next to the web root
+        copy($this->site->root() . '/public_html/index.php', "$www/index.php");
+        $run = static function () use ($www): string {
+            $env = ['PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin'];
+            // The command line has no Host header: give the request the configured one.
+            file_put_contents("$www/host.php", "<?php \$_SERVER['HTTP_HOST'] = 'localhost:8080';");
+            $proc = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$www/host.php", "$www/index.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $www, $env);
+            $out = (string) stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            proc_close($proc);
+            return $out;
+        };
+
+        // No chat-cms app/ anywhere: a plain 500.
+        self::assertSame('Server error', $run());
+
+        // A chat-cms app/ inside the web root wins over the unrelated one next to it (and data/ goes inside too).
+        mkdir("$www/app");
+        foreach (['vendor', 'src', 'templates-system', 'templates', 'schema.php'] as $name) {
+            symlink("$repo/app/$name", "$www/app/$name");
+        }
+        file_put_contents("$www/app/config.php", "<?php return ['base_url' => 'http://localhost:8080'];\n");
+        self::assertStringContainsString('This site is not installed yet.', $run());
     }
 
     public function test_server_error_is_generic_and_logged(): void

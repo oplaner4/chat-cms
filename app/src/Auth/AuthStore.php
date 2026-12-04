@@ -15,6 +15,8 @@ use ChatCms\Store\LockFile;
  */
 final class AuthStore
 {
+    private const TMP_MAX_AGE = 60;
+
     public function __construct(private Paths $p, private Clock $clock)
     {
     }
@@ -123,6 +125,27 @@ final class AuthStore
         @unlink($this->file($kind, $key));
     }
 
+    /**
+     * Deletes the records of a kind for which $match(record) is true, under the kind's lock.
+     *
+     * @param callable(array<mixed>): bool $match
+     * @return int how many were deleted
+     */
+    public function deleteWhere(string $kind, callable $match): int
+    {
+        $dir = $this->dir($kind);
+        return $this->locked($kind, function () use ($dir, $match): int {
+            $n = 0;
+            foreach (glob($dir . '/*.json') ?: [] as $file) {
+                $data = $this->load($file);
+                if ($data !== null && $match($data) && @unlink($file)) {
+                    $n++;
+                }
+            }
+            return $n;
+        });
+    }
+
     public function count(string $kind): int
     {
         $n = 0;
@@ -143,19 +166,34 @@ final class AuthStore
         }
     }
 
+    /**
+     * Removes expired records and stray temp files of interrupted writes (older than a minute), one kind at a
+     * time under that kind's lock, so it is serialised with update() and take(). put() takes no lock; that is
+     * why a young temp file is left alone.
+     */
     public function purgeExpired(): int
     {
         $n = 0;
         $now = $this->now();
         foreach (glob($this->p->data . '/auth/*', GLOB_ONLYDIR) ?: [] as $dir) {
-            if (preg_match('/^[a-z_]{1,32}$/D', basename($dir)) !== 1) {
+            $kind = basename($dir);
+            if (preg_match('/^[a-z_]{1,32}$/D', $kind) !== 1) {
                 continue; // e.g. keys/
             }
-            foreach (glob($dir . '/*.json') ?: [] as $file) {
-                if ($this->expiresAt($file) <= $now && @unlink($file)) {
-                    $n++;
+            $n += $this->locked($kind, function () use ($dir, $now): int {
+                $removed = 0;
+                foreach (glob($dir . '/*.json') ?: [] as $file) {
+                    if ($this->expiresAt($file) <= $now && @unlink($file)) {
+                        $removed++;
+                    }
                 }
-            }
+                foreach (glob($dir . '/*.tmp.*') ?: [] as $tmp) {
+                    if ((int) @filemtime($tmp) < time() - self::TMP_MAX_AGE) {
+                        @unlink($tmp);
+                    }
+                }
+                return $removed;
+            });
         }
         return $n;
     }

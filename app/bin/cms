@@ -4,12 +4,14 @@
 declare(strict_types=1);
 
 // chat-cms command line. Works from any directory.
-// Paths: app/ is the parent of this script's folder; data/ and public_html/ sit next to app/
-// unless CHATCMS_DATA / CHATCMS_PUBLIC say otherwise. Config: app/config.php.
+// Paths: app/ is the parent of this script's folder. The web root is public_html/ next to app/ or, when there is
+// none, the folder app/ sits in (everything under the web root); data/ sits next to app/. CHATCMS_DATA /
+// CHATCMS_PUBLIC override both (see Paths::fromApp). Config: app/config.php.
 // Errors exit 1 with 'Error: <message>'; CHATCMS_DEBUG=1 adds the stack trace.
 
 use ChatCms\Actor;
 use ChatCms\App;
+use ChatCms\Auth\AuthApp;
 use ChatCms\Config;
 use ChatCms\Draft\Change;
 use ChatCms\Error\ContentInvalid;
@@ -18,6 +20,10 @@ use ChatCms\Error\DraftHasChanges;
 use ChatCms\Error\RenderFailed;
 use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
+use ChatCms\Mcp\Tools\OpsTools;
+use ChatCms\Ops\Health\HealthCheck;
+use ChatCms\Ops\Setup;
+use ChatCms\Ops\SetupFailed;
 use ChatCms\Paths;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
@@ -32,6 +38,13 @@ const USAGE = <<<'TXT'
       init     Seed the demo content and publish the first release
       render   Re-render the live release (after changing templates or the schema)
       status   Show the live release, pointer mode, draft state and code changes
+      check    Run the local health checks (exit 1 when one fails)
+      gc       Run the clean-up now (expired sign-in records, old releases, abandoned media, old exports)
+      backup   Write a backup zip to data/exports/ (content, release history, media up to the size limit)
+      revoke-user <provider:id>
+               Revoke every sign-in of one person (e.g. github:1234): tokens and browser sessions
+      restore <zip> [--replace]
+               Restore a backup, then re-render the live release; --replace is needed on an installed site
 
     TXT;
 
@@ -59,23 +72,70 @@ if (in_array($command, ['help', '-h', '--help'], true)) {
     fwrite(STDOUT, USAGE);
     exit(0);
 }
-if (!in_array($command, ['init', 'render', 'status'], true) || count($argv) > 2) {
+// restore takes the zip and an optional --replace, revoke-user one provider:id; every other command takes nothing.
+$valid = match ($command) {
+    'restore' => (count($argv) === 3 || (count($argv) === 4 && $argv[3] === '--replace')) && !str_starts_with($argv[2], '-'),
+    'revoke-user' => count($argv) === 3 && preg_match('/^[a-z][a-z0-9_-]*:\S+$/D', $argv[2]) === 1,
+    default => in_array($command, ['init', 'render', 'status', 'check', 'gc', 'backup'], true) && count($argv) === 2,
+};
+if (!$valid) {
     fwrite(STDERR, USAGE);
     exit(2);
 }
 
-$paths = Paths::fromRoot(dirname($appDir));
+$paths = Paths::fromApp($appDir);
 
 try {
     $app = App::boot($paths, Config::fromFile("$appDir/config.php"));
     switch ($command) {
         case 'init':
-            $release = $app->installer->install();
+            // The setup gate without allow_setup (a shell user can install anyway); refuses when installed.
+            $release = (new Setup($app, $app->clock))->run(fromShell: true);
             echo "Installed. Live release: {$release->id}\n";
             break;
         case 'render':
             $release = $app->releases->rerender(new Actor('system', 'CLI', Role::Publisher, 'cli'));
             echo "Rendered. Live release: {$release->id}\n";
+            break;
+        case 'gc':
+            foreach ($app->cleanup()->run() as $step => $count) {
+                echo "$step: $count\n";
+            }
+            break;
+        case 'check':
+            $failed = false;
+            foreach ((new HealthCheck($app->localChecks()))->run() as $r) {
+                echo sprintf("%-4s %s: %s\n", strtoupper($r->status), $r->id, $r->message);
+                $failed = $failed || $r->status === 'fail';
+            }
+            if ($failed) {
+                exit(1);
+            }
+            break;
+        case 'backup':
+            $exporter = $app->exporter();
+            if (!$exporter->available()) {
+                throw new \RuntimeException(OpsTools::NO_ZIP);
+            }
+            $built = $exporter->build();
+            echo 'Backup: ' . $exporter->dir() . '/' . $built['file'] . " ({$built['bytes']} bytes, "
+                . ($built['media_included'] ? 'media included' : "media left out: {$built['media_bytes']} bytes is above export_max_media_bytes; copy public_html/media/ by FTP") . ")\n";
+            break;
+        case 'restore':
+            $app->restorer()->restore($argv[2], ($argv[3] ?? null) === '--replace');
+            // The rendered folders went with the replaced data: render the restored live release again.
+            try {
+                $release = $app->releases->rerender(new Actor('system', 'CLI', Role::Publisher, 'cli'));
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "The backup was restored, but the live release could not be rendered: the site is offline until `cms render` succeeds.\n");
+                throw $e;
+            }
+            echo "Restored. Live release: {$release->id}\n";
+            break;
+        case 'revoke-user':
+            $auth = AuthApp::boot($app, false);
+            $n = $auth->revokeUser($argv[2]);
+            echo "Revoked {$n['families']} token families and {$n['sessions']} sessions for $argv[2]\n";
             break;
         case 'status':
             echo 'Live release: ' . ($app->live->liveId() ?? 'none') . "\n";
@@ -86,6 +146,10 @@ try {
             break;
     }
 } catch (\Throwable $e) {
+    // A failed init is also in data/setup.log; the shell gets the cause itself.
+    if ($e instanceof SetupFailed) {
+        $e = $e->getPrevious() ?? $e;
+    }
     // DomainError is expected; anything else is reported the same way.
     $lines = ['Error: ' . $e->getMessage()];
     if ($e instanceof DomainError) {

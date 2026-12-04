@@ -8,6 +8,7 @@ use ChatCms\Error\InvalidId;
 use ChatCms\Error\NotFound;
 use ChatCms\Paths;
 use ChatCms\Release\LiveSwitch;
+use ChatCms\Store\LockFile;
 use ChatCms\Store\ManifestStore;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
@@ -53,6 +54,36 @@ final class LiveSwitchTest extends TestCase
         self::assertSame([], glob($p->public . '/releases/.current.tmp.*', GLOB_NOSORT));
     }
 
+    public function test_live_marker_is_written_on_point_and_repair(): void
+    {
+        $marker = $this->p->public . '/releases/.live';
+        $this->fakeRendered('r_0001');
+        $sw = new LiveSwitch($this->p, $this->ms);
+        $sw->ensureMarker();
+        self::assertFileDoesNotExist($marker, 'nothing is live yet');
+
+        $sw->point('r_0001');
+        self::assertFileExists($marker);
+
+        // A site live before the marker existed: repair writes it without switching anything.
+        unlink($marker);
+        self::assertFalse($sw->repair());
+        self::assertFileExists($marker);
+
+        // The front controller's upgrade path: the marker only, no pointer change.
+        unlink($marker);
+        $sw->ensureMarker();
+        self::assertFileExists($marker);
+        self::assertSame('r_0001', $sw->liveId());
+
+        // htaccess mode too.
+        $this->fakeRendered('r_0002');
+        unlink($marker);
+        (new LiveSwitch($this->p, $this->ms, static fn (): bool => false))->point('r_0002');
+        self::assertSame('htaccess', $sw->mode());
+        self::assertFileExists($marker);
+    }
+
     public function test_refuses_missing_folder_and_bad_id(): void
     {
         try {
@@ -83,7 +114,7 @@ final class LiveSwitchTest extends TestCase
         $sw->point('r_0002');
         self::assertSame('htaccess', $sw->mode());
         self::assertSame(
-            "RewriteEngine On\nRewriteRule ^current/(.*)\$ r_0002/\$1 [L]\n",
+            self::pointerFile('r_0002'),
             file_get_contents($p->public . '/releases/.htaccess')
         );
         self::assertSame('r_0002', $sw->liveId());
@@ -139,6 +170,93 @@ final class LiveSwitchTest extends TestCase
         self::assertSame('r_0002', $sw->liveId());
         self::assertSame('r_0002', $this->ms->currentId());
         self::assertFalse($sw->repair());
+    }
+
+    /** What point() writes today in htaccess mode. */
+    private static function pointerFile(string $id): string
+    {
+        // Its own RewriteEngine replaces the root rules below releases/, so it repeats the root's rules for direct
+        // requests to release folders and for dotfiles.
+        return "RewriteEngine On\n"
+            . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\n"
+            . "RewriteCond %{THE_REQUEST} ^\\S+\\s[^?\\s]*(releases|%|/\\.) [NC]\n"
+            . "RewriteRule ^ - [R=404,L]\n"
+            . "RewriteRule (^|/)\\. - [R=404,L]\n"
+            . "RewriteRule ^current/(.*)\$ $id/\$1 [L]\n";
+    }
+
+    /** A site switched to htaccess mode by an older version: its pointer file has only the rewrite line. */
+    private function oldPointer(string $id): string
+    {
+        $this->fakeRendered($id);
+        (new LiveSwitch($this->p, $this->ms, static fn (): bool => false))->point($id);
+        $file = $this->p->public . '/releases/.htaccess';
+        file_put_contents($file, "RewriteEngine On\nRewriteRule ^current/(.*)\$ $id/\$1 [L]\n");
+        return $file;
+    }
+
+    public function test_repair_rewrites_an_outdated_pointer_file_without_switching(): void
+    {
+        $file = $this->oldPointer('r_0001');
+        $sw = new LiveSwitch($this->p, $this->ms);
+        self::assertFalse($sw->repair());
+        self::assertSame(self::pointerFile('r_0001'), file_get_contents($file));
+        self::assertSame('r_0001', $sw->liveId());
+    }
+
+    public function test_upgrade_rewrites_a_pointer_file_without_the_request_line_condition(): void
+    {
+        // The format written before THE_REQUEST narrowed the 404 gate: upgrade() rolls the new one out.
+        $file = $this->oldPointer('r_0001');
+        file_put_contents($file, "RewriteEngine On\n"
+            . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\n"
+            . "RewriteRule ^ - [R=404,L]\n"
+            . "RewriteRule (^|/)\\. - [R=404,L]\n"
+            . "RewriteRule ^current/(.*)\$ r_0001/\$1 [L]\n");
+        $sw = new LiveSwitch($this->p, $this->ms);
+        self::assertTrue($sw->pointerFileOutdated());
+        $sw->upgrade();
+        self::assertSame(self::pointerFile('r_0001'), file_get_contents($file));
+        self::assertStringContainsString('THE_REQUEST', (string) file_get_contents($file));
+    }
+
+    public function test_upgrade_rewrites_an_outdated_pointer_file_under_the_publish_lock(): void
+    {
+        $file = $this->oldPointer('r_0001');
+        $sw = new LiveSwitch($this->p, $this->ms);
+
+        // A publish is running: the pointer file is left alone (it may be switching it right now).
+        $h = LockFile::open($this->p->locks() . '/publish.lock');
+        self::assertTrue(flock($h, LOCK_EX | LOCK_NB));
+        $sw->upgrade();
+        self::assertStringNotContainsString('REDIRECT_STATUS', (string) file_get_contents($file));
+        flock($h, LOCK_UN);
+        fclose($h);
+
+        $sw->upgrade();
+        self::assertSame(self::pointerFile('r_0001'), file_get_contents($file));
+        self::assertSame('r_0001', $sw->liveId());
+    }
+
+    public function test_upgrade_never_switches_a_pointer_that_differs_from_current(): void
+    {
+        $file = $this->oldPointer('r_0001');
+        $this->fakeRendered('r_0002');
+        $this->ms->setCurrentId('r_0002');   // a switch that failed halfway: repair()'s job under a publish, not upgrade's
+        (new LiveSwitch($this->p, $this->ms))->upgrade();
+        self::assertSame("RewriteEngine On\nRewriteRule ^current/(.*)\$ r_0001/\$1 [L]\n", file_get_contents($file));
+    }
+
+    public function test_upgrade_writes_the_marker_and_leaves_symlink_mode_alone(): void
+    {
+        $this->fakeRendered('r_0001');
+        $sw = new LiveSwitch($this->p, $this->ms);
+        $sw->point('r_0001');
+        unlink($this->p->public . '/releases/.live');
+        $sw->upgrade();
+        self::assertFileExists($this->p->public . '/releases/.live');
+        self::assertFileDoesNotExist($this->p->public . '/releases/.htaccess');
+        self::assertSame('r_0001', $sw->liveId());
     }
 
     public function test_repair_throws_when_folder_missing(): void

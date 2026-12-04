@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Ops;
+
+use ChatCms\Config;
+use ChatCms\Ops\Health\HttpProbes;
+use ChatCms\Render\FixedRoutes;
+use ChatCms\Ops\Health\ProbeController;
+use Nyholm\Psr7\ServerRequest;
+use PHPUnit\Framework\TestCase;
+
+final class HttpProbesTest extends TestCase
+{
+    private const BASE = 'https://cms.example';
+    private const IDS = ['reachable', 'live_page', 'https', 'private_dirs', 'media_folder', 'live_headers', 'authorization_header', 'upstream'];
+    private const HEADERS = ['Content-Type' => 'text/html', 'Content-Security-Policy' => "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", 'X-Content-Type-Options' => 'nosniff',
+        'X-Frame-Options' => 'DENY', 'Strict-Transport-Security' => 'max-age=1'];
+
+    /** @var list<array{string,string,array<string,string>}> */
+    private array $calls = [];
+
+    /** A healthy site; $override maps a path to a replacement response (or an exception to throw). */
+    private function http(array $override = []): \Closure
+    {
+        return function (string $method, string $url, array $headers) use ($override): array {
+            $this->calls[] = [$method, $url, $headers];
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if (array_key_exists($path, $override)) {
+                $r = $override[$path];
+                return $r instanceof \Throwable ? throw $r : $r;
+            }
+            return match (true) {
+                $path === '/.well-known/oauth-protected-resource' => $this->r(200, ['Content-Type' => 'application/json'], json_encode(['resource' => self::BASE . '/mcp'])),
+                $path === '/' => $this->r(200, self::HEADERS),
+                $path === '/_health/auth' => $this->r(200, [], '{"authorization_seen":true}'),
+                str_starts_with($path, '/app/') || str_starts_with($path, '/data/') || str_starts_with($path, '/releases/') || str_starts_with($path, '/media/') => $this->r(404),
+                default => $this->r(200),
+            };
+        };
+    }
+
+    private function r(int $status, array $headers = [], string $body = ''): array
+    {
+        return ['status' => $status, 'headers' => $headers, 'body' => $body];
+    }
+
+    /** @return array<string,array{status:string,message:string}> by id */
+    private function probe(array $override = [], array $config = [], ?string $probeBase = null, ?string $liveId = 'r_0001'): array
+    {
+        $c = new Config(...($config + ['baseUrl' => self::BASE, 'allowSetup' => false, 'retention' => 5, 'users' => []]));
+        // Always an explicit probe base: the environment's CHATCMS_PROBE_BASE must not leak into a test.
+        $out = [];
+        foreach ((new HttpProbes($c, $this->http($override), $probeBase ?? $c->baseUrl, static fn (): ?string => $liveId))->run() as $r) {
+            $out[$r->id] = ['status' => $r->status, 'message' => $r->message];
+        }
+        return $out;
+    }
+
+    public function test_probe_results(): void
+    {
+        $ok = $this->probe();
+        self::assertSame(self::IDS, array_keys($ok));
+        foreach ($ok as $id => $r) {
+            self::assertSame('ok', $r['status'], "$id: {$r['message']}");
+        }
+
+        $r = $this->probe(['/app/config.php' => $this->r(200, [], '<?php')]);
+        self::assertSame('fail', $r['private_dirs']['status']);
+        self::assertSame('fail', $this->probe(['/releases/' => $this->r(200)])['private_dirs']['status']);
+        self::assertSame('ok', $this->probe(['/releases/' => $this->r(403)])['private_dirs']['status']);
+
+        self::assertSame('fail', $this->probe(['/media/m_000000000000/probe.txt' => $this->r(500)])['media_folder']['status']);
+
+        $noCsp = $this->probe(['/' => $this->r(200, ['Content-Type' => 'text/html', 'X-Content-Type-Options' => 'nosniff', 'X-Frame-Options' => 'DENY', 'Strict-Transport-Security' => 'x'])]);
+        self::assertSame('fail', $noCsp['live_page']['status']);
+        self::assertStringContainsString('not served from the release', $noCsp['live_page']['message']);
+        // live_headers does not grade a page the release did not serve.
+        self::assertSame('warn', $noCsp['live_headers']['status']);
+        self::assertStringContainsString('not checked', $noCsp['live_headers']['message']);
+
+        // HSTS is expected only where the probe itself went over https.
+        $plainProbe = $this->probe(['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"https://cms.example/mcp"}'), '/' => $this->r(200, array_diff_key(self::HEADERS, ['Strict-Transport-Security' => 1]))], [], 'http://localhost');
+        self::assertSame('ok', $plainProbe['live_headers']['status'], $plainProbe['live_headers']['message']);
+
+        $noHsts = $this->probe(['/' => $this->r(200, array_diff_key(self::HEADERS, ['Strict-Transport-Security' => 1]))]);
+        self::assertStringContainsString('Strict-Transport-Security', $noHsts['live_headers']['message']);
+
+        // A page PHP answered itself (its own CSP) is not the release.
+        $php = $this->probe(['/' => $this->r(200, ['Content-Type' => 'text/html', 'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'"] + self::HEADERS)]);
+        self::assertSame('fail', $php['live_page']['status']);
+        // Extra origins from config.php are part of the expected policy.
+        $origins = ['/' => $this->r(200, ['Content-Security-Policy' => FixedRoutes::csp(['https://cdn.example'])] + self::HEADERS)];
+        self::assertSame('ok', $this->probe($origins, ['cspOrigins' => ['https://cdn.example']])['live_page']['status']);
+        self::assertSame('fail', $this->probe($origins)['live_page']['status']);
+
+        $notHtml = $this->probe(['/' => $this->r(200, ['Content-Type' => 'text/plain'] + self::HEADERS)]);
+        self::assertSame('fail', $notHtml['live_page']['status']);
+        // No live release (decided from the site's state, not from the answer): a warning, not a failure.
+        $none = $this->probe(['/' => $this->r(404)], liveId: null);
+        self::assertSame('warn', $none['live_page']['status']);
+        self::assertSame('warn', $none['live_headers']['status']);
+        self::assertSame('fail', $this->probe(['/' => $this->r(503)])['live_page']['status']);
+
+        $stripped = $this->probe(['/_health/auth' => $this->r(200, [], '{"authorization_seen":false}')]);
+        self::assertSame('fail', $stripped['authorization_header']['status']);
+        self::assertStringContainsString('strips the Authorization header', $stripped['authorization_header']['message']);
+
+        $http = $this->probe(['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"http://cms.example/mcp"}')], ['baseUrl' => 'http://cms.example']);
+        self::assertSame('warn', $http['https']['status']);
+        $local = ['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"http://localhost:8080/mcp"}')];
+        self::assertSame('ok', $this->probe($local, ['baseUrl' => 'http://localhost:8080'])['https']['status']);
+    }
+
+    public function test_upstream_probe(): void
+    {
+        $oidc = ['provider' => 'oidc', 'client_id' => 'a', 'client_secret' => 'b', 'discovery_url' => 'https://idp.example/.well-known/openid-configuration'];
+        self::assertSame('ok', $this->probe(['/.well-known/openid-configuration' => $this->r(200)], ['signin' => $oidc])['upstream']['status']);
+        self::assertSame('warn', $this->probe(['/.well-known/openid-configuration' => $this->r(502)], ['signin' => $oidc])['upstream']['status']);
+        self::assertSame('warn', $this->probe(['/login/oauth/authorize' => new \RuntimeException('dns')], ['signin' => ['provider' => 'github', 'client_id' => 'a', 'client_secret' => 'b']])['upstream']['status']);
+        self::assertSame('ok', $this->probe(['/login/oauth/authorize' => $this->r(200)], ['signin' => ['provider' => 'github', 'client_id' => 'a', 'client_secret' => 'b']])['upstream']['status']);
+    }
+
+    public function test_unreachable_site_skips_the_rest(): void
+    {
+        $r = $this->probe(['/.well-known/oauth-protected-resource' => new \RuntimeException('refused')]);
+        self::assertSame(self::IDS, array_keys($r));
+        self::assertSame('fail', $r['reachable']['status']);
+        self::assertSame('the site does not answer at base_url', $r['reachable']['message']);
+        foreach (array_slice($r, 1) as $id => $x) {
+            self::assertSame('warn', $x['status'], $id);
+            self::assertStringContainsString('skipped', $x['message'], $id);
+        }
+        // A wrong resource (another site answers at that address) is not reachable either.
+        $wrong = $this->probe(['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"https://other.example/mcp"}')]);
+        self::assertSame('fail', $wrong['reachable']['status']);
+    }
+
+    public function test_probe_base_keeps_the_canonical_host(): void
+    {
+        $this->probe([], [], 'http://localhost');
+        self::assertNotSame([], $this->calls);
+        foreach ($this->calls as [$m, $url, $headers]) {
+            if (str_starts_with($url, 'http://localhost/')) {
+                self::assertSame('cms.example', $headers['Host'] ?? null, $url);
+            }
+        }
+        $this->calls = [];
+        $this->probe();
+        foreach ($this->calls as [, , $headers]) {
+            self::assertArrayNotHasKey('Host', $headers);
+        }
+    }
+
+    public function test_probe_base_keeps_the_canonical_host_with_a_port(): void
+    {
+        $this->probe(['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"http://localhost:8080/mcp"}')], ['baseUrl' => 'http://localhost:8080'], 'http://127.0.0.1:9');
+        self::assertNotSame([], $this->calls);
+        foreach ($this->calls as [, $url, $headers]) {
+            self::assertSame('localhost:8080', $headers['Host'] ?? null, $url);
+        }
+    }
+
+    public function test_no_paths_in_messages(): void
+    {
+        foreach ($this->probe(['/app/config.php' => $this->r(200)]) as $r) {
+            self::assertStringNotContainsString('/home/', $r['message']);
+            self::assertStringNotContainsString('config.php', $r['message']);
+        }
+    }
+
+    public function test_probe_controller(): void
+    {
+        $c = new ProbeController();
+        $with = $c->auth((new ServerRequest('GET', 'http://x/_health/auth'))->withHeader('Authorization', 'Bearer probe'));
+        self::assertSame(['authorization_seen' => true], json_decode((string) $with->getBody(), true));
+        self::assertSame('no-store', $with->getHeaderLine('Cache-Control'));
+        self::assertStringStartsWith('application/json', $with->getHeaderLine('Content-Type'));
+        $without = $c->auth(new ServerRequest('GET', 'http://x/_health/auth'));
+        self::assertSame(['authorization_seen' => false], json_decode((string) $without->getBody(), true));
+    }
+}

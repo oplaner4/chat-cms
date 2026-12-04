@@ -66,6 +66,7 @@ final class UploadController
             $actor = $this->actors->resolve($data['claims']);
         } catch (NotAllowed) {
             // The user was removed from the allow-list since the link was issued: the link dies with it.
+            $this->t->refuse($data, 'not_allowed');
             $message = 'Your account is no longer allowed to upload to this site.';
             return $html
                 ? $this->html->page('denied.html.twig', ['title' => 'Upload refused', 'message' => $message], 403)

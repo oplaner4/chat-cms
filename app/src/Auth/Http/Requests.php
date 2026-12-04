@@ -11,11 +11,54 @@ final class Requests
 {
     private const MAX_FORM = 65536;
 
-    /** The client IP for rate limits: REMOTE_ADDR only, never X-Forwarded-For. */
-    public static function ip(ServerRequestInterface $r): string
+    /**
+     * The client IP for rate limits: REMOTE_ADDR, unless that is a trusted proxy (an IP or CIDR in $trustedProxies);
+     * then the right-most X-Forwarded-For address that is not itself trusted (what a client sends stays to its left).
+     *
+     * @param list<string> $trustedProxies
+     */
+    public static function ip(ServerRequestInterface $r, array $trustedProxies = []): string
     {
-        $ip = $r->getServerParams()['REMOTE_ADDR'] ?? null;
-        return is_string($ip) && $ip !== '' ? $ip : 'unknown';
+        $remote = $r->getServerParams()['REMOTE_ADDR'] ?? null;
+        if (!is_string($remote) || $remote === '') {
+            return 'unknown';
+        }
+        if ($trustedProxies === [] || !self::trusted($remote, $trustedProxies)) {
+            return $remote;
+        }
+        $hops = array_reverse(array_map('trim', explode(',', implode(',', $r->getHeader('X-Forwarded-For')))));
+        foreach ($hops as $hop) {
+            if (filter_var($hop, FILTER_VALIDATE_IP) !== false && !self::trusted($hop, $trustedProxies)) {
+                return $hop;
+            }
+        }
+        return $remote;
+    }
+
+    /** @param list<string> $list IP addresses or CIDR ranges */
+    private static function trusted(string $ip, array $list): bool
+    {
+        $bin = @inet_pton($ip);
+        if ($bin === false) {
+            return false;
+        }
+        foreach ($list as $entry) {
+            [$net, $prefix] = array_pad(explode('/', $entry, 2), 2, null);
+            $netBin = @inet_pton($net);
+            if ($netBin === false || strlen($netBin) !== strlen($bin)) {
+                continue;
+            }
+            $bits = $prefix === null ? strlen($bin) * 8 : (int) $prefix;
+            $bytes = intdiv($bits, 8);
+            if (substr($bin, 0, $bytes) !== substr($netBin, 0, $bytes)) {
+                continue;
+            }
+            $rest = $bits % 8;
+            if ($rest === 0 || ((ord($bin[$bytes]) ^ ord($netBin[$bytes])) & (0xFF << (8 - $rest)) & 0xFF) === 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

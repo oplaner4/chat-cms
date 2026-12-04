@@ -26,6 +26,9 @@ final class MediaProcessor
         'application/pdf' => 'pdf',
     ];
 
+    /** WebP cannot encode (or describe) an image larger than this in either dimension. */
+    private const WEBP_MAX_SIDE = 16383;
+
     private const QUALITY_ORIGINAL = 88;
     private const QUALITY_VARIANT = 82;
 
@@ -73,6 +76,10 @@ final class MediaProcessor
         }
         [$w, $h] = [(int) $info[0], (int) $info[1]];
         $this->checkPixels($w, $h);
+        if ($mime === 'image/webp' && max($w, $h) > self::WEBP_MAX_SIDE) {
+            // the original is re-encoded as WebP, which GD cannot do at this size
+            throw new MediaRejected('too_many_pixels', sprintf('This image is %d × %d pixels; WebP images can be at most %d pixels on a side. Please upload a smaller image.', $w, $h, self::WEBP_MAX_SIDE));
+        }
 
         if ($mime === 'image/gif' && $this->isAnimatedGif($bytes)) {
             // stored as-is (re-encoding animations with GD is lossy and slow); the first frame must decode
@@ -100,8 +107,10 @@ final class MediaProcessor
         $gd = $this->decode($bytes, $mime === 'image/jpeg' && $exif);
         [$w, $h] = [imagesx($gd), imagesy($gd)];
 
-        $variantMime = $this->limits->webp() ? 'image/webp' : ($mime === 'image/gif' ? 'image/png' : $mime);
-        $variantExt = self::TYPES[$variantMime];
+        // Original format when WebP is unavailable or a variant is too big for it. WebP input is rejected above
+        // 16 383 px and variants are never larger than the original, so only JPEG, PNG and GIF reach the fallback.
+        $fallbackMime = $mime === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+        $variantMime = $this->limits->webp() ? 'image/webp' : ($mime === 'image/webp' ? $mime : $fallbackMime);
         $widths = array_reverse(array_values(array_filter($this->limits->variantWidths(), static fn (int $vw): bool => $vw < $w)));
 
         $written = [];
@@ -112,10 +121,12 @@ final class MediaProcessor
             // largest variant first, each next one from the previous: the full-size bitmap is freed
             // as soon as the largest variant exists
             foreach ($widths as $vw) {
-                $gd = self::scaled($gd, $vw, max(1, (int) round($vw / ($w / $h))));
-                $name = "w$vw.$variantExt";
+                $vh = max(1, (int) round($vw / ($w / $h)));
+                $gd = self::scaled($gd, $vw, $vh);
+                $outMime = $variantMime === 'image/webp' && max($vw, $vh) > self::WEBP_MAX_SIDE ? $fallbackMime : $variantMime;
+                $name = "w$vw." . self::TYPES[$outMime];
                 $written[] = "$stagingDir/$name";
-                $this->encode($gd, $variantMime, self::QUALITY_VARIANT, "$stagingDir/$name");
+                $this->encode($gd, $outMime, self::QUALITY_VARIANT, "$stagingDir/$name");
                 $variants[$vw] = $name;
             }
         } catch (\Throwable $e) {

@@ -8,7 +8,7 @@ use ChatCms\Error\InvalidId;
 
 final class Ids
 {
-    public const RESERVED = ['mcp','oauth','upload','media','releases','_preview','.well-known','signin','signout'];
+    public const RESERVED = ['mcp','oauth','upload','media','releases','_preview','.well-known','signin','signout','setup','export','_health'];
 
     public static function entryId(string $v): string
     {

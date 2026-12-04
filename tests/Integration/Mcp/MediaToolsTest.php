@@ -4,7 +4,14 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Integration\Mcp;
 
+use ChatCms\App;
 use ChatCms\Auth\AuthStore;
+use ChatCms\Config;
+use ChatCms\Mcp\ErrorPresenter;
+use ChatCms\Mcp\ToolRunner;
+use ChatCms\Mcp\Tools\MediaTools;
+use ChatCms\Tests\Support\FixedClock;
+use ChatCms\Tests\Support\TempSite;
 use ChatCms\Auth\FetchResult;
 use ChatCms\Auth\Http\Html;
 use ChatCms\Auth\SafeFetcher;
@@ -123,6 +130,56 @@ final class MediaToolsTest extends TestCase
         self::assertSame('unsupported_type', $c['reason']);
         self::assertStringContainsString('same link', $c['message']);
         self::assertArrayNotHasKey('media', $c);
+    }
+
+    public function test_request_upload_uses_claims(): void
+    {
+        $site = TempSite::createFromShipped();
+        try {
+            $users = [['provider' => 'my:idp', 'id' => 'u:1', 'name' => 'colon', 'role' => 'editor']];
+            file_put_contents($site->paths->app . '/config.php', '<?php return ' . var_export(['base_url' => 'http://localhost:8080', 'users' => $users], true) . ';');
+            $clock = new FixedClock('2026-12-03T10:00:00Z');
+            $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock);
+            $app->installer->install();
+            $runner = new ToolRunner(new ActorResolver($app->config), new ErrorPresenter($app->paths, $clock));
+            $tool = null;
+            foreach ((new MediaTools($app))->definitions() as $d) {
+                $tool = $d->name === 'request_upload' ? $d : $tool;
+            }
+            $claims = ['provider' => 'my:idp', 'uid' => 'u:1', 'client' => 'some client'];
+            $r = $runner->call($tool, ['alt' => 'x', 'purpose' => 'p'], $claims);
+            self::assertFalse($r['is_error'], $r['text']);
+            $tickets = new UploadTickets(new AuthStore($app->paths, $clock), $clock);
+            self::assertSame($claims, $tickets->claims($r['structured']['upload_id']));
+        } finally {
+            $site->destroy();
+        }
+    }
+
+    public function test_check_upload_explains_a_removed_user(): void
+    {
+        $s = $this->h->call('request_upload', ['alt' => 'x', 'purpose' => 'p'], 'bob')['structured'];
+        parse_str((string) parse_url($s['url'], PHP_URL_QUERY), $q);
+        $app = $this->h->app;
+        $withoutBob = new Config('http://localhost:8080', false, 20, [['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher']]);
+        $controller = new UploadController(
+            new UploadTickets(new AuthStore($app->paths, $app->clock), $app->clock),
+            new ActorResolver($withoutBob),
+            $app->media,
+            new MediaLimits($app->config),
+            new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent')),
+        );
+        $f = new Psr17Factory();
+        $req = $f->createServerRequest('POST', $s['url'])->withQueryParams(['t' => (string) $q['t']])
+            ->withHeader('Content-Type', 'application/octet-stream')->withBody($f->createStream(ImageFixtures::png(10, 10)));
+        self::assertSame(403, $controller->receive($req)->getStatusCode());
+
+        $c = $this->h->call('check_upload', ['upload_id' => $s['upload_id']], 'bob')['structured'];
+        self::assertSame('rejected', $c['status']);
+        self::assertSame('not_allowed', $c['reason']);
+        self::assertSame(0, $c['attempts_left']);
+        self::assertFalse($c['can_retry']);
+        self::assertStringContainsString('no longer allowed', $c['message']);
     }
 
     public function test_check_upload_unknown_and_malformed(): void

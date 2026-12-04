@@ -72,6 +72,16 @@ final class AuthApp
         );
     }
 
+    /**
+     * Ends every token family and browser session of "provider:id".
+     *
+     * @return array{families:int, sessions:int}
+     */
+    public function revokeUser(string $user): array
+    {
+        return (new UserRevocation($this->families, $this->sessions, $this->app->audit))->revoke($user);
+    }
+
     /** The upstream sign-in provider (GitHub, OIDC or dev), built on first use. */
     public function upstream(): UpstreamProvider
     {
@@ -87,9 +97,9 @@ final class AuthApp
         $r->add('GET', '/.well-known/oauth-authorization-server', $metadata);
         $r->add('GET', '/.well-known/openid-configuration', $metadata);
 
-        $r->add('POST', '/oauth/register', new RegistrationController($this->clients, $this->limiter));
+        $r->add('POST', '/oauth/register', new RegistrationController($this->clients, $this->limiter, $config->trustedProxies));
 
-        $authorize = new AuthorizeController($config, $this->clients, $this->server, $this->limiter, $this->flows, $this->store, $this->cookies, $this->html, $this->errors, $upstream);
+        $authorize = new AuthorizeController($config, $this->clients, $this->server, $this->limiter, $this->flows, $this->store, $this->cookies, $this->html, $this->errors, $upstream, $this->app->audit);
         $r->add('GET', '/oauth/authorize', $authorize->authorize(...));
         $r->add('POST', '/oauth/consent', $authorize->consent(...));
 

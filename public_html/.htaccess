@@ -1,17 +1,46 @@
-# Minimal rules for local use; Plan 5 hardens this file.
 Options -Indexes
 DirectoryIndex index.html
+
+# Headers for every response of the site; the live release's own .htaccess adds the Content-Security-Policy and
+# the framing headers for the static pages. HSTS only on HTTPS (Apache 2.4 expression syntax).
+<IfModule mod_headers.c>
+Header always set X-Content-Type-Options "nosniff"
+Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+</IfModule>
 
 # Apache >= 2.4.13: hand the Authorization header to PHP (mod_php and FPM alike).
 CGIPassAuth On
 
 RewriteEngine On
 
+# Certificate challenge files (Let's Encrypt HTTP-01, AutoSSL/DCV) that the host drops into the web root are served
+# as they are, before any other rule (the not-installed rule and the live-release catch-all would hide them).
+# Dotfiles below them still answer 404.
+RewriteRule ^\.well-known/(acme-challenge|pki-validation)/[^.][^/]*$ - [L]
+
+# Dotfiles and dot-folders are never served, except .well-known/: 404, as if they did not exist (this also keeps
+# media/.staging/ a 404; media/.htaccess has no rewrite rules of its own, so these apply there).
+RewriteRule (^|/)\.(?!well-known(/|$)) - [R=404,L]
+
+# Release folders are never requested directly (an old release would keep unpublished pages reachable): only the
+# internal rewrites below reach them. REDIRECT_STATUS is empty on the client's own request and set once Apache has
+# rewritten it, so any spelling of /releases/ (%-encoded, doubled slashes) is caught, and the live site still works.
+# The raw request line (THE_REQUEST never changes on an internal pass) narrows the rule to requests that could
+# address releases/ at all: on a server that does not set REDIRECT_STATUS only those are refused, not every page.
+RewriteCond %{ENV:REDIRECT_STATUS} ^$
+RewriteCond %{THE_REQUEST} ^\S+\s[^?\s]*(releases|%|/\.) [NC]
+RewriteCond %{REQUEST_URI} ^/releases(/|$)
+RewriteRule ^ - [R=404,L]
+# The folder itself without the slash: with the releases/.htaccess pointer those rules do not see it and mod_dir
+# would answer 301 to /releases/ first.
+RedirectMatch 404 ^/releases$
+
 # Fallback for older setups: expose the header as an environment variable.
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
 # The dynamic paths go to the front controller (exact, anchored): the MCP endpoint, the OAuth metadata and
-# endpoints, the browser sign-in, the draft preview and the one-time upload links.
+# endpoints, the browser sign-in, the draft preview, the one-time upload links, the first setup, the backup
+# downloads and the health self-probe.
 RewriteRule ^mcp$ index.php [L]
 RewriteRule ^\.well-known/(oauth-protected-resource(/mcp)?|oauth-authorization-server|openid-configuration)$ index.php [L]
 RewriteRule ^oauth/(register|authorize|consent|callback|continue|token|revoke)$ index.php [L]
@@ -19,6 +48,15 @@ RewriteRule ^signin(/dev)?$ index.php [L]
 RewriteRule ^signout$ index.php [L]
 RewriteRule ^_preview(/.*)?$ index.php [L]
 RewriteRule ^upload$ index.php [L]
+RewriteRule ^setup$ index.php [L]
+RewriteRule ^export$ index.php [L]
+RewriteRule ^_health/auth$ index.php [L]
+
+# Not installed yet (no release has gone live, so releases/.live is missing): every request goes to the front
+# controller, which answers 503 "not installed" instead of a web-server 404 or 500.
+RewriteCond %{DOCUMENT_ROOT}/releases/.live !-f
+RewriteCond %{REQUEST_URI} !^/index\.php$
+RewriteRule ^ index.php [L]
 
 # Everything else is the live release; uploaded media are served from media/ (locked down by media/.htaccess).
 RewriteCond %{REQUEST_URI} !^/releases/

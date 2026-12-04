@@ -29,6 +29,8 @@ final class Router
         $path = $r->getUri()->getPath();
         $method = strtoupper($r->getMethod());
         $allowed = [];
+        // HEAD falls back to the GET handler of the same path; the body is dropped, Content-Length kept.
+        $head = false;
         foreach ($this->routes as $route) {
             $hit = $route['prefix'] ? str_starts_with($path, $route['path']) : $path === $route['path'];
             if (!$hit) {
@@ -37,7 +39,19 @@ final class Router
             if ($route['method'] === $method) {
                 return ($route['handler'])($r);
             }
+            if ($method === 'HEAD' && $route['method'] === 'GET') {
+                $head = $head ?: $route['handler'];
+            }
             $allowed[$route['method']] = true;
+        }
+        if ($head !== false) {
+            $response = $head($r);
+            $length = $response->getHeaderLine('Content-Length');
+            if ($length === '' && $response->getBody()->getSize() !== null) {
+                $length = (string) $response->getBody()->getSize();
+            }
+            $response = $response->withBody((new Psr17Factory())->createStream(''));
+            return $length === '' ? $response : $response->withHeader('Content-Length', $length);
         }
         if ($allowed !== []) {
             $methods = array_keys($allowed);

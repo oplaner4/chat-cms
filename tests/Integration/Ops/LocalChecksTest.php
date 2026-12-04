@@ -1,0 +1,254 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Ops;
+
+use ChatCms\App;
+use ChatCms\Config;
+use ChatCms\Ops\Health\CheckResult;
+use ChatCms\Ops\Health\LocalChecks;
+use ChatCms\Ops\Setup;
+use ChatCms\Store\AuditLog;
+use ChatCms\Store\LockFile;
+use ChatCms\Tests\Support\Actors;
+use ChatCms\Tests\Support\FixedClock;
+use ChatCms\Tests\Support\TempSite;
+use PHPUnit\Framework\TestCase;
+
+final class LocalChecksTest extends TestCase
+{
+    private const IDS = ['php_version', 'ext_required', 'ext_zip', 'ext_exif', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
+        'pointer', 'keys', 'allow_setup', 'signin', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw'];
+
+    private TempSite $site;
+
+    protected function setUp(): void
+    {
+        $this->site = TempSite::createFromShipped();
+        symlink(dirname(__DIR__, 3) . '/app/templates-system', $this->site->paths->app . '/templates-system');
+    }
+
+    protected function tearDown(): void
+    {
+        $this->site->destroy();
+    }
+
+    /** An installed site; $config customises the Config (named arguments). */
+    private function checks(array $config = [], ?\Closure $ext = null, ?\Closure $ini = null, ?\Closure $env = null, bool $install = true): LocalChecks
+    {
+        $clock = new FixedClock('2026-12-04T10:00:00Z');
+        $cfg = new Config(...[...['baseUrl' => 'https://example.com', 'allowSetup' => false, 'retention' => 20, 'users' => []], ...$config]);
+        $app = App::boot($this->site->paths, $cfg, $clock);
+        if ($install && !(new Setup($app, $clock))->installed()) {
+            (new Setup($app, $clock))->run(fromShell: true);
+        }
+        return new LocalChecks(
+            $app,
+            $ext,
+            $ini ?? static fn (string $n): string => $n === 'memory_limit' ? '512M' : '',
+            $env ?? static fn (string $n): string|false => false,
+        );
+    }
+
+    /** @return array<string, CheckResult> */
+    private static function byId(LocalChecks $c): array
+    {
+        $out = [];
+        foreach ($c->run() as $r) {
+            $out[$r->id] = $r;
+        }
+        return $out;
+    }
+
+    public function test_healthy_site_is_all_ok_or_expected_warnings(): void
+    {
+        $results = $this->checks()->run();
+        self::assertSame(self::IDS, array_map(static fn (CheckResult $r): string => $r->id, $results));
+        foreach ($results as $r) {
+            self::assertContains($r->status, ['ok', 'warn'], "$r->id: $r->message");
+            self::assertNotSame('', $r->message);
+        }
+        $by = self::byId($this->checks());
+        self::assertSame('ok', $by['pointer']->status);
+        self::assertSame('ok', $by['content_valid']->status);
+        self::assertSame('ok', $by['code_changed']->status);
+        self::assertSame('ok', $by['templates_raw']->status, $by['templates_raw']->message);
+        self::assertSame('warn', $by['signin']->status);
+        self::assertStringContainsString('only dev tokens can sign in', $by['signin']->message);
+        self::assertSame('ok', $by['upload_limits']->status);
+    }
+
+    public function test_missing_extension_and_memory(): void
+    {
+        $by = self::byId($this->checks(
+            ext: static fn (string $n): bool => !in_array($n, ['zip', 'exif'], true),
+            ini: static fn (string $n): string => $n === 'memory_limit' ? '128M' : '',
+        ));
+        self::assertSame('warn', $by['ext_zip']->status);
+        self::assertSame('warn', $by['ext_exif']->status);
+        self::assertSame('ok', $by['ext_required']->status);
+        self::assertSame('warn', $by['memory_limit']->status);
+        self::assertStringContainsString('about 7 megapixels', $by['memory_limit']->message);
+
+        $by = self::byId($this->checks(ext: static fn (string $n): bool => $n !== 'gd' && $n !== 'curl'));
+        self::assertSame('fail', $by['ext_required']->status);
+        self::assertStringContainsString('gd, curl', $by['ext_required']->message);
+    }
+
+    public function test_dev_auth_on_public_base_url_fails(): void
+    {
+        $on = static fn (string $n): string|false => $n === 'CHATCMS_DEV_AUTH' ? '1' : false;
+        self::assertSame('fail', self::byId($this->checks(env: $on))['dev_auth']->status);
+        self::assertSame('fail', self::byId($this->checks(['devTokens' => [['token' => 'x', 'user' => 'a']]]))['dev_auth']->status);
+        self::assertSame('fail', self::byId($this->checks(['signin' => ['provider' => 'dev']]))['dev_auth']->status);
+        self::assertSame('ok', self::byId($this->checks(['baseUrl' => 'http://localhost:8080'], env: $on))['dev_auth']->status);
+        self::assertSame('ok', self::byId($this->checks(['baseUrl' => 'http://localhost:8080', 'signin' => ['provider' => 'dev']]))['dev_auth']->status);
+        self::assertSame('ok', self::byId($this->checks())['dev_auth']->status);
+    }
+
+    public function test_keys_permissions(): void
+    {
+        $dir = $this->site->paths->data . '/auth/keys';
+        self::assertSame('ok', self::byId($this->checks())['keys']->status);
+        mkdir($dir, 0700, true);
+        file_put_contents("$dir/private.pem", 'x');
+        chmod("$dir/private.pem", 0600);
+        self::assertSame('ok', self::byId($this->checks())['keys']->status);
+        chmod("$dir/private.pem", 0644);
+        $r = self::byId($this->checks())['keys'];
+        self::assertSame('fail', $r->status);
+        self::assertStringContainsString('private.pem', $r->message);
+        chmod("$dir/private.pem", 0600);
+        chmod($dir, 0755);
+        self::assertSame('fail', self::byId($this->checks())['keys']->status);
+    }
+
+    public function test_allow_setup_after_install_warns(): void
+    {
+        self::assertSame('warn', self::byId($this->checks(['allowSetup' => true]))['allow_setup']->status);
+        self::assertSame('ok', self::byId($this->checks())['allow_setup']->status);
+    }
+
+    public function test_invalid_content_and_raw_templates(): void
+    {
+        $this->checks();
+        $schema = (string) file_get_contents($this->site->paths->schemaFile());
+        $changed = str_replace("'required' => ['title', 'description', 'blocks'],", "'required' => ['title', 'description', 'blocks', 'subtitle'],", $schema);
+        self::assertNotSame($schema, $changed);
+        $changed = str_replace("'description' => ['type' => 'string', 'maxLength' => 160],", "'description' => ['type' => 'string', 'maxLength' => 160], 'subtitle' => ['type' => 'string'],", $changed);
+        file_put_contents($this->site->paths->schemaFile(), $changed);
+
+        $r = self::byId($this->checks())['content_valid'];
+        self::assertSame('fail', $r->status);
+        self::assertStringContainsString('page/', $r->message);
+        self::assertStringContainsString('subtitle', $r->message);
+
+        $this->site->writeTemplate('blocks/bad.html.twig', '<div>{{ x|raw }}</div>');
+        $this->site->writeTemplate('blocks/good.html.twig', '<div>{{ x|markdown|raw }}</div>');
+        $r = self::byId($this->checks())['templates_raw'];
+        self::assertSame('warn', $r->status);
+        self::assertStringContainsString('blocks/bad.html.twig', $r->message);
+        self::assertStringNotContainsString('good.html.twig', $r->message);
+
+        unlink($this->site->paths->templates() . '/blocks/bad.html.twig');
+        self::assertSame('ok', self::byId($this->checks())['templates_raw']->status);
+    }
+
+    public function test_pointer_repair_is_reported(): void
+    {
+        $this->checks();
+        $p = $this->site->paths;
+        // a second release folder to point at
+        mkdir($p->rendered('r_0000'));
+        $link = $p->public . '/releases/current';
+        unlink($link);
+        symlink('r_0000', $link);
+
+        $r = self::byId($this->checks())['pointer'];
+        self::assertSame('warn', $r->status);
+        self::assertSame('r_0001', basename((string) readlink($link)));
+        self::assertSame('ok', self::byId($this->checks())['pointer']->status);
+        $audit = array_map(static fn (array $e): string => (string) $e['action'], (new AuditLog($p, new FixedClock('2026-12-04T10:00:00Z')))->read());
+        self::assertContains('release.repair', $audit);
+
+        unlink($p->public . '/releases/.live');
+        $r = self::byId($this->checks())['pointer'];
+        self::assertSame('warn', $r->status);
+        self::assertFileExists($p->public . '/releases/.live');
+    }
+
+    public function test_pointer_not_touched_while_a_publish_runs(): void
+    {
+        $this->checks();
+        $p = $this->site->paths;
+        mkdir($p->rendered('r_0000'));
+        $link = $p->public . '/releases/current';
+        unlink($link);
+        symlink('r_0000', $link);
+        $h = LockFile::open($p->locks() . '/publish.lock');
+        self::assertTrue(flock($h, LOCK_EX | LOCK_NB));
+        try {
+            $r = self::byId($this->checks())['pointer'];
+        } finally {
+            fclose($h);
+        }
+        self::assertSame('ok', $r->status);
+        self::assertStringContainsString('publish is running', $r->message);
+        self::assertSame('r_0000', basename((string) readlink($link)), 'no mutation');
+    }
+
+    public function test_outdated_htaccess_pointer_file_is_refreshed_and_reported(): void
+    {
+        $this->checks();
+        $p = $this->site->paths;
+        file_put_contents($p->data . '/live-mode', "htaccess\n");
+        unlink($p->public . '/releases/current');
+        $file = $p->public . '/releases/.htaccess';
+        file_put_contents($file, "RewriteEngine On\nRewriteRule ^current/(.*)\$ r_0001/\$1 [L]\n");
+
+        $r = self::byId($this->checks())['pointer'];
+        self::assertSame('warn', $r->status);
+        self::assertStringContainsString('REDIRECT_STATUS', (string) file_get_contents($file));
+        self::assertSame('ok', self::byId($this->checks())['pointer']->status);
+    }
+
+    public function test_content_valid_lists_at_most_ten_entries(): void
+    {
+        $clock = new FixedClock('2026-12-04T10:00:00Z');
+        $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, []), $clock);
+        (new Setup($app, $clock))->run(fromShell: true);
+        for ($i = 1; $i <= 12; $i++) {
+            $id = sprintf('p%02d', $i);
+            $app->draft->save(Actors::publisher(), 'page', $id, ['slug' => $id, 'title' => 'T', 'description' => 'D', 'blocks' => []], null);
+        }
+        $schema = (string) file_get_contents($this->site->paths->schemaFile());
+        $schema = str_replace("'required' => ['title', 'description', 'blocks'],", "'required' => ['title', 'description', 'blocks', 'subtitle'],", $schema);
+        $schema = str_replace("'description' => ['type' => 'string', 'maxLength' => 160],", "'description' => ['type' => 'string', 'maxLength' => 160], 'subtitle' => ['type' => 'string'],", $schema);
+        file_put_contents($this->site->paths->schemaFile(), $schema);
+
+        $r = self::byId($this->checks())['content_valid'];
+        self::assertSame('fail', $r->status);
+        self::assertSame(10, substr_count($r->message, 'page/'));
+        self::assertMatchesRegularExpression('/and \d+ more/', $r->message);
+    }
+
+    public function test_no_live_release_fails_pointer(): void
+    {
+        $r = self::byId($this->checks(install: false))['pointer'];
+        self::assertSame('fail', $r->status);
+    }
+
+    public function test_messages_have_no_paths(): void
+    {
+        $dir = $this->site->paths->data . '/auth/keys';
+        mkdir($dir, 0755, true);
+        file_put_contents("$dir/private.pem", 'x');
+        chmod("$dir/private.pem", 0644);
+        $this->site->writeTemplate('bad.html.twig', '{{ x|raw }}');
+        foreach ($this->checks(['signin' => ['provider' => 'dev']])->run() as $r) {
+            self::assertStringNotContainsString($this->site->root(), $r->message, $r->id);
+            self::assertStringNotContainsString('/tmp/', $r->message, $r->id);
+        }
+    }
+}

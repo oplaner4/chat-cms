@@ -94,6 +94,21 @@ final class UploadTickets
         }, self::STATUS_TTL);
     }
 
+    /**
+     * The ticket is not put back: the requesting user may no longer upload. The status becomes `rejected`
+     * with no attempts left.
+     * @param array<mixed> $data what claim() returned
+     */
+    public function refuse(array $data, string $reason): void
+    {
+        $this->s->updateExisting(self::UPLOADS, (string) ($data['upload_id'] ?? ''), static function (array $rec) use ($reason): array {
+            if (($rec['status'] ?? null) === 'done') {
+                return $rec;
+            }
+            return ['status' => 'rejected', 'reason' => $reason, 'attempts_left' => 0] + $rec;
+        }, self::STATUS_TTL);
+    }
+
     /** @param list<string> $warnings */
     public function complete(string $uploadId, string $mediaId, array $warnings): void
     {
