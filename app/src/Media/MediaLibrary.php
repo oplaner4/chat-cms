@@ -187,7 +187,7 @@ final class MediaLibrary
     /**
      * Publisher only. Without $confirm reports the impact and changes nothing; with it refuses while the
      * draft uses the media, else removes the draft entry and then the folder media/<id>/.
-     * @return array{purged:bool, live_affected:bool, releases:list<string>, versions:list<string>}
+     * @return array{purged:bool, live_affected:bool, releases:list<string>, versions:list<string>, used_in_draft:list<string>}
      * @throws Forbidden|MediaInUse|NotFound|InvalidId
      */
     public function purge(Actor $a, string $id, bool $confirm): array
@@ -206,13 +206,13 @@ final class MediaLibrary
                 'live_affected' => $this->refs->inLive($id) !== [],
                 'releases' => $this->refs->inReleases($id),
                 'versions' => $this->refs->inVersions($id),
+                'used_in_draft' => $this->refs->inDraft($id),
             ];
             if (!$confirm) {
                 return ['purged' => false] + $impact;
             }
-            $usedBy = $this->refs->inDraft($id);
-            if ($usedBy !== []) {
-                throw new MediaInUse($id, $usedBy);
+            if ($impact['used_in_draft'] !== []) {
+                throw new MediaInUse($id, $impact['used_in_draft']);
             }
             $this->draft->removeMedia($a, $id, 'media.purge_entry', true);
             if (is_dir($folder) && !is_link($folder)) {

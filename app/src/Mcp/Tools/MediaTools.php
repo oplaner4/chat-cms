@@ -57,7 +57,7 @@ final class MediaTools
 
         return [
             $def('request_upload', 'Request an upload link',
-                'Get a one-time link where the user uploads one image or PDF from their device. Pass alt (a description of the image, 1-500 characters) and purpose (what it is for, shown on the upload page). Give the user the url; it works for 15 minutes and 3 attempts. Then call check_upload with upload_id. Uploaded files are reachable by their direct link immediately, before publish.',
+                'Get a one-time link where the user uploads one image or PDF from their device. Pass alt (a description of the image, 1-500 characters) and purpose (what it is for, shown on the upload page). Give the user the url; it works for 15 minutes and 3 attempts. Then call check_upload with upload_id. Uploaded files are reachable by their direct link immediately, before publish. An identical file already in the library keeps its existing alt text; use update_media to change it.',
                 $schema(['alt' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_ALT], 'purpose' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_PURPOSE]], ['alt', 'purpose']),
                 [], fn (ToolArgs $a, Actor $u): array => $this->requestUpload($a, $u)),
             $def('check_upload', 'Check an upload',
@@ -65,7 +65,7 @@ final class MediaTools
                 $schema(['upload_id' => ['type' => 'string']], ['upload_id']),
                 ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->checkUpload($a)),
             $def('import_media_from_url', 'Import a file from a URL',
-                'Download an image or PDF from a public http(s) URL into the media library. Pass alt (required for images) and optionally caption. Identical files are stored once (deduplicated: true).',
+                'Download an image or PDF from a public http(s) URL into the media library. Pass alt (required for images) and optionally caption. Identical files are stored once (deduplicated: true). An identical file already in the library keeps its existing alt text; use update_media to change it.',
                 $schema(['url' => ['type' => 'string'], 'alt' => ['type' => 'string', 'maxLength' => self::MAX_ALT], 'caption' => ['type' => 'string', 'maxLength' => 1000]], ['url', 'alt']),
                 [], fn (ToolArgs $a, Actor $u): array => $this->import($a, $u)),
             $def('list_media', 'List media',
@@ -85,7 +85,7 @@ final class MediaTools
                 $schema(['media_id' => $mediaId], ['media_id']),
                 ['destructive' => true], fn (ToolArgs $a, Actor $u): array => $this->delete($a, $u)),
             $def('purge_media', 'Delete a file for good',
-                'Delete the file itself, for takedowns; publishers only; ask the user first. Without confirm it only reports the impact (live pages and releases that use it). With confirm: true it deletes the file; refused while a draft entry uses it.',
+                'Delete the file itself, for takedowns; publishers only; ask the user first. Without confirm it only reports the impact: live_affected, the releases and entry versions that use it, and used_in_draft (draft entries using it; confirm is refused until they no longer do). With confirm: true it deletes the file.',
                 $schema(['media_id' => $mediaId, 'confirm' => ['type' => 'boolean']], ['media_id']),
                 ['destructive' => true], fn (ToolArgs $a, Actor $u): array => $this->app->media->purge($u, $a->string('media_id'), $a->bool('confirm', false)),
                 Role::Publisher),

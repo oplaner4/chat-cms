@@ -103,8 +103,9 @@ before the page using them is published. Do not upload anything that must stay s
 
 **Removing files.** `delete_media` only removes a file from the draft's library (refused while a page uses it); the
 file stays reachable, because older releases may still show it. For a takedown, a publisher runs `purge_media`:
-without `confirm` it reports which live pages and releases use the file; with `confirm: true` it deletes the file for
-good (old releases then show a broken image). Uploads that no page has ever used become eligible for automatic
+without `confirm` it reports which live pages and releases use the file, and which draft entries still do (`confirm`
+is refused until they no longer use it); with `confirm: true` it deletes the file for good (old releases then show a
+broken image). Uploads that no page has ever used become eligible for automatic
 clean-up after 7 days.
 
 **`exif` recommended.** With PHP's `exif` extension, photos are turned the right way up from their camera orientation;

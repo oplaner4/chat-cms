@@ -81,6 +81,10 @@ final class MediaToolsTest extends TestCase
         }
         self::assertSame([], $this->h->definition('request_upload')->annotations);
         self::assertSame([], $this->h->definition('import_media_from_url')->annotations);
+        foreach (['request_upload', 'import_media_from_url'] as $t) {
+            self::assertStringContainsString('An identical file already in the library keeps its existing alt text; use update_media to change it.', $this->h->definition($t)->description, $t);
+        }
+        self::assertStringContainsString('used_in_draft', $this->h->definition('purge_media')->description);
     }
 
     public function test_request_upload_then_check(): void
@@ -189,7 +193,7 @@ final class MediaToolsTest extends TestCase
         self::assertSame('Forbidden', $forbidden['structured']['error']);
         $impact = $this->h->call('purge_media', ['media_id' => $id]);
         self::assertFalse($impact['is_error'], $impact['text']);
-        self::assertSame(['purged' => false, 'live_affected' => false, 'releases' => [], 'versions' => ['page/about@v2']], $impact['structured']);
+        self::assertSame(['purged' => false, 'live_affected' => false, 'releases' => [], 'versions' => ['page/about@v2'], 'used_in_draft' => ['page/about']], $impact['structured']);
         self::assertFileExists($this->h->app->paths->media() . "/$id/" . basename($m['url']));
 
         // Not used any more: delete hides it from the draft.

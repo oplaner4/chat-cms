@@ -102,7 +102,7 @@ final class MediaLifecycleTest extends TestCase
         $pub = Actors::publisher();
 
         $impact = $this->lib->purge($pub, $id, false);
-        self::assertSame(['purged' => false, 'live_affected' => true, 'releases' => ['r_0001'], 'versions' => ['page/home@v1']], $impact);
+        self::assertSame(['purged' => false, 'live_affected' => true, 'releases' => ['r_0001'], 'versions' => ['page/home@v1'], 'used_in_draft' => []], $impact);
         self::assertDirectoryExists($this->folder($id));
         self::assertTrue($this->s->draft->mediaExists($id));
 
@@ -132,6 +132,7 @@ final class MediaLifecycleTest extends TestCase
     {
         $id = $this->lib->add(Actors::editor(), ImageFixtures::png(10, 10), 'x')->id;
         $v = $this->savePage($id);
+        self::assertSame(['page/home'], $this->lib->purge(Actors::publisher(), $id, false)['used_in_draft'], 'the preview says why confirm will fail');
         try {
             $this->lib->purge(Actors::publisher(), $id, true);
             self::fail('expected MediaInUse');
