@@ -15,7 +15,7 @@ The project's `tailwind-design-system` skill (Tailwind v4, CSS-first) is the sty
 ## Goals
 
 - Tailwind v4 is the default way to style templates, with design tokens in `@theme`.
-- Today's look carries over one-to-one: colours, dark mode, widths, spacing, the preview bar, the skip link and focus styles. Restyling is a separate decision.
+- Today's look carries over in outline: the colour tokens (OKLCH), dark mode through `prefers-color-scheme`, the 70ch content width, the overall structure, the preview bar, the skip link and focus styles. It does not have to match the old CSS one-to-one (the user's decision of 2026-12-04, "don't overcomplicate it"). Markdown uses the typography plugin's defaults (`prose dark:prose-invert max-w-none`) with its colours mapped to the tokens; prose metrics are not tuned.
 - Markdown text (text blocks, column bodies, footer) is styled through the official typography plugin (`prose`).
 - A stylesheet that no longer matches the templates is caught before it ships.
 
@@ -64,7 +64,7 @@ The project's `tailwind-design-system` skill (Tailwind v4, CSS-first) is the sty
    - It uses Docker when it's available. Otherwise it uses a `tailwindcss` executable on the host, or one named by `TAILWINDCSS`, but only if `--help` reports the pinned version. Otherwise it fails with a message naming the version to install.
 4. **Tokens, following the skill.**
    - Semantic colour tokens in `@theme`: `background`, `foreground`, `muted-foreground`, `muted` (today's `--soft`), `border`, `primary` and `primary-foreground` (today's accent), and `warning` and `warning-foreground` (the preview bar).
-   - Values are today's colours converted to OKLCH, as the skill recommends. A visual check confirms the conversion matches.
+   - Values are today's colours converted to OKLCH, as the skill recommends. A visual check confirms the colours look right, not that every pixel matches the old CSS (user's decision of 2026-12-04).
    - Templates use only semantic tokens, never palette colours like `bg-blue-500`.
    - There are no arbitrary values; anything missing is added to `@theme`. For example, the 70ch content width becomes a container token.
 5. **Dark mode.**

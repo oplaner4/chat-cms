@@ -159,6 +159,29 @@ The live site is a draft-and-release system. Saves go to the draft, `preview` re
 `{base_url}/_preview/` (for signed-in users), and `publish` makes it the live release. Each entry keeps its version
 history (`entry_history`, `restore_entry_version`), and `rollback` makes an earlier release live again.
 
+## Styling
+
+The default styles are written with Tailwind CSS v4. The source is `app/styles/site.css`: tokens in `@theme`,
+`@plugin "@tailwindcss/typography"`, and `@source "../templates"`, so the classes in your Twig templates decide
+what is built. The result is `app/templates/site.css` (first line `/*! chat-cms-styles <hash> */`), which
+`{{ inline_css('site.css') }}` in `layout.html.twig` inlines into every page. Markdown uses the typography
+defaults (`prose dark:prose-invert`) with colours mapped to the tokens; dark mode follows `prefers-color-scheme`.
+
+```bash
+./css               # build app/templates/site.css
+./css --watch       # rebuild while you edit; writes no fingerprint
+./css --fingerprint # print the hash of the built stylesheet
+```
+
+`./css` uses Docker when it is available. Otherwise it uses a host `tailwindcss` executable (or `$TAILWINDCSS`) at
+the version in `app/styles/tailwind.lock`. Run `./css` (without `--watch`) before you commit or upload, and upload
+`app/templates/site.css` together with the templates. `cms check` reports `styles_built`, and `./t`
+(`ShippedStylesTest`) and `./release` fail on a stale stylesheet.
+
+To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used".
+Agents that style templates should use the `tailwind-design-system` skill in `.agents/skills`
+(linked from `.claude/skills`).
+
 ## Images and files
 
 The chat adds images (JPEG, PNG, WebP, GIF) and PDFs to the media library; pages refer to them by id.
@@ -326,6 +349,7 @@ Everything runs in Docker. You need neither PHP nor Node on your computer.
 ```bash
 ./t                 # the test suite (PHPUnit in the dev container)
 ./t-http            # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
+./css               # build the stylesheet (see Styling)
 ./release [version] # dist/chat-cms-<version>.zip from the committed HEAD
 ```
 
