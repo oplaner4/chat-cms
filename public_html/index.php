@@ -24,6 +24,7 @@ use ChatCms\Media\MediaLimits;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Ops\CanonicalHost;
+use ChatCms\Ops\Health\ProbeController;
 use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupController;
 use ChatCms\Paths;
@@ -99,6 +100,8 @@ try {
         );
         $router->add('GET', '/upload', static fn ($request) => $upload()->show($request));
         $router->add('POST', '/upload', static fn ($request) => $upload()->receive($request));
+        // Self-probe target for site_health: is the Authorization header handed to PHP?
+        $router->add('GET', '/_health/auth', static fn ($request) => (new ProbeController())->auth($request));
         // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.
         $mcp = static fn ($request) => $app->mcp($devAuth)->handle($request);
         foreach (['/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'] as $path) {

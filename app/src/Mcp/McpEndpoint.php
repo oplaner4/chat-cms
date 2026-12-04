@@ -11,6 +11,7 @@ use ChatCms\Mcp\Tools\AdminTools;
 use ChatCms\Mcp\Tools\DraftTools;
 use ChatCms\Mcp\Tools\EntryTools;
 use ChatCms\Mcp\Tools\MediaTools;
+use ChatCms\Mcp\Tools\OpsTools;
 use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
 use ChatCms\Ops\CanonicalHost;
@@ -106,6 +107,7 @@ final class McpEndpoint
             ...(new MediaTools($this->app))->definitions(),
             ...(new ReleaseTools($this->app))->definitions(),
             ...(new AdminTools($this->app))->definitions(),
+            ...(new OpsTools($this->app))->definitions(),
         ];
     }
 

@@ -118,17 +118,14 @@ final class HtaccessTest extends TestCase
 
     public function test_authorization_header_reaches_php(): void
     {
-        // Until /_health/auth exists: a bearer token on /mcp is seen and refused as invalid, which only happens
-        // when the Authorization header reached PHP (without it the answer is the plain "no token" challenge).
+        // A bearer token on /mcp is seen and refused as invalid, which only happens when the Authorization
+        // header reached PHP (without it the answer is the plain "no token" challenge).
         $withToken = $this->request('POST', '/mcp', $this->mcpBody(), $this->mcpHeaders() + ['Authorization' => 'Bearer x']);
         self::assertSame(401, $withToken['status']);
         self::assertStringContainsString('invalid_token', ($withToken['headers']['www-authenticate'] ?? '') . $withToken['body']);
         self::assertStringNotContainsString('invalid_token', ($this->mcpWithoutToken()['headers']['www-authenticate'] ?? ''));
 
         $r = $this->request('GET', '/_health/auth', headers: ['Authorization' => 'Bearer x']);
-        if ($r['status'] === 404) {
-            self::markTestIncomplete('/_health/auth does not exist yet (Plan 5 Task 6)');
-        }
         self::assertSame(200, $r['status']);
         self::assertSame(['authorization_seen' => true], json_decode($r['body'], true));
     }
