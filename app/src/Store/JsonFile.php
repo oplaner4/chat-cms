@@ -38,28 +38,35 @@ final class JsonFile
             throw new \RuntimeException("Cannot create directory $dir");
         }
         $tmp = $path . '.tmp.' . bin2hex(random_bytes(6));
+        self::writeTemp($tmp, $json);
+        if (!rename($tmp, $path)) {
+            @unlink($tmp);
+            throw new \RuntimeException("Cannot move $tmp to $path");
+        }
+    }
+
+    /**
+     * Creates $tmp (it must not exist yet), writes $content and flushes it to disk, so a later rename or link
+     * publishes a complete file. On failure nothing is left behind and an exception is thrown.
+     */
+    public static function writeTemp(string $tmp, string $content): void
+    {
         $h = @fopen($tmp, 'xb');
         if ($h === false) {
-            throw new \RuntimeException("Cannot write $tmp");
+            throw new \RuntimeException("Cannot create $tmp");
         }
         try {
-            if (fwrite($h, $json) !== strlen($json) || !fflush($h)) {
+            if (fwrite($h, $content) !== strlen($content) || !fflush($h)) {
                 throw new \RuntimeException("Cannot write $tmp");
             }
             if (function_exists('fsync')) {
                 fsync($h);
             }
-            fclose($h);
-            $h = null;
-            if (!rename($tmp, $path)) {
-                throw new \RuntimeException("Cannot move $tmp to $path");
-            }
         } catch (\Throwable $e) {
-            if (is_resource($h)) {
-                fclose($h);
-            }
+            fclose($h);
             @unlink($tmp);
             throw $e;
         }
+        fclose($h);
     }
 }

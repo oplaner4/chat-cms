@@ -46,6 +46,20 @@ final class JsonFileTest extends TestCase
         self::assertSame([], glob(dirname($f) . '/*.tmp.*'));
     }
 
+    public function test_write_temp_creates_a_new_file_and_never_overwrites(): void
+    {
+        $tmp = $this->site->paths->data . '/t.tmp';
+        JsonFile::writeTemp($tmp, "abc\n");
+        self::assertSame("abc\n", file_get_contents($tmp));
+        try {
+            JsonFile::writeTemp($tmp, 'other');
+            self::fail('expected an exception');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Cannot create', $e->getMessage());
+        }
+        self::assertSame("abc\n", file_get_contents($tmp));
+    }
+
     public function test_invalid_json_throws(): void
     {
         $f = $this->site->paths->data . '/bad.json';

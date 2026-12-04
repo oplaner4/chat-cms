@@ -33,19 +33,8 @@ final class EntryStore
         $existing = $this->versions($type, $id);
         $v = ($existing === [] ? 0 : $existing[count($existing) - 1]) + 1;
         $tmp = "$dir/.v$v.tmp." . bin2hex(random_bytes(6));
-        $h = @fopen($tmp, 'xb');
-        if ($h === false) {
-            throw new \RuntimeException("Cannot create $tmp");
-        }
+        JsonFile::writeTemp($tmp, $json);
         try {
-            if (fwrite($h, $json) !== strlen($json) || !fflush($h)) {
-                throw new \RuntimeException("Cannot write $tmp");
-            }
-            if (function_exists('fsync')) {
-                fsync($h);
-            }
-            fclose($h);
-            $h = null;
             for ($attempt = 0; $attempt < 1000; $attempt++, $v++) {
                 $file = "$dir/v$v.json";
                 if (file_exists($file)) {
@@ -66,9 +55,6 @@ final class EntryStore
             }
             throw new \RuntimeException("Cannot allocate a version number in $dir");
         } finally {
-            if (is_resource($h)) {
-                fclose($h);
-            }
             @unlink($tmp);
         }
     }
