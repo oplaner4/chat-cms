@@ -193,7 +193,6 @@ final class TokenFamilies
         }
     }
 
-
     /** @return array<mixed>|null */
     private function family(mixed $familyId): ?array
     {
