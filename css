@@ -1,0 +1,65 @@
+#!/bin/sh
+# Builds app/templates/site.css from app/styles/site.css with the pinned Tailwind CSS standalone CLI.
+# Usage: ./css                      build, with the fingerprint banner (commit the result)
+#        ./css --watch              rebuild on change, without the banner
+#        ./css --fingerprint [dir]  print the fingerprint of the sources (dir = the app folder, default app/)
+#
+# On a machine with Docker this re-runs itself in the dev image, which has the pinned Tailwind (no Node).
+# TAILWINDCSS=/path/to/tailwindcss uses your own executable instead; its version must match
+# app/styles/tailwind.lock.
+set -eu
+
+repo="$(cd "$(dirname "$0")" && pwd)"
+
+if command -v sha256sum >/dev/null 2>&1; then sha=sha256sum; else sha="shasum -a 256"; fi
+
+if [ "${1:-}" = "--fingerprint" ]; then
+    app="${2:-$repo/app}"
+    cd "$app"
+    [ -f styles/site.css ] || { echo "css: $app/styles/site.css does not exist" >&2; exit 1; }
+    bad="$(find styles templates -name '.*' -prune -o -type f \( -name '*\\*' -o -name '*
+*' \) -print | head -n 1)"
+    [ -z "$bad" ] || { echo "css: a path may not contain a backslash or a newline: $bad" >&2; exit 1; }
+    find styles templates -name '.*' -prune -o -type f ! -path templates/site.css -print0 \
+        | LC_ALL=C sort -z | xargs -0 $sha | $sha | cut -d ' ' -f 1
+    exit 0
+fi
+
+if [ -z "${CHATCMS_IN_DOCKER:-}" ] && command -v docker >/dev/null 2>&1; then
+    # compose.yaml runs the dev container as this user, so the files it writes stay ours (bash has UID already).
+    : "${UID:=$(id -u)}"
+    GID="$(id -g)"
+    export UID GID
+    cd "$repo"
+    if [ "${1:-}" = "--watch" ]; then
+        exec docker compose run --rm dev ./css "$@"
+    fi
+    exec docker compose run --rm -T dev ./css "$@"
+fi
+
+cd "$repo"
+src=app/styles/site.css
+out=app/templates/site.css
+[ -f "$src" ] || { echo "css: $src does not exist; there is nothing to build" >&2; exit 1; }
+
+pinned="$(sed -n 's/^version //p' app/styles/tailwind.lock)"
+tw="${TAILWINDCSS:-tailwindcss}"
+found="$("$tw" --help 2>/dev/null | sed -n '1s/^.*tailwindcss v\([0-9][0-9.]*\).*$/\1/p' || true)"
+if [ "$found" != "$pinned" ]; then
+    echo "css: Tailwind CSS v$pinned is required (found: ${found:-none}); install it or set TAILWINDCSS" >&2
+    exit 1
+fi
+
+if [ "${1:-}" = "--watch" ]; then
+    echo "css: watch output has no fingerprint; run ./css before committing" >&2
+    exec "$tw" -i "$src" -o "$out" --watch
+fi
+
+# The Tailwind output goes outside app/ so it can't enter the fingerprint; the final file is moved into place.
+tmpcss="$(mktemp)"
+tmp="app/templates/.site.css.$$"
+trap 'rm -f "$tmp" "$tmpcss"' EXIT INT TERM
+"$tw" -i "$src" -o "$tmpcss" --minify
+fp="$("$repo/css" --fingerprint)"
+{ printf '/*! chat-cms-styles %s */\n' "$fp"; cat "$tmpcss"; } > "$tmp"
+mv "$tmp" "$out"
