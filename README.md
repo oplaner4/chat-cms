@@ -1,8 +1,9 @@
 # chat-cms
 
-A small website whose content is managed only from an AI chat. You connect Claude (claude.ai, Claude Desktop or
-Claude Code) to your site over MCP and ask it to write pages, add images, preview and publish. There is no admin
-panel. Visitors get plain static HTML files that the web server serves directly.
+A small website whose content is managed only from an AI chat. You connect an AI agent to your site over MCP and ask
+it to write pages, add images, preview and publish. Any MCP client that supports remote servers with OAuth sign-in
+works; it is developed with Claude and tested with Claude Code. There is no admin panel. Visitors get plain static
+HTML files that the web server serves directly.
 
 It runs on ordinary PHP hosting with FTP access only: no database, no shell, no cron and no Node. Content and history
 are files in `data/`. Each publish renders a new release folder, and the site switches to it in one step, so a
@@ -17,7 +18,7 @@ rollback is just as quick.
   or as PHP-FPM.
 - **`memory_limit = 256M`** or more is recommended. With 128M, photos above about 7 megapixels are refused. See
   "Images and files".
-- An `https://` address for the site. Sign-in from claude.ai needs it.
+- An `https://` address for the site. Sign-in from hosted clients such as claude.ai needs it.
 
 ## Deploy on FTP-only hosting
 
@@ -56,7 +57,7 @@ rollback is just as quick.
    seeds a demo site and publishes the first release. Then **set `allow_setup` back to `false`**. `site_health` warns
    while it is still on. Until the site is installed, every page answers 503 "not installed". If the setup fails, the
    page says so without details. The reason is in `data/setup.log`.
-5. **Connect Claude** (see "Connect Claude") and ask it to check the site (`site_health`).
+5. **Connect your AI client** (see "Connect an AI client") and ask it to check the site (`site_health`).
 
 With a shell on the server, `php app/bin/cms init` installs without `allow_setup`.
 
@@ -124,10 +125,15 @@ With `'signin' => ['provider' => 'dev']` and the environment variable `CHATCMS_D
 `web` service in `compose.yaml`), the login page is a local list of the people in `users`: pick one.
 Never use the dev provider on a public server; without `CHATCMS_DEV_AUTH=1` it refuses to work.
 
-## Connect Claude
+## Connect an AI client
 
-The MCP address of your site is `{base_url}/mcp`. Claude registers itself as a client. You approve it on this site's
-consent page and sign in, and your role comes from `users`.
+The MCP address of your site is `{base_url}/mcp` (Streamable HTTP). The server is standard MCP with standard OAuth
+2.1 sign-in, so it is not tied to one vendor: any client that can add a remote MCP server with OAuth works. The
+client registers itself (Client ID Metadata Documents or dynamic client registration), you approve it on this site's
+consent page and sign in, and your role comes from `users`. In other clients, add a remote (HTTP) MCP server with the
+URL `{base_url}/mcp` as their documentation describes.
+
+Claude, the client it is developed with:
 
 - **claude.ai:** Settings → Connectors → Add custom connector, URL `{base_url}/mcp`.
 - **Claude Desktop:** Settings → Connectors → Add custom connector, the same URL.
@@ -137,7 +143,7 @@ consent page and sign in, and your role comes from `users`.
   ```
   Then run `/mcp` in Claude Code and choose the server to sign in in the browser.
 
-Then ask Claude to describe the site. It starts with `describe_site`, which explains the content model, your role,
+Then ask the agent to describe the site. It starts with `describe_site`, which explains the content model, your role,
 the media limits and the house rules (the `guidelines` entry).
 
 ## Content and templates
@@ -145,13 +151,13 @@ the media limits and the house rules (the `guidelines` entry).
 The content model is `app/schema.php`: entry types (pages, singletons such as `settings` and `guidelines`), their
 fields, and the blocks a page is built from (`hero`, `text`, `gallery`, `cta`, `columns`). Field types: `string`,
 `markdown`, `media`, `number`, `integer`, `boolean`, `object` and `array`, with limits such as `maxLength`.
-Claude reads the schema through `describe_site` and must keep to it, because every save is validated against it.
+The agent reads the schema through `describe_site` and must keep to it, because every save is validated against it.
 
 Templates are Twig files in `app/templates/`: `layout.html.twig`, one template per page type (`page.html.twig`),
 one per block in `blocks/`, and `404.html.twig`. Twig escapes output by default. Keep it that way.
 
-To customise, edit `schema.php` and the templates on your computer, upload them by FTP, and then ask Claude to
-**`rerender`**. That builds a new release from the same content with the new templates and makes it live.
+To customise, edit `schema.php` and the templates on your computer, upload them by FTP, and then ask the agent
+to **`rerender`**. That builds a new release from the same content with the new templates and makes it live.
 `site_health` reports when the code has changed since the live release was rendered, and when content no longer
 fits a changed schema.
 
@@ -192,8 +198,8 @@ Agents that style templates should use the `tailwind-design-system` skill in `.a
 The chat adds images (JPEG, PNG, WebP, GIF) and PDFs to the media library; pages refer to them by id.
 The type is decided from the file's content, never its name; SVG and every other type are refused.
 
-- **Upload links.** For a file on your device, Claude calls `request_upload` and gives you a link
-  `{base_url}/upload?t=…`. Open it, pick the file and send it; Claude then calls `check_upload`.
+- **Upload links.** For a file on your device, the agent calls `request_upload` and gives you a link
+  `{base_url}/upload?t=…`. Open it, pick the file and send it; the agent then calls `check_upload`.
   A link is for one file and the person who asked for it, works for 15 minutes and allows 3 attempts
   (a refused file can be retried with the same link). No sign-in is needed on that page: the link is the key,
   so do not share it.
@@ -257,7 +263,7 @@ happens on hosts that do not apply the rewrite rules in `.htaccess`. See "Known 
 
 ### Backup
 
-A publisher asks Claude for a backup (`export_site`) or runs `php app/bin/cms backup` on the server. The zip holds
+A publisher asks the agent for a backup (`export_site`) or runs `php app/bin/cms backup` on the server. The zip holds
 `data/` without sign-in keys, sessions, locks, caches and the `data/logs/` folder. The audit log
 (`data/audit-YYYY.log`: user ids, actions and refused sign-ins, no secrets or IP addresses) and `data/setup.log` are
 included. It also holds `public_html/media/` while that is at most `export_max_media_bytes` (default 200 MB). Above
@@ -268,7 +274,7 @@ newest. Without PHP's `zip` extension, copy `data/` and `public_html/media/` by 
 ### Restore by FTP
 
 Unzip the backup on your computer. Upload its `data/` contents into the site's `data/` folder and its `media/`
-contents into `public_html/media/`. Then ask Claude to `rerender` (or run `php app/bin/cms render`).
+contents into `public_html/media/`. Then ask the agent to `rerender` (or run `php app/bin/cms render`).
 
 When the site's history differs from the backup's (for example after a re-install), first delete the
 `public_html/releases/r_*` folders. **Replace** `data/entries/` and `data/releases/` rather than merging into them:
@@ -367,7 +373,7 @@ becomes a pre-release.
 `CHATCMS_HTTP_PORT_FPM`) with a copy of the site. It never touches your `data/`, `app/config.php` or the `web`
 container. Its end-to-end test signs in with the dev provider, on those throw-away hosts only.
 
-A local site with Claude Code:
+A local site, with Claude Code as the client (any MCP client works the same way):
 
 ```bash
 cp app/config.example.php app/config.php
