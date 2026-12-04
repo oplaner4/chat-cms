@@ -85,6 +85,24 @@ try {
 
     $response = $router->dispatch((new Psr17Factory())->createServerRequestFromGlobals());
     (new SapiEmitter())->emit($response);
+
+    // Housekeeping after the response is out (once an hour, one run at a time); it never reaches the client.
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+    }
+    try {
+        $app->cleanup()->maybeRun();
+    } catch (\Throwable $e) {
+        try {
+            $dir = $paths->data . '/logs';
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+            @file_put_contents($dir . '/cleanup.log', json_encode(['at' => gmdate('c'), 'step' => 'run', 'class' => get_class($e)], JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
+        } catch (\Throwable) {
+            // logging must never throw
+        }
+    }
 } catch (\Throwable $e) {
     if ($paths instanceof Paths) {
         try {

@@ -263,8 +263,34 @@ final class ClientRegistryTest extends TestCase
             });
             self::assertNull($r->find(self::CIMD), $case);
             self::assertNull($r->find(self::CIMD), $case);
-            self::assertSame(2, $calls, "$case: failures are not cached");
+            self::assertSame(1, $calls, "$case: the failure is remembered");
+            $this->clock->advance('PT301S');
         }
+    }
+
+    public function test_failed_cimd_is_not_refetched_for_five_minutes(): void
+    {
+        $calls = 0;
+        $r = $this->registry(function (string $url) use (&$calls): FetchResult {
+            $calls++;
+            return new FetchResult(404, ['content-type' => 'application/json'], '{}');
+        });
+        self::assertNull($r->find(self::CIMD));
+        self::assertNull($r->find(self::CIMD));
+        self::assertSame(1, $calls);
+        $this->clock->advance('PT299S');
+        self::assertNull($r->find(self::CIMD));
+        self::assertSame(1, $calls);
+        $this->clock->advance('PT2S');
+        self::assertNull($r->find(self::CIMD));
+        self::assertSame(2, $calls);
+    }
+
+    public function test_successful_cimd_leaves_no_negative_entry(): void
+    {
+        $r = $this->registry(static fn (string $url): FetchResult => new FetchResult(200, ['content-type' => 'application/json'], self::doc()));
+        self::assertNotNull($r->find(self::CIMD));
+        self::assertNull($this->store->get('cimd_failed', self::CIMD));
     }
 
     public function test_cimd_refuses_private_and_oversized_without_connecting(): void
@@ -278,6 +304,7 @@ final class ClientRegistryTest extends TestCase
         self::assertNull($this->registry(ClientRegistry::fetchWith($private))->find(self::CIMD));
         self::assertSame(0, $connected, 'fetch refused (private address)');
 
+        $this->clock->advance('PT301S');   // the first failure is remembered for 5 minutes
         $seen = [];
         $huge = new SafeFetcher(static fn (string $h): array => ['93.184.215.14'], function (string $url, string $ip, int $port, array $o) use (&$seen): FetchResult {
             $seen = $o;

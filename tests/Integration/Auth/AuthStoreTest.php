@@ -115,4 +115,34 @@ final class AuthStoreTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->s->get('A', 'k');
     }
+
+    public function test_purge_takes_kind_locks_and_removes_tmp_files(): void
+    {
+        $p = $this->site->paths;
+        $this->s->put('sessions', 'k', ['n' => 1], 60);
+        $dir = $p->data . '/auth/sessions';
+        $old = $dir . '/abc.json.tmp.123';
+        $fresh = $dir . '/def.json.tmp.456';
+        file_put_contents($old, '{');
+        file_put_contents($fresh, '{');
+        touch($old, time() - 3600);
+        self::assertSame(0, $this->s->purgeExpired());
+        self::assertFileDoesNotExist($old);
+        self::assertFileExists($fresh, 'a write may be in flight');
+        self::assertSame(['n' => 1], $this->s->get('sessions', 'k'));
+
+        $this->clock->advance('PT61S');
+        $code = '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); echo "locked\\n"; usleep(500000);';
+        $proc = proc_open([PHP_BINARY, '-r', $code, $p->locks() . '/auth-sessions.lock'], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($proc);
+        try {
+            self::assertSame("locked\n", fgets($pipes[1]));
+            $start = microtime(true);
+            self::assertSame(1, $this->s->purgeExpired());
+            self::assertGreaterThanOrEqual(0.3, microtime(true) - $start, 'purge waited for the kind lock');
+        } finally {
+            fclose($pipes[1]);
+            proc_close($proc);
+        }
+    }
 }

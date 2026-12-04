@@ -32,6 +32,7 @@ const USAGE = <<<'TXT'
       init     Seed the demo content and publish the first release
       render   Re-render the live release (after changing templates or the schema)
       status   Show the live release, pointer mode, draft state and code changes
+      gc       Run the clean-up now (expired sign-in records, old releases, abandoned media, old exports)
 
     TXT;
 
@@ -59,7 +60,7 @@ if (in_array($command, ['help', '-h', '--help'], true)) {
     fwrite(STDOUT, USAGE);
     exit(0);
 }
-if (!in_array($command, ['init', 'render', 'status'], true) || count($argv) > 2) {
+if (!in_array($command, ['init', 'render', 'status', 'gc'], true) || count($argv) > 2) {
     fwrite(STDERR, USAGE);
     exit(2);
 }
@@ -76,6 +77,11 @@ try {
         case 'render':
             $release = $app->releases->rerender(new Actor('system', 'CLI', Role::Publisher, 'cli'));
             echo "Rendered. Live release: {$release->id}\n";
+            break;
+        case 'gc':
+            foreach ($app->cleanup()->run() as $step => $count) {
+                echo "$step: $count\n";
+            }
             break;
         case 'status':
             echo 'Live release: ' . ($app->live->liveId() ?? 'none') . "\n";

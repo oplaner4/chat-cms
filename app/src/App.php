@@ -17,6 +17,7 @@ use ChatCms\Auth\OAuthTokenValidator;
 use ChatCms\Mcp\Auth\CompositeTokenValidator;
 use ChatCms\Mcp\Auth\DevTokenValidator;
 use ChatCms\Mcp\McpEndpoint;
+use ChatCms\Ops\Cleanup;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\PreviewService;
 use ChatCms\Release\ReleaseService;
@@ -36,6 +37,8 @@ use ChatCms\Store\WriteLock;
 /** Wires every service. The schema is read once, at boot. */
 final class App
 {
+    private ?Cleanup $cleanup = null;
+
     private function __construct(
         public readonly Paths $paths,
         public readonly Config $config,
@@ -78,6 +81,12 @@ final class App
         );
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,
             new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c));
+    }
+
+    /** The hourly clean-up (no OAuth server is booted, so it never creates keys). */
+    public function cleanup(): Cleanup
+    {
+        return $this->cleanup ??= new Cleanup($this, $this->clock);
     }
 
     /**

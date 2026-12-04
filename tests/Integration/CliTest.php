@@ -60,6 +60,14 @@ final class CliTest extends TestCase
         self::assertStringContainsString('Live release: r_0002', $this->cms('status')[1]);
     }
 
+    public function test_gc_prints_the_counts(): void
+    {
+        $this->cms('init');
+        [$code, $out, $err] = $this->cms('gc');
+        self::assertSame(0, $code, $err);
+        self::assertSame("auth_records: 0\nstale_releases: 0\nretention: 0\nabandoned_media: 0\nstaging: 0\nexports: 0\n", $out);
+    }
+
     public function test_status_before_install_and_after_code_change(): void
     {
         [$code, $out] = $this->cms('status');

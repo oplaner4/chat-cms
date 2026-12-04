@@ -14,7 +14,8 @@ use ChatCms\Schema\FieldError;
 
 /**
  * OAuth clients: dynamically registered ones (RFC 7591), stored in AuthStore kind 'clients',
- * and Client ID Metadata Documents (client_id is an https URL), cached in kind 'cimd'.
+ * and Client ID Metadata Documents (client_id is an https URL), cached in kind 'cimd'; a document that
+ * failed to load or validate is remembered for 5 minutes in kind 'cimd_failed'.
  */
 final class ClientRegistry
 {
@@ -31,6 +32,7 @@ final class ClientRegistry
     private const MAX_DCR_REDIRECTS = 5;
     private const MAX_CIMD_REDIRECTS = 10;
     private const MAX_URI = 2000;
+    private const CIMD_FAILED_TTL = 300;
     private const CIMD_DEFAULT_TTL = 3600;
     private const CIMD_MIN_TTL = 60;
     private const CIMD_MAX_TTL = 86400;
@@ -247,10 +249,23 @@ final class ClientRegistry
         if ($cached !== null) {
             return self::recordFrom($cached, $url, 'cimd', self::MAX_CIMD_REDIRECTS);
         }
+        if ($this->store->get('cimd_failed', $url) !== null) {
+            return null; // failed a moment ago: do not let one bad client_id make every request fetch again
+        }
+        $record = $this->fetchCimd($url);
+        if ($record === null) {
+            $this->store->put('cimd_failed', $url, ['failed' => true], self::CIMD_FAILED_TTL);
+        }
+        return $record;
+    }
+
+    /** Fetches, validates and caches the document; null when it cannot be loaded or is not valid. */
+    private function fetchCimd(string $url): ?ClientRecord
+    {
         try {
             $result = ($this->fetch)($url);
         } catch (\Throwable) {
-            return null; // FetchRefused (SSRF guard, limits, network) or anything else: not cached
+            return null; // FetchRefused (SSRF guard, limits, network) or anything else
         }
         if (!$result instanceof FetchResult || $result->status !== 200 || !self::isJsonMediaType($result->headers['content-type'] ?? '')) {
             return null;
