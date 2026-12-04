@@ -359,6 +359,10 @@ scripts/lint              # complexity check (phpcs.xml): fails at cyclomatic co
 scripts/release [version] # dist/chat-cms-<version>.zip from the committed HEAD
 ```
 
+Pushing a tag `v*` (e.g. `git tag -a v1.2.0 -m v1.2.0 && git push origin v1.2.0`) runs `.github/workflows/release.yml`:
+lint, both test suites, then a GitHub release with the zip and `SHA256SUMS`. A tag with a hyphen (`v1.2.0-rc.1`)
+becomes a pre-release.
+
 `scripts/test-http` starts its own throw-away hosts on ports 18080 and 18081 (`CHATCMS_HTTP_PORT_PHP`,
 `CHATCMS_HTTP_PORT_FPM`) with a copy of the site. It never touches your `data/`, `app/config.php` or the `web`
 container. Its end-to-end test signs in with the dev provider, on those throw-away hosts only.

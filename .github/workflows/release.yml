@@ -1,0 +1,69 @@
+# Release on a version tag: lint, unit and integration tests, the .htaccess and end-to-end tests on real Apache,
+# then the release bundle (scripts/release) as a GitHub release with SHA256SUMS.
+# Tags: v* (v1.2.0). A tag with a hyphen (v1.2.0-rc.1) is published as a pre-release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # compose.yaml runs the dev container as the calling user, so files it writes (app/vendor, dist/) stay ours.
+      - name: Pass the runner's user to Docker Compose
+        run: |
+          echo "UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "GID=$(id -g)" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      # The dev image (PHP, Composer, pinned Tailwind), cached between runs; compose finds it as chat-cms-dev.
+      - name: Build the dev image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.dev
+          tags: chat-cms-dev
+          load: true
+          cache-from: type=gha,scope=dev
+          cache-to: type=gha,scope=dev,mode=max
+
+      - name: Install dependencies
+        run: docker compose run --rm -T dev composer install --no-interaction --no-progress
+
+      - name: Lint
+        run: scripts/lint
+
+      - name: Tests
+        run: scripts/test
+
+      - name: HTTP tests (mod_php and PHP-FPM)
+        run: scripts/test-http
+
+      - name: Build the release bundle
+        run: |
+          scripts/release "$TAG"
+          (cd dist && sha256sum "chat-cms-$TAG.zip" > SHA256SUMS)
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" "dist/chat-cms-$TAG.zip" dist/SHA256SUMS \
+            --title "$TAG" --generate-notes --verify-tag "${flags[@]}"
