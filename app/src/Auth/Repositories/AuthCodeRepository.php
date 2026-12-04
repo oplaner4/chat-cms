@@ -9,6 +9,7 @@ use ChatCms\Auth\Entities\AuthCodeEntity;
 use ChatCms\Auth\ExchangeContext;
 use ChatCms\Auth\TokenFamilies;
 use ChatCms\Clock;
+use ChatCms\Store\AuditLog;
 use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
 use League\OAuth2\Server\Exception\UniqueTokenIdentifierConstraintViolationException;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
@@ -26,6 +27,7 @@ final class AuthCodeRepository implements AuthCodeRepositoryInterface
         private readonly TokenFamilies $families,
         private readonly ExchangeContext $context,
         private readonly Clock $clock,
+        private readonly AuditLog $audit,
     ) {
     }
 
@@ -86,7 +88,7 @@ final class AuthCodeRepository implements AuthCodeRepositoryInterface
             $this->families->revokeFamily($issuedFamily, 'auth code reuse');
         }
         if (is_string($reusedBy)) {
-            $this->families->codeReused($reusedBy);
+            $this->audit->append(null, 'auth_code.reused', ['client_id' => $reusedBy]);
         }
         if ($claimed) {
             $this->context->codeId = $codeId;

@@ -178,26 +178,21 @@ final class TokenFamilies
 
     /**
      * RFC 7009: a refresh token id or an access token jti; revokes its whole family. Unknown ids are ignored.
-     * Audit 'token.revoked' {client_id} when a family was found.
+     * Audit 'token.revoked' {client_id} when the family was still active.
      */
     public function revokeToken(string $tokenIdOrJti): void
     {
         $familyId = $this->familyIdOfRefreshToken($tokenIdOrJti)
             ?? ($this->s->get('oauth_access', $tokenIdOrJti)['family_id'] ?? null);
         if (is_string($familyId)) {
+            $before = $this->family($familyId);
             $this->revokeFamily($familyId, 'token revoked');
-            $clientId = $this->family($familyId)['client_id'] ?? null;
-            if (is_string($clientId)) {
-                $this->audit->append(null, 'token.revoked', ['client_id' => $clientId]);
+            if (is_string($before['client_id'] ?? null) && ($before['revoked_at'] ?? null) === null) {
+                $this->audit->append(null, 'token.revoked', ['client_id' => $before['client_id']]);
             }
         }
     }
 
-    /** An authorization code was presented a second time (audit 'auth_code.reused'). */
-    public function codeReused(string $clientId): void
-    {
-        $this->audit->append(null, 'auth_code.reused', ['client_id' => $clientId]);
-    }
 
     /** @return array<mixed>|null */
     private function family(mixed $familyId): ?array

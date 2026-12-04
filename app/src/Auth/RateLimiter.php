@@ -36,10 +36,16 @@ final class RateLimiter
         return $wait;
     }
 
-    /** An IPv6 address becomes its /64 prefix; anything else is kept. */
+    /** An IPv4-mapped IPv6 address becomes the IPv4 address, any other IPv6 address its /64 prefix; anything else is kept. */
     private static function bucketOf(string $ip): string
     {
         $bin = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? inet_pton($ip) : false;
-        return $bin === false ? $ip : bin2hex(substr($bin, 0, 8)) . '/64';
+        if ($bin === false) {
+            return $ip;
+        }
+        if (str_starts_with($bin, str_repeat("\0", 10) . "\xff\xff")) {
+            return (string) inet_ntop(substr($bin, 12));
+        }
+        return bin2hex(substr($bin, 0, 8)) . '/64';
     }
 }

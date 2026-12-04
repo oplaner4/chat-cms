@@ -82,6 +82,20 @@ final class BrowserSessionsTest extends TestCase
         self::assertNull($this->b->current(new ServerRequest('GET', '/')));
     }
 
+    public function test_end_all_for_ends_only_that_persons_sessions(): void
+    {
+        $a1 = $this->requestWith($this->started());
+        $a2 = $this->requestWith($this->started());
+        $bob = $this->requestWith($this->b->start(new Response(), new Identity('github', '43', 'Bob')));
+        $other = $this->requestWith($this->b->start(new Response(), new Identity('oidc', '42', 'Other provider, same id')));
+        self::assertSame(2, $this->b->endAllFor('github:42'));
+        self::assertNull($this->b->current($a1));
+        self::assertNull($this->b->current($a2));
+        self::assertNotNull($this->b->current($bob));
+        self::assertNotNull($this->b->current($other));
+        self::assertSame(0, $this->b->endAllFor('github:42'));
+    }
+
     public function test_end_deletes_record_and_clears_cookie(): void
     {
         $req = $this->requestWith($this->started());

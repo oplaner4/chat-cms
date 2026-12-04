@@ -27,6 +27,20 @@ final class AuthStoreTest extends TestCase
         $this->site->destroy();
     }
 
+    public function test_delete_where_removes_matching_live_records_only(): void
+    {
+        $this->s->put('sessions', 'a', ['u' => 1], 60);
+        $this->s->put('sessions', 'b', ['u' => 2], 60);
+        $this->s->put('sessions', 'c', ['u' => 1], 60);
+        $this->s->put('csrf', 'd', ['u' => 1], 60);
+        self::assertSame(2, $this->s->deleteWhere('sessions', static fn (array $r): bool => $r['u'] === 1));
+        self::assertNull($this->s->get('sessions', 'a'));
+        self::assertNull($this->s->get('sessions', 'c'));
+        self::assertSame(['u' => 2], $this->s->get('sessions', 'b'));
+        self::assertSame(['u' => 1], $this->s->get('csrf', 'd'));
+        self::assertSame(0, $this->s->deleteWhere('sessions', static fn (array $r): bool => $r['u'] === 1));
+    }
+
     public function test_put_get_expire_and_hashed_names(): void
     {
         $p = $this->site->paths;

@@ -163,6 +163,15 @@ final class CliTest extends TestCase
         self::assertSame(2, $this->cms('revoke-user')[0]);
         self::assertSame(2, $this->cms('revoke-user', 'bob')[0]);
         self::assertSame(2, $this->cms('revoke-user', 'github:8', 'extra')[0]);
+        self::assertSame(2, $this->cms('revoke-user', 'github:')[0]);
+        self::assertSame(2, $this->cms('revoke-user', ':8')[0]);
+
+        // The id may contain colons (OIDC subjects): split on the first one.
+        $urn = $families->start('oidc:urn:x:42', 'c_000000000000000000000001', 'http://localhost:8080/mcp');
+        [$code, $out, $err] = $this->cms('revoke-user', 'oidc:urn:x:42');
+        self::assertSame(0, $code, $err);
+        self::assertSame("Revoked 1 token families and 0 sessions for oidc:urn:x:42\n", $out);
+        self::assertNotNull($store->get('oauth_families', $urn)['revoked_at']);
     }
 
     public function test_backup_then_restore_on_an_empty_site(): void

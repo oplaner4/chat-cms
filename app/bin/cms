@@ -72,10 +72,10 @@ if (in_array($command, ['help', '-h', '--help'], true)) {
     fwrite(STDOUT, USAGE);
     exit(0);
 }
-// restore takes the zip and an optional --replace; every other command takes nothing.
+// restore takes the zip and an optional --replace, revoke-user one provider:id; every other command takes nothing.
 $valid = match ($command) {
     'restore' => (count($argv) === 3 || (count($argv) === 4 && $argv[3] === '--replace')) && !str_starts_with($argv[2], '-'),
-    'revoke-user' => count($argv) === 3 && preg_match('/^[a-z][a-z0-9_-]*:[^\s:]+$/D', $argv[2]) === 1,
+    'revoke-user' => count($argv) === 3 && preg_match('/^[a-z][a-z0-9_-]*:\S+$/D', $argv[2]) === 1,
     default => in_array($command, ['init', 'render', 'status', 'check', 'gc', 'backup'], true) && count($argv) === 2,
 };
 if (!$valid) {
@@ -134,10 +134,8 @@ try {
             break;
         case 'revoke-user':
             $auth = AuthApp::boot($app, false);
-            $families = $auth->families->revokeByUser($argv[2]);
-            $sessions = $auth->sessions->endAllFor($argv[2]);
-            $app->audit->append(null, 'user.revoked', ['user' => $argv[2], 'families' => $families, 'sessions' => $sessions]);
-            echo "Revoked $families token families and $sessions sessions for $argv[2]\n";
+            $n = $auth->revokeUser($argv[2]);
+            echo "Revoked {$n['families']} token families and {$n['sessions']} sessions for $argv[2]\n";
             break;
         case 'status':
             echo 'Live release: ' . ($app->live->liveId() ?? 'none') . "\n";

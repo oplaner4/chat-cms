@@ -72,6 +72,16 @@ final class AuthApp
         );
     }
 
+    /**
+     * Ends every token family and browser session of "provider:id".
+     *
+     * @return array{families:int, sessions:int}
+     */
+    public function revokeUser(string $user): array
+    {
+        return (new UserRevocation($this->families, $this->sessions, $this->app->audit))->revoke($user);
+    }
+
     /** The upstream sign-in provider (GitHub, OIDC or dev), built on first use. */
     public function upstream(): UpstreamProvider
     {

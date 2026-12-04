@@ -42,6 +42,11 @@ final class RateLimiterTest extends TestCase
             self::assertSame(0, $r->hit('register', '2001:db8:1:2::ffff', 2, 600));
             self::assertGreaterThan(0, $r->hit('register', '2001:db8:1:2:abcd::9', 2, 600));
             self::assertSame(0, $r->hit('register', '2001:db8:1:3::1', 2, 600));
+            // IPv4-mapped IPv6 is the IPv4 address: separate clients stay separate, the same client is one bucket.
+            self::assertSame(0, $r->hit('mapped', '::ffff:1.2.3.4', 1, 600));
+            self::assertSame(0, $r->hit('mapped', '::ffff:9.9.9.9', 1, 600));
+            self::assertGreaterThan(0, $r->hit('mapped', '1.2.3.4', 1, 600));
+            self::assertGreaterThan(0, $r->hit('mapped', '::ffff:9.9.9.9', 1, 600));
             // IPv4 stays per address.
             self::assertSame(0, $r->hit('register', '1.2.3.4', 1, 600));
             self::assertGreaterThan(0, $r->hit('register', '1.2.3.4', 1, 600));
