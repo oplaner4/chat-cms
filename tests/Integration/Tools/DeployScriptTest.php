@@ -108,6 +108,86 @@ final class DeployScriptTest extends TestCase
         self::assertStringContainsString('src/Obsolete.php', $out);
     }
 
+    public function test_without_a_terminal_and_without_yes_nothing_changes(): void
+    {
+        $this->server();
+        $before = $this->snapshot();
+        [$code, , $err] = $this->deploy([]);
+        self::assertSame(1, $code, $err);
+        self::assertStringContainsString('--yes', $err);
+        self::assertSame($before, $this->snapshot());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function layouts(): array
+    {
+        return ['next-to' => ['next-to'], 'inside' => ['inside'], 'www' => ['www'], 'spaces' => ['spaces']];
+    }
+
+    #[DataProvider('layouts')]
+    public function test_deploy_keeps_server_only_files_and_renders(string $layout): void
+    {
+        $this->server($layout);
+        $app = "$this->home/$this->app";
+        $public = "$this->home/$this->public";
+        $config = (string) file_get_contents("$app/config.php");
+        $before = $this->snapshot();
+        $data = array_filter($before, static fn (string $k): bool => str_contains("/$k", '/data/'), ARRAY_FILTER_USE_KEY);
+        self::assertNotSame([], $data);
+
+        [$code, $out, $err] = $this->deploy([], '--yes');
+        self::assertSame(0, $code, $out . $err);
+
+        self::assertSame($config, file_get_contents("$app/config.php"));
+        $after = $this->snapshot();
+        // The render appends to the audit log and adds release records; the sync never removes or rewrites data/.
+        foreach ($data as $file => $hash) {
+            self::assertArrayHasKey($file, $after, "$file was removed");
+            if (str_contains($file, '/entries/')) {
+                self::assertSame($hash, $after[$file], "$file changed");
+            }
+        }
+        self::assertFileExists("$public/releases/r_0001/index.html");
+        self::assertFileExists("$public/releases/.live");
+        self::assertSame('uploaded', file_get_contents("$public/media/m_000000000001.jpg"));
+        self::assertFileDoesNotExist("$app/src/Obsolete.php");
+        self::assertFileExists("$app/src/NewThing.php");
+        self::assertStringEndsWith("// v2\n", (string) file_get_contents("$public/index.php"));
+        self::assertFileExists("$public/releases/r_0002/index.html", 'rendered into this layout\'s web root');
+        self::assertDirectoryDoesNotExist("$this->home/releases");
+    }
+
+    public function test_not_installed_site_gets_files_but_no_render(): void
+    {
+        $this->server(install: false);
+        [$code, $out, $err] = $this->deploy([], '--yes');
+        self::assertSame(0, $code, $out . $err);
+        self::assertStringContainsString('/setup', $out);
+        self::assertStringContainsString('cms init', $out);
+        self::assertFileExists("$this->home/app/src/NewThing.php");
+        self::assertSame([], glob("$this->home/public_html/releases/r_*") ?: []);
+    }
+
+    public function test_check_failures_are_warnings(): void
+    {
+        $this->server();
+        // A stylesheet source that no longer matches the built site.css: `cms check` reports styles_built as FAIL.
+        file_put_contents("$this->source/app/styles/site.css", "\n/* edited */\n", FILE_APPEND);
+        [$code, $out, $err] = $this->deploy([], '--yes');
+        self::assertSame(0, $code, $out . $err);
+        self::assertStringContainsString('FAIL', $out . $err);
+        self::assertStringContainsString('warning', $err);
+    }
+
+    public function test_unreachable_url_fails_after_deploying(): void
+    {
+        $this->server();
+        [$code, $out, $err] = $this->deploy(['DEPLOY_URL' => 'https://127.0.0.1:9'], '--yes');
+        self::assertSame(1, $code, $out . $err);
+        self::assertStringContainsString('already deployed', $err);
+        self::assertFileExists("$this->home/public_html/releases/r_0002/index.html");
+    }
+
     /**
      * Builds the fake server under HOME (an installed site) and the source folder to deploy.
      * Layouts: next-to (~/app, ~/public_html), inside (~/public_html/app), www (~/app, ~/www), spaces (~/my site/…).

@@ -213,4 +213,43 @@ if $dry_run; then
     echo "Dry run: nothing was changed."
     exit 0
 fi
-fail "not implemented yet"
+
+# Confirm.
+if ! $yes; then
+    [ -t 0 ] || fail "not a terminal: pass --yes to deploy without asking"
+    read -r -p "Deploy to $DEPLOY_TARGET? [y/N] " answer
+    case "$answer" in
+        y | Y) ;;
+        *) echo "Nothing deployed."; exit 0 ;;
+    esac
+fi
+
+# Sync: app/ first, so the new index.php runs against old classes for as short a time as possible.
+rsync_app --delay-updates
+rsync_public --delay-updates
+echo "Files synced."
+
+# Render, on an installed site only.
+status="$(remote "$(cms_cmd status)")" || fail "the files are deployed, but \`cms status\` failed on the server"
+if [ "$(printf '%s\n' "$status" | head -n 1)" = "Live release: none" ]; then
+    cat << EOF
+The site is not installed yet, so nothing was rendered. Install it once:
+  - set 'allow_setup' => true in $DEPLOY_APP/config.php, open {base_url}/setup and press Install, then set it back to false;
+  - or run: $DEPLOY_PHP $DEPLOY_APP/bin/cms init
+EOF
+    exit 0
+fi
+remote "$(cms_cmd render)" ||
+    fail "the files are deployed, but the render failed: the previous release stays live. Fix the cause and run scripts/deploy again"
+
+# Verify. `cms check` tests the command-line PHP as the SSH user, which may differ from the site's: warnings only.
+if ! remote "$(cms_cmd check)"; then
+    warn "\`cms check\` reported a failure above; it runs with the server's command-line PHP, so ask the agent for site_health to check the site itself"
+fi
+if [ -n "$DEPLOY_URL" ]; then
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$DEPLOY_URL/" || true)"
+    [ "$code" = 200 ] ||
+        fail "the files are already deployed and rendered, but $DEPLOY_URL/ answered ${code:-nothing} instead of 200"
+    echo "$DEPLOY_URL/ answers 200."
+fi
+echo "Deployed."
