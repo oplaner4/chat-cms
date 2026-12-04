@@ -41,8 +41,13 @@ $plain = static function (int $status, string $text): void {
 };
 
 try {
-    // Same rule as Paths::fromPublic(), which cannot be loaded before the autoloader.
-    require (is_dir(dirname(__DIR__) . '/app') ? dirname(__DIR__) . '/app' : __DIR__ . '/app') . '/vendor/autoload.php';
+    // Same rule as Paths::fromPublic() / Paths::isApp(), which cannot be loaded before the autoloader.
+    $isApp = static fn (string $dir): bool => is_file("$dir/vendor/autoload.php") && is_file("$dir/src/App.php");
+    $appDir = $isApp(dirname(__DIR__) . '/app') ? dirname(__DIR__) . '/app' : __DIR__ . '/app';
+    if (!$isApp($appDir)) {
+        throw new \RuntimeException('app/ not found');   // no log possible yet: plain 500 below
+    }
+    require $appDir . '/vendor/autoload.php';
     $paths = Paths::fromPublic(__DIR__);
 
     // Apache with mod_php can drop the Authorization header from $_SERVER.
@@ -117,20 +122,28 @@ try {
             }
             flush();
         }
-        try {
-            $app->cleanup()->maybeRun();
-            // A site live before releases/.live existed gets the marker .htaccess needs.
-            $app->live->ensureMarker();
-        } catch (\Throwable $e) {
+        // A failing step is logged to data/logs/cleanup.log and never stops the other.
+        $logStep = static function (string $step, \Throwable $e) use ($paths): void {
             try {
                 $dir = $paths->data . '/logs';
                 if (!is_dir($dir)) {
                     @mkdir($dir, 0775, true);
                 }
-                @file_put_contents($dir . '/cleanup.log', json_encode(['at' => gmdate('c'), 'step' => 'run', 'class' => get_class($e)], JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
+                @file_put_contents($dir . '/cleanup.log', json_encode(['at' => gmdate('c'), 'step' => $step, 'class' => get_class($e)], JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
             } catch (\Throwable) {
                 // logging must never throw
             }
+        };
+        try {
+            // A site live before releases/.live existed gets the marker .htaccess needs.
+            $app->live->ensureMarker();
+        } catch (\Throwable $e) {
+            $logStep('live_marker', $e);
+        }
+        try {
+            $app->cleanup()->maybeRun();
+        } catch (\Throwable $e) {
+            $logStep('run', $e);
         }
     }
 } catch (\Throwable $e) {

@@ -80,6 +80,20 @@ final class CliTest extends TestCase
         self::assertStringContainsString("Code changed: yes\n", $this->cms('status')[1]);
     }
 
+    public function test_init_ignores_allow_setup_and_refuses_when_installed(): void
+    {
+        file_put_contents($this->site->paths->app . '/config.php', "<?php return ['base_url' => 'http://localhost:8080', 'allow_setup' => false];\n");
+        [$code, $out, $err] = $this->cms('init');
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('Installed. Live release: r_0001', $out);
+
+        [$code, $out, $err] = $this->cms('init');
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertSame("Error: Already installed\n", $err);
+        self::assertFileDoesNotExist($this->tmpData . '/releases/r_0002.json');
+    }
+
     public function test_errors_exit_non_zero(): void
     {
         $this->cms('init');

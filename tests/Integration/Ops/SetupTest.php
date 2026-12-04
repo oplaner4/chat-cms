@@ -101,12 +101,21 @@ final class SetupTest extends TestCase
     {
         $p = $this->site->paths;
         $script = dirname(__DIR__, 2) . '/Support/run_setup.php';
+        // Hold the setup lock so both children start, block on it, and then really contend once it is released.
+        mkdir($p->locks(), 0777, true);
+        $lock = fopen($p->locks() . '/setup.lock', 'c');
+        self::assertTrue(flock($lock, LOCK_EX));
         $procs = [];
         $outs = [];
         for ($i = 0; $i < 2; $i++) {
             $procs[] = proc_open([PHP_BINARY, $script, $p->app, $p->data, $p->public], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
             $outs[] = $pipes;
         }
+        usleep(500_000); // both children boot and wait on the lock
+        self::assertFileDoesNotExist($p->data . '/installed');
+        flock($lock, LOCK_UN);
+        fclose($lock);
+
         $results = [];
         foreach ($procs as $i => $proc) {
             $results[] = trim((string) stream_get_contents($outs[$i][1])) . trim((string) stream_get_contents($outs[$i][2]));
@@ -115,6 +124,38 @@ final class SetupTest extends TestCase
         sort($results);
         self::assertSame(['already', 'ok r_0001'], $results);
         self::assertSame(['r_0001.json'], array_map('basename', glob($p->releases() . '/r_*.json') ?: []));
+    }
+
+    public function test_a_failed_first_setup_can_be_retried(): void
+    {
+        $p = $this->site->paths;
+        $layout = (string) file_get_contents($p->templates() . '/layout.html.twig');
+        $this->site->writeTemplate('layout.html.twig', "{% block content %}{{ broken( }}{% endblock %}\n");
+        self::assertSame(500, self::post($this->controller(true))->getStatusCode());
+        self::assertSame('failed', json_decode((string) file_get_contents($p->releases() . '/r_0001.json'), true)['status'] ?? null);
+
+        // Only a failed release: setup is still offered, and works once the template is fixed.
+        $this->site->writeTemplate('layout.html.twig', $layout);
+        $on = $this->controller(true);
+        self::assertSame(200, self::get($on)->getStatusCode());
+        $r = self::post($on);
+        self::assertSame(200, $r->getStatusCode(), (string) $r->getBody());
+        self::assertFileExists($p->data . '/installed');
+        self::assertFileExists($p->public . '/releases/.live');
+    }
+
+    public function test_lock_failure_is_generic_and_logged(): void
+    {
+        // The lock file cannot be opened (a folder is in its way): a generic page, the reason in setup.log.
+        mkdir($this->site->paths->locks() . '/setup.lock', 0777, true);
+        $r = self::post($this->controller(true));
+        self::assertSame(500, $r->getStatusCode());
+        self::assertSame(1, preg_match('/Incident id: ([0-9a-f]{12})/', (string) $r->getBody(), $m));
+        self::assertStringNotContainsString('setup.lock', (string) $r->getBody());
+        $line = json_decode(trim((string) file_get_contents($this->site->paths->data . '/setup.log')), true);
+        self::assertSame($m[1], $line['incident'] ?? null);
+        self::assertSame(\RuntimeException::class, $line['class']);
+        self::assertFileDoesNotExist($this->site->paths->data . '/installed');
     }
 
     public function test_failure_is_generic_and_logged(): void

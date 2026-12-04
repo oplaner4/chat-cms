@@ -32,6 +32,7 @@ final class SmokeTest extends TestCase
 
         // The temp site is laid out like a real one: app/ (with the repo's vendor), data/, public_html/index.php.
         symlink("$repo/app/vendor", "$root/app/vendor");
+        symlink("$repo/app/src", "$root/app/src"); // index.php recognises a chat-cms app/ by vendor/ and src/
         copy("$repo/public_html/index.php", "$root/public_html/index.php");
         symlink("$repo/app/templates-system", "$root/app/templates-system");
         // php -S has no .htaccess: like Apache, it serves uploaded media files itself and sends the rest to index.php.
@@ -363,6 +364,34 @@ final class SmokeTest extends TestCase
         // Installed: /setup is gone and the dynamic routes answer again.
         self::assertSame(404, $this->request('GET', '/setup')['status']);
         self::assertSame(200, $this->request('GET', '/.well-known/oauth-protected-resource/mcp')['status']);
+    }
+
+    public function test_front_controller_finds_only_a_chat_cms_app(): void
+    {
+        $repo = dirname(__DIR__, 2);
+        $www = $this->site->root() . '/lonely/www';
+        mkdir($www, 0777, true);
+        mkdir($this->site->root() . '/lonely/app'); // an unrelated app/ next to the web root
+        copy($this->site->root() . '/public_html/index.php', "$www/index.php");
+        $run = static function () use ($www): string {
+            $env = ['PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin'];
+            $proc = proc_open([PHP_BINARY, "$www/index.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $www, $env);
+            $out = (string) stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            proc_close($proc);
+            return $out;
+        };
+
+        // No chat-cms app/ anywhere: a plain 500.
+        self::assertSame('Server error', $run());
+
+        // A chat-cms app/ inside the web root wins over the unrelated one next to it (and data/ goes inside too).
+        mkdir("$www/app");
+        foreach (['vendor', 'src', 'templates-system', 'templates', 'schema.php'] as $name) {
+            symlink("$repo/app/$name", "$www/app/$name");
+        }
+        file_put_contents("$www/app/config.php", "<?php return ['base_url' => 'http://localhost:8080'];\n");
+        self::assertStringContainsString('This site is not installed yet.', $run());
     }
 
     public function test_server_error_is_generic_and_logged(): void

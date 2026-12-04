@@ -38,14 +38,14 @@ final class SetupController
         } catch (AlreadyInstalled) {
             return $this->notFound(); // another request installed it meanwhile
         } catch (SetupFailed $e) {
-            return $this->failed($e->incident);
-        } catch (\Throwable) {
-            return $this->failed(null);
+            return $this->failed($e->incident);   // already logged
+        } catch (\Throwable $e) {
+            return $this->failed($this->setup->logFailure($e));   // lock trouble, not allowed any more, ...
         }
         return $this->html->page('setup-done.html.twig', [])->withHeader('Cache-Control', 'no-store');
     }
 
-    private function failed(?string $incident): ResponseInterface
+    private function failed(string $incident): ResponseInterface
     {
         return $this->html->page('error.html.twig', [
             'title' => 'Setup failed',

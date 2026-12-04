@@ -6,7 +6,7 @@ declare(strict_types=1);
 // chat-cms command line. Works from any directory.
 // Paths: app/ is the parent of this script's folder. The web root is public_html/ next to app/ or, when there is
 // none, the folder app/ sits in (everything under the web root); data/ sits next to app/. CHATCMS_DATA /
-// CHATCMS_PUBLIC override both (see Paths::fromPublic). Config: app/config.php.
+// CHATCMS_PUBLIC override both (see Paths::fromApp). Config: app/config.php.
 // Errors exit 1 with 'Error: <message>'; CHATCMS_DEBUG=1 adds the stack trace.
 
 use ChatCms\Actor;
@@ -68,7 +68,7 @@ if (!in_array($command, ['init', 'render', 'status', 'gc'], true) || count($argv
     exit(2);
 }
 
-$paths = Paths::fromPublic(is_dir(dirname($appDir) . '/public_html') ? dirname($appDir) . '/public_html' : dirname($appDir));
+$paths = Paths::fromApp($appDir);
 
 try {
     $app = App::boot($paths, Config::fromFile("$appDir/config.php"));

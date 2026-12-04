@@ -58,7 +58,7 @@ final class Setup
                 } catch (AlreadyInstalled $e) {
                     throw $e;
                 } catch (\Throwable $e) {
-                    throw new SetupFailed($this->log($e), $e);
+                    throw new SetupFailed($this->logFailure($e), $e);
                 }
             } finally {
                 flock($h, LOCK_UN);
@@ -73,8 +73,8 @@ final class Setup
         return $this->installed() || $this->app->installer->hasReadyRelease();
     }
 
-    /** One JSON line {at, incident, class, message}; never throws. @return string the incident id */
-    private function log(\Throwable $e): string
+    /** One JSON line {at, incident, class, message} in data/setup.log; never throws. @return string the incident id */
+    public function logFailure(\Throwable $e): string
     {
         $incident = bin2hex(random_bytes(6));
         try {
