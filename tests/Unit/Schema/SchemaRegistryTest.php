@@ -139,4 +139,94 @@ final class SchemaRegistryTest extends TestCase
             'bad block name' => [['types' => [], 'blocks' => ['bad-name' => ['fields' => []]]], 'bad-name'],
         ];
     }
+
+    #[DataProvider('brokenExact')]
+    public function test_broken_schema_messages_are_exact(array $schema, string $message): void
+    {
+        try {
+            SchemaRegistry::fromArray($schema);
+            self::fail('expected SchemaError');
+        } catch (SchemaError $e) {
+            self::assertSame($message, $e->getMessage());
+        }
+    }
+
+    public static function brokenExact(): array
+    {
+        return [
+            'bad type name' => [['types' => ['Bad_Name' => ['kind' => 'singleton']]], "Invalid type name 'Bad_Name'"],
+            'bad block name' => [['blocks' => ['bad-name' => []]], "Invalid block name 'bad-name'"],
+            'missing kind' => [['types' => ['x' => []]], "Type 'x': unknown kind ''"],
+            'unknown format' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => ['type' => 'string', 'format' => 'email']]]]], "type 's', field 'a': unknown format 'email'"],
+            'array without items' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => ['type' => 'array']]]]], "type 's', field 'a': array needs 'items'"],
+            'nested item without items' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => ['type' => 'array', 'items' => ['type' => 'array']]]]]], "type 's', field 'a' items: array needs 'items'"],
+            'nested blocks' => [['types' => [], 'blocks' => ['outer' => ['fields' => ['inner' => ['type' => 'array', 'items' => ['blocks' => ['outer']]]]]]], "block 'outer', field 'inner': block 'outer' cannot be used here (blocks cannot nest)"],
+            'unknown block in block' => [['types' => [], 'blocks' => ['outer' => ['fields' => ['inner' => ['type' => 'array', 'items' => ['blocks' => ['ghost']]]]]]], "block 'outer', field 'inner': unknown block 'ghost'"],
+            'block required undeclared' => [['blocks' => ['b' => ['fields' => [], 'required' => ['x']]]], "block 'b': required field 'x' is not declared"],
+            'type required undeclared' => [['types' => ['s' => ['kind' => 'singleton', 'required' => ['x']]]], "type 's': required field 'x' is not declared"],
+            'object required undeclared' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['o' => ['type' => 'object', 'required' => ['x']]]]]], "type 's', field 'o': required field 'x' is not declared"],
+            'missing field type' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => []]]]], "type 's', field 'a': unknown field type ''"],
+            'unknown item type' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => ['type' => 'array', 'items' => ['type' => 'html']]]]]], "type 's', field 'a' items: unknown field type 'html'"],
+            'block name checked before type' => [['types' => ['media' => ['kind' => 'page']], 'blocks' => ['Bad' => []]], "Invalid block name 'Bad'"],
+            'collection before write_role' => [['types' => ['p' => ['kind' => 'collection', 'write_role' => 'nope']]], "Type 'p': kind 'collection' is not supported in this version"],
+            'write_role before slug' => [['types' => ['p' => ['kind' => 'page', 'write_role' => 'nope', 'fields' => ['slug' => ['type' => 'string']]]]], "Type 'p': unknown write_role 'nope'"],
+        ];
+    }
+
+    public function test_every_field_option_maps_to_json_schema(): void
+    {
+        $r = SchemaRegistry::fromArray(['types' => ['p' => ['kind' => 'page', 'write_role' => 'publisher', 'fields' => [
+            's' => ['type' => 'string', 'maxLength' => 5, 'pattern' => '^a', 'enum' => ['a', 'ab'], 'format' => 'url', 'ignored' => 1],
+            'path' => ['type' => 'string', 'format' => 'path'],
+            'n' => ['type' => 'number', 'maxLength' => 3],
+            'i' => ['type' => 'integer'],
+            'b' => ['type' => 'boolean'],
+            'm' => ['type' => 'media'],
+            'md' => ['type' => 'markdown'],
+            'o' => ['type' => 'object', 'fields' => ['x' => ['type' => 'media'], 'y' => ['type' => 'markdown']], 'required' => ['x']],
+            'list' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 3, 'items' => ['type' => 'media']],
+            'nested' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'markdown']]],
+            'blocks' => ['type' => 'array', 'maxItems' => 2, 'items' => ['blocks' => ['a', 'b']]],
+        ], 'required' => ['s', 's']]], 'blocks' => [
+            'a' => ['fields' => ['img' => ['type' => 'media'], 'body' => ['type' => 'markdown']], 'required' => ['type', 'img']],
+            'b' => ['fields' => ['o' => ['type' => 'object', 'fields' => ['m' => ['type' => 'media'], 'm2' => ['type' => 'media']]]]],
+        ]]);
+        $t = $r->type('p');
+        self::assertSame('p.html.twig', $t->template);
+        self::assertSame(Role::Publisher, $t->writeRole);
+        self::assertSame(['/m', '/o/x', '/list/*', '/blocks/*/img', '/blocks/*/o/m', '/blocks/*/o/m2'], $t->mediaPaths);
+        self::assertSame(['/md', '/o/y', '/nested/*/*', '/blocks/*/body'], $t->markdownPaths);
+        $blockA = ['type' => 'object', 'properties' => ['type' => ['const' => 'a'], 'img' => ['type' => 'string', 'pattern' => '^m_[0-9a-f]{12}$'], 'body' => ['type' => 'string', 'maxLength' => 50000]], 'required' => ['type', 'img'], 'additionalProperties' => false];
+        $mediaStr = ['type' => 'string', 'pattern' => '^m_[0-9a-f]{12}$'];
+        $blockB = ['type' => 'object', 'properties' => ['type' => ['const' => 'b'], 'o' => ['type' => 'object', 'properties' => ['m' => $mediaStr, 'm2' => $mediaStr], 'required' => [], 'additionalProperties' => false]], 'required' => ['type'], 'additionalProperties' => false];
+        self::assertSame([
+            '$schema' => 'https://json-schema.org/draft/2020-12/schema',
+            'type' => 'object',
+            'properties' => [
+                'slug' => ['type' => 'string'],
+                's' => ['type' => 'string', 'maxLength' => 5, 'pattern' => '^a', 'enum' => ['a', 'ab'], 'format' => 'url'],
+                'path' => ['type' => 'string', 'format' => 'path'],
+                'n' => ['type' => 'number'],
+                'i' => ['type' => 'integer'],
+                'b' => ['type' => 'boolean'],
+                'm' => $mediaStr,
+                'md' => ['type' => 'string', 'maxLength' => 50000],
+                'o' => ['type' => 'object', 'properties' => ['x' => $mediaStr, 'y' => ['type' => 'string', 'maxLength' => 50000]], 'required' => ['x'], 'additionalProperties' => false],
+                'list' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 3, 'items' => $mediaStr],
+                'nested' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'string', 'maxLength' => 50000]]],
+                'blocks' => ['type' => 'array', 'maxItems' => 2, 'items' => ['oneOf' => [$blockA, $blockB]]],
+            ],
+            'required' => ['slug', 's'],
+            'additionalProperties' => false,
+        ], $t->jsonSchema);
+        self::assertSame(['a' => $blockA, 'b' => $blockB], $r->describe()['blocks']);
+    }
+
+    public function test_singleton_keeps_required_and_has_no_template(): void
+    {
+        $t = SchemaRegistry::fromArray(['types' => ['s' => ['kind' => 'singleton', 'template' => 'x.twig', 'fields' => ['a' => ['type' => 'string']], 'required' => ['a', 'a']]]])->type('s');
+        self::assertNull($t->template);
+        self::assertSame(['a', 'a'], $t->jsonSchema['required']);
+        self::assertSame([], $t->mediaPaths);
+    }
 }

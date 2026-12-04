@@ -132,4 +132,40 @@ final class ContentValidatorTest extends TestCase
             'fields' => ['meta' => ['type' => 'object', 'fields' => ['a' => ['type' => 'string']]]], 'required' => ['meta']]]]);
         self::assertSame([], (new ContentValidator($r))->validate('settings', ['meta' => []], fn () => true));
     }
+
+    public function test_keyword_messages(): void
+    {
+        $r = SchemaRegistry::fromArray(['types' => ['s' => ['kind' => 'singleton', 'fields' => [
+            'e' => ['type' => 'string', 'enum' => ['a', 'b']],
+            'p' => ['type' => 'string', 'pattern' => '^x'],
+            'i' => ['type' => 'integer'],
+            'o' => ['type' => 'object', 'fields' => []],
+            'l' => ['type' => 'array', 'minItems' => 2, 'maxItems' => 3, 'items' => ['type' => 'boolean']],
+            'm' => ['type' => 'media'],
+        ]]]]);
+        $v = fn (array $d) => array_map(fn (FieldError $e) => "$e->path: $e->message", (new ContentValidator($r))->validate('s', $d, fn () => true));
+        self::assertSame([
+            '/e: must be one of: a, b',
+            '/i: must be an integer',
+            '/l: must have at least 2 items',
+            '/m: has an invalid format',
+            '/o: must be an object',
+            '/p: has an invalid format',
+        ], $v(['e' => 'c', 'p' => 'y', 'i' => 1.5, 'o' => 'x', 'l' => [true], 'm' => 'bad']));
+        self::assertSame(['/l: must have at most 3 items', '/l/1: must be a boolean'], $v(['l' => [true, 1, false, true]]));
+    }
+
+    public function test_errors_inside_matching_block_only(): void
+    {
+        self::assertSame(
+            ['/blocks/0/extra: is not allowed', '/blocks/0/title: must be a string', '/blocks/1/body: is required'],
+            $this->v($this->page([['type' => 'hero', 'title' => 1, 'extra' => 1], ['type' => 'text']])),
+        );
+    }
+
+    public function test_non_object_block_reports_missing_type(): void
+    {
+        self::assertSame(['/blocks/0: missing type; allowed: hero, text, cta'], $this->v($this->page(['x'])));
+        self::assertSame(['/blocks/0: missing type; allowed: hero, text, cta'], $this->v($this->page([['type' => 5]])));
+    }
 }

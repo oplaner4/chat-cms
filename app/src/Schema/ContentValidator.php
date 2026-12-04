@@ -123,54 +123,73 @@ final class ContentValidator
     private function flatten(ValidationError $error, object $root, mixed $rootData): array
     {
         $path = self::pointer($error->data()->fullPath());
-        $keyword = $error->keyword();
-
-        if ($keyword === 'oneOf') {
+        if ($error->keyword() === 'oneOf') {
             return $this->oneOf($error, $root, $rootData, $path);
         }
         $subs = $error->subErrors();
         if ($subs !== []) {
-            $out = [];
-            foreach ($subs as $sub) {
-                array_push($out, ...$this->flatten($sub, $root, $rootData));
-            }
-            return $out;
+            return $this->flattenAll($subs, $root, $rootData);
         }
+        return self::leaf($error, $root, $path);
+    }
 
+    /**
+     * @param list<ValidationError> $errors
+     * @return list<FieldError>
+     */
+    private function flattenAll(array $errors, object $root, mixed $rootData): array
+    {
+        $out = [];
+        foreach ($errors as $sub) {
+            array_push($out, ...$this->flatten($sub, $root, $rootData));
+        }
+        return $out;
+    }
+
+    /** @return list<FieldError> an error without sub-errors, as field errors */
+    private static function leaf(ValidationError $error, object $root, string $path): array
+    {
         $args = $error->args();
         $schema = self::navigate($root, $error->schema()->info()->path() ?? []);
-        switch ($keyword) {
-            case 'required':
-                return array_map(
-                    static fn ($name) => new FieldError("$path/$name", 'is required'),
-                    (array) ($args['missing'] ?? []),
-                );
-            case 'additionalProperties':
-                return array_map(
-                    static fn ($name) => new FieldError("$path/$name", 'is not allowed'),
-                    (array) ($args['properties'] ?? []),
-                );
-            case 'type':
-                $types = (array) ($schema->type ?? $args['expected'] ?? []);
-                $names = array_map(static fn ($t) => (in_array($t, ['array', 'object', 'integer'], true) ? 'an ' : 'a ') . $t, $types);
-                return [new FieldError($path, 'must be ' . implode(' or ', $names))];
-            case 'maxLength':
-                return [new FieldError($path, "must be at most {$args['max']} characters")];
-            case 'minLength':
-                return [new FieldError($path, "must be at least {$args['min']} characters")];
-            case 'minItems':
-                return [new FieldError($path, "must have at least {$args['min']} items")];
-            case 'maxItems':
-                return [new FieldError($path, "must have at most {$args['max']} items")];
-            case 'enum':
-                return [new FieldError($path, 'must be one of: ' . implode(', ', array_map(self::show(...), (array) ($schema->enum ?? []))))];
-            case 'const':
-                return [new FieldError($path, 'must be one of: ' . self::show($schema->const ?? null))];
-            case 'pattern':
-                return [new FieldError($path, 'has an invalid format')];
-            default:
-                return [new FieldError($path, $error->message())];
-        }
+        return match ($error->keyword()) {
+            'required' => array_map(
+                static fn ($name) => new FieldError("$path/$name", 'is required'),
+                (array) ($args['missing'] ?? []),
+            ),
+            'additionalProperties' => array_map(
+                static fn ($name) => new FieldError("$path/$name", 'is not allowed'),
+                (array) ($args['properties'] ?? []),
+            ),
+            default => [new FieldError($path, self::message($error->keyword(), $args, $schema) ?? $error->message())],
+        };
+    }
+
+    /**
+     * Our wording for a single-value keyword; null keeps the validator's own message.
+     *
+     * @param array<string, mixed> $args
+     */
+    private static function message(string $keyword, array $args, mixed $schema): ?string
+    {
+        return match ($keyword) {
+            'type' => self::typeMessage($schema, $args),
+            'maxLength' => "must be at most {$args['max']} characters",
+            'minLength' => "must be at least {$args['min']} characters",
+            'minItems' => "must have at least {$args['min']} items",
+            'maxItems' => "must have at most {$args['max']} items",
+            'enum' => 'must be one of: ' . implode(', ', array_map(self::show(...), (array) ($schema->enum ?? []))),
+            'const' => 'must be one of: ' . self::show($schema->const ?? null),
+            'pattern' => 'has an invalid format',
+            default => null,
+        };
+    }
+
+    /** @param array<string, mixed> $args */
+    private static function typeMessage(mixed $schema, array $args): string
+    {
+        $types = (array) ($schema->type ?? $args['expected'] ?? []);
+        $names = array_map(static fn ($t) => (in_array($t, ['array', 'object', 'integer'], true) ? 'an ' : 'a ') . $t, $types);
+        return 'must be ' . implode(' or ', $names);
     }
 
     /** @return list<FieldError> */
@@ -179,13 +198,47 @@ final class ContentValidator
         $schemaPath = $error->schema()->info()->path() ?? [];
         $node = self::navigate($root, $schemaPath);
         $branches = is_object($node) ? ($node->oneOf ?? []) : [];
-        $allowed = [];
-        $match = null;
-        $data = $rootData;
-        foreach ($error->data()->fullPath() as $seg) {
+        $given = self::blockType(self::dataAt($rootData, $error->data()->fullPath()));
+        [$allowed, $match] = self::branchTypes($branches, $given);
+        if ($match === null) {
+            $label = $given === null ? 'missing type' : "unknown block type '$given'";
+            return [new FieldError($path, "$label; allowed: " . implode(', ', $allowed))];
+        }
+        $prefix = [...$schemaPath, 'oneOf', $match];
+        $out = $this->flattenAll($error->subErrors(), $root, $rootData);
+        // keep only the errors produced by the matching branch
+        $keep = [];
+        foreach ($error->subErrors() as $sub) {
+            if (self::startsWith($sub->schema()->info()->path() ?? [], $prefix)) {
+                array_push($keep, ...$this->flatten($sub, $root, $rootData));
+            }
+        }
+        return $keep !== [] ? $keep : $out;
+    }
+
+    /** @param list<string|int> $fullPath */
+    private static function dataAt(mixed $data, array $fullPath): mixed
+    {
+        foreach ($fullPath as $seg) {
             $data = is_array($data) ? ($data[$seg] ?? null) : ($data->$seg ?? null);
         }
-        $given = is_object($data) && isset($data->type) && is_string($data->type) ? $data->type : null;
+        return $data;
+    }
+
+    private static function blockType(mixed $data): ?string
+    {
+        return is_object($data) && isset($data->type) && is_string($data->type) ? $data->type : null;
+    }
+
+    /**
+     * The block types the oneOf branches allow, and the index of the branch for $given (the last one wins).
+     *
+     * @return array{0: list<string>, 1: int|string|null}
+     */
+    private static function branchTypes(mixed $branches, ?string $given): array
+    {
+        $allowed = [];
+        $match = null;
         foreach ($branches as $i => $branch) {
             $const = $branch->properties->type->const ?? null;
             if (is_string($const)) {
@@ -195,25 +248,7 @@ final class ContentValidator
                 }
             }
         }
-        if ($match === null) {
-            $label = $given === null ? 'missing type' : "unknown block type '$given'";
-            return [new FieldError($path, "$label; allowed: " . implode(', ', $allowed))];
-        }
-        $prefix = [...$schemaPath, 'oneOf', $match];
-        $out = [];
-        foreach ($error->subErrors() as $sub) {
-            foreach ($this->flatten($sub, $root, $rootData) as $e) {
-                $out[] = $e;
-            }
-        }
-        // keep only the errors produced by the matching branch
-        $keep = [];
-        foreach ($error->subErrors() as $sub) {
-            if (self::startsWith($sub->schema()->info()->path() ?? [], $prefix)) {
-                array_push($keep, ...$this->flatten($sub, $root, $rootData));
-            }
-        }
-        return $keep !== [] ? $keep : $out;
+        return [$allowed, $match];
     }
 
     /** @param list<FieldError> $errors */

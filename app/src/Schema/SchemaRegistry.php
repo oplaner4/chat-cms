@@ -35,11 +35,33 @@ final class SchemaRegistry
     /** @param array<string, mixed> $schema */
     public static function fromArray(array $schema): self
     {
-        $blocks = [];
         $blockSpecs = $schema['blocks'] ?? [];
+        $blocks = self::blocks($blockSpecs);
+
+        $types = [];
+        foreach ($schema['types'] ?? [] as $name => $spec) {
+            $name = self::name((string) $name, 'type');
+            $types[$name] = self::typeDef($name, $spec, $blockSpecs, $blocks);
+        }
+
+        $types['media'] = self::mediaType();
+        $out = [];
+        foreach ($blocks as $n => $b) {
+            $out[$n] = $b['schema'];
+        }
+        return new self($types, $out);
+    }
+
+    /**
+     * @param array<string, mixed> $blockSpecs
+     * @return array<string, array{schema: array<string, mixed>, media: list<string>, md: list<string>}>
+     */
+    private static function blocks(array $blockSpecs): array
+    {
         foreach (array_keys($blockSpecs) as $name) {
             self::name((string) $name, 'block');
         }
+        $blocks = [];
         foreach (array_keys($blockSpecs) as $name) {
             $name = (string) $name;
             $spec = $blockSpecs[$name];
@@ -51,56 +73,62 @@ final class SchemaRegistry
             );
             $blocks[$name] = ['schema' => $obj, 'media' => $fields['media'], 'md' => $fields['md']];
         }
+        return $blocks;
+    }
 
-        $blockSchemas = $blocks;
-
-        $types = [];
-        foreach ($schema['types'] ?? [] as $name => $spec) {
-            $name = self::name((string) $name, 'type');
-            if ($name === 'media') {
-                throw new SchemaError("Type 'media' is a built-in type and cannot be declared");
-            }
-            $kind = (string) ($spec['kind'] ?? '');
-            if ($kind === 'collection') {
-                throw new SchemaError("Type '$name': kind 'collection' is not supported in this version");
-            }
-            $kindEnum = in_array($kind, ['page', 'singleton'], true) ? Kind::from($kind) : null;
-            if ($kindEnum === null) {
-                throw new SchemaError("Type '$name': unknown kind '$kind'");
-            }
-            $role = Role::Editor;
-            if (isset($spec['write_role'])) {
-                $role = Role::tryFrom((string) $spec['write_role'])
-                    ?? throw new SchemaError("Type '$name': unknown write_role '{$spec['write_role']}'");
-            }
-            $specFields = $spec['fields'] ?? [];
-            $required = $spec['required'] ?? [];
-            if ($kindEnum === Kind::Page) {
-                if (array_key_exists('slug', $specFields)) {
-                    throw new SchemaError("Type '$name': 'slug' is added automatically; do not declare it");
-                }
-                $specFields = ['slug' => ['type' => 'string']] + $specFields;
-                $required = array_values(array_unique(['slug', ...$required]));
-            }
-            $f = self::fields($specFields, "type '$name'", $blockSpecs, $blockSchemas);
-            $json = ['$schema' => self::DRAFT] + self::object($f['properties'], $required, "type '$name'");
-            $types[$name] = new TypeDef(
-                $name,
-                $kindEnum,
-                $role,
-                $kindEnum === Kind::Page ? (string) ($spec['template'] ?? "$name.html.twig") : null,
-                $json,
-                array_values(array_unique($f['media'])),
-                array_values(array_unique($f['md'])),
-            );
+    /**
+     * @param array<string, mixed> $spec
+     * @param array<string, mixed> $blockSpecs
+     * @param array<string, array{schema: array, media: list<string>, md: list<string>}> $blockSchemas
+     */
+    private static function typeDef(string $name, mixed $spec, array $blockSpecs, array $blockSchemas): TypeDef
+    {
+        if ($name === 'media') {
+            throw new SchemaError("Type 'media' is a built-in type and cannot be declared");
         }
-
-        $types['media'] = self::mediaType();
-        $out = [];
-        foreach ($blocks as $n => $b) {
-            $out[$n] = $b['schema'];
+        $kind = self::kind($name, (string) ($spec['kind'] ?? ''));
+        $role = self::writeRole($name, $spec);
+        $specFields = $spec['fields'] ?? [];
+        $required = $spec['required'] ?? [];
+        if ($kind === Kind::Page) {
+            if (array_key_exists('slug', $specFields)) {
+                throw new SchemaError("Type '$name': 'slug' is added automatically; do not declare it");
+            }
+            $specFields = ['slug' => ['type' => 'string']] + $specFields;
+            $required = array_values(array_unique(['slug', ...$required]));
         }
-        return new self($types, $out);
+        $f = self::fields($specFields, "type '$name'", $blockSpecs, $blockSchemas);
+        $json = ['$schema' => self::DRAFT] + self::object($f['properties'], $required, "type '$name'");
+        return new TypeDef(
+            $name,
+            $kind,
+            $role,
+            $kind === Kind::Page ? (string) ($spec['template'] ?? "$name.html.twig") : null,
+            $json,
+            array_values(array_unique($f['media'])),
+            array_values(array_unique($f['md'])),
+        );
+    }
+
+    private static function kind(string $name, string $kind): Kind
+    {
+        if ($kind === 'collection') {
+            throw new SchemaError("Type '$name': kind 'collection' is not supported in this version");
+        }
+        if (!in_array($kind, ['page', 'singleton'], true)) {
+            throw new SchemaError("Type '$name': unknown kind '$kind'");
+        }
+        return Kind::from($kind);
+    }
+
+    /** @param array<string, mixed> $spec */
+    private static function writeRole(string $name, mixed $spec): Role
+    {
+        if (!isset($spec['write_role'])) {
+            return Role::Editor;
+        }
+        return Role::tryFrom((string) $spec['write_role'])
+            ?? throw new SchemaError("Type '$name': unknown write_role '{$spec['write_role']}'");
     }
 
     public function type(string $name): TypeDef
@@ -208,73 +236,111 @@ final class SchemaRegistry
     private static function field(array $spec, string $where, string $path, array $blockSpecs, array $blockSchemas): array
     {
         $type = (string) ($spec['type'] ?? '');
-        $none = ['media' => [], 'md' => []];
-        switch ($type) {
-            case 'string':
-                $s = ['type' => 'string'];
-                foreach (['maxLength', 'pattern', 'enum'] as $k) {
-                    if (isset($spec[$k])) {
-                        $s[$k] = $spec[$k];
-                    }
-                }
-                if (isset($spec['format'])) {
-                    if (!in_array($spec['format'], ['url', 'path'], true)) {
-                        throw new SchemaError("$where: unknown format '{$spec['format']}'");
-                    }
-                    $s['format'] = $spec['format'];
-                }
-                return ['schema' => $s] + $none;
-            case 'number':
-            case 'integer':
-            case 'boolean':
-                return ['schema' => ['type' => $type]] + $none;
-            case 'media':
-                return ['schema' => ['type' => 'string', 'pattern' => self::MEDIA_PATTERN], 'media' => [$path], 'md' => []];
-            case 'markdown':
-                return ['schema' => ['type' => 'string', 'maxLength' => 50000], 'media' => [], 'md' => [$path]];
-            case 'object':
-                $f = self::fields($spec['fields'] ?? [], $where, $blockSpecs, $blockSchemas, $path);
-                return ['schema' => self::object($f['properties'], $spec['required'] ?? [], $where), 'media' => $f['media'], 'md' => $f['md']];
-            case 'array':
-                $items = $spec['items'] ?? null;
-                if (!is_array($items)) {
-                    throw new SchemaError("$where: array needs 'items'");
-                }
-                $s = ['type' => 'array'];
-                foreach (['minItems', 'maxItems'] as $k) {
-                    if (isset($spec[$k])) {
-                        $s[$k] = $spec[$k];
-                    }
-                }
-                $media = [];
-                $md = [];
-                if (isset($items['blocks'])) {
-                    $one = [];
-                    foreach ($items['blocks'] as $b) {
-                        if (!isset($blockSpecs[$b])) {
-                            throw new SchemaError("$where: unknown block '$b'");
-                        }
-                        if (!isset($blockSchemas[$b])) {
-                            throw new SchemaError("$where: block '$b' cannot be used here (blocks cannot nest)");
-                        }
-                        $one[] = $blockSchemas[$b]['schema'];
-                        foreach ($blockSchemas[$b]['media'] as $p) {
-                            $media[] = $path . '/*' . $p;
-                        }
-                        foreach ($blockSchemas[$b]['md'] as $p) {
-                            $md[] = $path . '/*' . $p;
-                        }
-                    }
-                    $s['items'] = ['oneOf' => $one];
-                } else {
-                    $r = self::field($items, "$where items", $path . '/*', $blockSpecs, $blockSchemas);
-                    $s['items'] = $r['schema'];
-                    $media = $r['media'];
-                    $md = $r['md'];
-                }
-                return ['schema' => $s, 'media' => $media, 'md' => $md];
-            default:
-                throw new SchemaError("$where: unknown field type '$type'");
+        return match ($type) {
+            'string' => ['schema' => self::stringSchema($spec, $where), 'media' => [], 'md' => []],
+            'number', 'integer', 'boolean' => ['schema' => ['type' => $type], 'media' => [], 'md' => []],
+            'media' => ['schema' => ['type' => 'string', 'pattern' => self::MEDIA_PATTERN], 'media' => [$path], 'md' => []],
+            'markdown' => ['schema' => ['type' => 'string', 'maxLength' => 50000], 'media' => [], 'md' => [$path]],
+            'object' => self::objectField($spec, $where, $path, $blockSpecs, $blockSchemas),
+            'array' => self::arrayField($spec, $where, $path, $blockSpecs, $blockSchemas),
+            default => throw new SchemaError("$where: unknown field type '$type'"),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $spec
+     * @return array<string, mixed>
+     */
+    private static function stringSchema(array $spec, string $where): array
+    {
+        $s = ['type' => 'string'] + self::pick($spec, ['maxLength', 'pattern', 'enum']);
+        if (isset($spec['format'])) {
+            if (!in_array($spec['format'], ['url', 'path'], true)) {
+                throw new SchemaError("$where: unknown format '{$spec['format']}'");
+            }
+            $s['format'] = $spec['format'];
         }
+        return $s;
+    }
+
+    /**
+     * The keys of $spec that are set, in the order of $keys.
+     *
+     * @param array<string, mixed> $spec
+     * @param list<string> $keys
+     * @return array<string, mixed>
+     */
+    private static function pick(array $spec, array $keys): array
+    {
+        $out = [];
+        foreach ($keys as $k) {
+            if (isset($spec[$k])) {
+                $out[$k] = $spec[$k];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $spec
+     * @param array<string, mixed> $blockSpecs
+     * @param array<string, array{schema: array, media: list<string>, md: list<string>}> $blockSchemas
+     * @return array{schema: array<string, mixed>, media: list<string>, md: list<string>}
+     */
+    private static function objectField(array $spec, string $where, string $path, array $blockSpecs, array $blockSchemas): array
+    {
+        $f = self::fields($spec['fields'] ?? [], $where, $blockSpecs, $blockSchemas, $path);
+        return ['schema' => self::object($f['properties'], $spec['required'] ?? [], $where), 'media' => $f['media'], 'md' => $f['md']];
+    }
+
+    /**
+     * @param array<string, mixed> $spec
+     * @param array<string, mixed> $blockSpecs
+     * @param array<string, array{schema: array, media: list<string>, md: list<string>}> $blockSchemas
+     * @return array{schema: array<string, mixed>, media: list<string>, md: list<string>}
+     */
+    private static function arrayField(array $spec, string $where, string $path, array $blockSpecs, array $blockSchemas): array
+    {
+        $items = $spec['items'] ?? null;
+        if (!is_array($items)) {
+            throw new SchemaError("$where: array needs 'items'");
+        }
+        $s = ['type' => 'array'] + self::pick($spec, ['minItems', 'maxItems']);
+        $r = isset($items['blocks'])
+            ? self::blockItems($items['blocks'], $where, $path, $blockSpecs, $blockSchemas)
+            : self::field($items, "$where items", $path . '/*', $blockSpecs, $blockSchemas);
+        $s['items'] = $r['schema'];
+        return ['schema' => $s, 'media' => $r['media'], 'md' => $r['md']];
+    }
+
+    /**
+     * Items of an array that holds blocks: a oneOf over the named block schemas.
+     *
+     * @param list<string> $names
+     * @param array<string, mixed> $blockSpecs
+     * @param array<string, array{schema: array, media: list<string>, md: list<string>}> $blockSchemas
+     * @return array{schema: array<string, mixed>, media: list<string>, md: list<string>}
+     */
+    private static function blockItems(mixed $names, string $where, string $path, array $blockSpecs, array $blockSchemas): array
+    {
+        $one = [];
+        $media = [];
+        $md = [];
+        foreach ($names as $b) {
+            if (!isset($blockSpecs[$b])) {
+                throw new SchemaError("$where: unknown block '$b'");
+            }
+            if (!isset($blockSchemas[$b])) {
+                throw new SchemaError("$where: block '$b' cannot be used here (blocks cannot nest)");
+            }
+            $one[] = $blockSchemas[$b]['schema'];
+            foreach ($blockSchemas[$b]['media'] as $p) {
+                $media[] = $path . '/*' . $p;
+            }
+            foreach ($blockSchemas[$b]['md'] as $p) {
+                $md[] = $path . '/*' . $p;
+            }
+        }
+        return ['schema' => ['oneOf' => $one], 'media' => $media, 'md' => $md];
     }
 }
