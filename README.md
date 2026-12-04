@@ -110,17 +110,3 @@ clean-up after 7 days.
 
 **`exif` recommended.** With PHP's `exif` extension, photos are turned the right way up from their camera orientation;
 without it they are kept as stored and the upload reports `orientation_not_checked`.
-
-## Commit messages
-
-Commits follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): description`, for example `feat(mcp): add rollback tool` or `fix: reject foreign hosts with 421`.
-Allowed types: `feat`, `fix`, `build`, `chore`, `ci`, `docs`, `perf`, `refactor`, `revert`, `style`, `test`; lower case, no trailing punctuation. The rules live in `conventional-commits.json`.
-
-Enable the local check once per clone (it runs inside the Docker dev container):
-
-```bash
-docker compose run --rm dev composer install
-docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled
-```
-
-Commits made before the rules were added are not checked.

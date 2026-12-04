@@ -7,6 +7,9 @@ description: Use when writing, amending or fixing a git commit message in this r
 
 Every new commit must pass `ramsey/conventional-commits` with the rules in `conventional-commits.json`. The `commit-msg` hook enforces it, but it only prints "Validation failed" — validate the message yourself first so you see the reason.
 
+If `.git/hooks/commit-msg` does not exist, enable the check once per clone:
+`docker compose run --rm dev composer install && docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`.
+
 ## Format
 
 ```
