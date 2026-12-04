@@ -1,0 +1,257 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Media;
+
+use ChatCms\Actor;
+use ChatCms\Clock;
+use ChatCms\Draft\DraftService;
+use ChatCms\Error\Conflict;
+use ChatCms\Error\InvalidId;
+use ChatCms\Error\MediaRejected;
+use ChatCms\Error\NotFound;
+use ChatCms\Error\ValidationFailed;
+use ChatCms\Ids;
+use ChatCms\Paths;
+use ChatCms\Store\AuditLog;
+use ChatCms\Store\EntryStore;
+use ChatCms\Store\EntryVersion;
+use ChatCms\Store\ManifestStore;
+use ChatCms\Store\WriteLock;
+
+/**
+ * The media library: files live in public_html/media/<id>/, their entries (built-in type `media`)
+ * in the shared draft. URLs returned here are site-relative (/media/...).
+ */
+final class MediaLibrary
+{
+    private const TYPE = 'media';
+
+    public function __construct(
+        private Paths $p,
+        private MediaProcessor $proc,
+        private DraftService $draft,
+        private ManifestStore $m,
+        private EntryStore $e,
+        private MediaReferences $refs,
+        private WriteLock $lock,
+        private AuditLog $audit,
+        private Clock $clock,
+    ) {
+    }
+
+    /**
+     * Processes the bytes into a fresh staging folder, then under the write lock: dedupes by sha256,
+     * else moves the folder to media/<id> and puts the entry into the draft.
+     * @throws MediaRejected|ValidationFailed
+     */
+    public function add(Actor $a, string $bytes, string $alt, ?string $caption = null, string $source = 'upload'): AddResult
+    {
+        $alt = trim($alt);
+        $caption = $caption === null || trim($caption) === '' ? null : trim($caption);
+        $staging = $this->p->mediaStaging() . '/' . bin2hex(random_bytes(8));
+        if (!@mkdir($staging, 0775, true) && !is_dir($staging)) {
+            throw new \RuntimeException('Cannot create a media staging folder');
+        }
+        try {
+            $pm = $this->proc->process($bytes, $staging);
+            $errors = DraftService::mediaTextErrors($pm->mime, $alt, $caption);
+            if ($errors !== []) {
+                throw new ValidationFailed($errors);
+            }
+            return $this->lock->run(function () use ($a, $pm, $alt, $caption, $source, $staging): AddResult {
+                $dup = $this->findDuplicate($pm->sha256);
+                if ($dup !== null) {
+                    if (!$this->draft->mediaExists($dup->id)) {
+                        $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, ['source' => $source]);
+                    }
+                    return new AddResult($dup->id, true, $pm->warnings);
+                }
+                $id = $this->newId();
+                $target = $this->p->media() . "/$id";
+                if (!@rename($staging, $target)) {
+                    throw new \RuntimeException('Cannot move the staged media into place');
+                }
+                try {
+                    $this->draft->putMedia($a, $id, self::entryData($id, $pm, $alt, $caption), null, 'media.add', true, ['source' => $source]);
+                } catch (\Throwable $t) {
+                    self::removeTree($target);   // never referenced: nothing can point at a fresh id yet
+                    throw $t;
+                }
+                return new AddResult($id, false, $pm->warnings);
+            });
+        } finally {
+            if (is_dir($staging)) {
+                self::removeTree($staging);
+            }
+        }
+    }
+
+    /**
+     * @return list<array{id:string, url:string, mime:string, width:?int, height:?int, bytes:int, alt:string, caption:?string, version:int, at:string}>
+     *         media in the draft, most recently changed first
+     */
+    public function list(int $limit = 100, int $offset = 0): array
+    {
+        $draft = $this->m->draft();
+        $rows = [];
+        foreach ($draft->entries as $key => $v) {
+            [$type, $id] = explode('/', (string) $key, 2) + [1 => ''];
+            if ($type !== self::TYPE || !self::isMediaId($id)) {
+                continue;
+            }
+            $rows[] = [$draft->changedAt[(string) $key] ?? 0, $id, (int) $v];
+        }
+        usort($rows, static fn (array $x, array $y): int => [$y[0], $x[1]] <=> [$x[0], $y[1]]);
+        $out = [];
+        foreach (array_slice($rows, max(0, $offset), max(0, $limit)) as [, $id, $v]) {
+            $entry = $this->e->get(self::TYPE, $id, $v);
+            if ($entry !== null) {
+                $out[] = self::summary($entry);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @return array{id:string, url:string, mime:string, width:?int, height:?int, bytes:int, alt:string, caption:?string, version:int, at:string,
+     *               variants:array<int,string>, used_in_draft:list<string>, used_live:list<string>}
+     * @throws NotFound|InvalidId
+     */
+    public function get(string $id): array
+    {
+        Ids::mediaId($id);
+        $entry = $this->draft->get(self::TYPE, $id);
+        $variants = [];
+        foreach ((array) ($entry->data['variants'] ?? []) as $w => $file) {
+            $variants[(int) $w] = '/media/' . $file;
+        }
+        ksort($variants);
+        return self::summary($entry) + [
+            'variants' => $variants,
+            'used_in_draft' => $this->refs->inDraft($id),
+            'used_live' => $this->refs->inLive($id),
+        ];
+    }
+
+    /**
+     * Changes alt text and/or caption. null keeps the current value; an empty caption removes it.
+     * @throws Conflict|ValidationFailed|NotFound|InvalidId
+     */
+    public function update(Actor $a, string $id, int $baseVersion, ?string $alt, ?string $caption): int
+    {
+        Ids::mediaId($id);
+        return $this->lock->run(function () use ($a, $id, $baseVersion, $alt, $caption): int {
+            $data = $this->draft->get(self::TYPE, $id)->data;
+            if ($alt !== null) {
+                $data['alt'] = trim($alt);
+            }
+            if ($caption !== null) {
+                if (trim($caption) === '') {
+                    unset($data['caption']);
+                } else {
+                    $data['caption'] = trim($caption);
+                }
+            }
+            return $this->draft->putMedia($a, $id, $data, $baseVersion, 'media.update', true);
+        });
+    }
+
+    /**
+     * A stored media entry with this sha256 whose folder still exists (a purged id is never reused);
+     * one in the draft wins. Caller holds the write lock.
+     */
+    private function findDuplicate(string $sha256): ?EntryVersion
+    {
+        $dir = $this->p->entries() . '/' . self::TYPE;
+        $found = null;
+        foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $id) {
+            if (!self::isMediaId($id) || !is_dir($this->p->media() . "/$id")) {
+                continue;
+            }
+            $versions = $this->e->versions(self::TYPE, $id);
+            $latest = $versions === [] ? null : $this->e->get(self::TYPE, $id, $versions[count($versions) - 1]);
+            if ($latest === null || ($latest->data['sha256'] ?? null) !== $sha256) {
+                continue;
+            }
+            if ($this->draft->mediaExists($id)) {
+                return $latest;
+            }
+            $found ??= $latest;
+        }
+        return $found;
+    }
+
+    /** Caller holds the write lock. */
+    private function newId(): string
+    {
+        for ($i = 0; $i < 100; $i++) {
+            $id = 'm_' . bin2hex(random_bytes(6));
+            if (!file_exists($this->p->media() . "/$id") && !file_exists($this->p->entries() . '/' . self::TYPE . "/$id")) {
+                return $id;
+            }
+        }
+        throw new \RuntimeException('Cannot allocate a media id');
+    }
+
+    /** @return array<string,mixed> */
+    private static function entryData(string $id, ProcessedMedia $pm, string $alt, ?string $caption): array
+    {
+        $variants = [];
+        foreach ($pm->variants as $w => $file) {
+            $variants[(string) $w] = "$id/$file";   // int-like keys: JSON object {"800": ...}
+        }
+        ksort($variants);
+        $data = ['file' => "$id/original.{$pm->ext}", 'variants' => $variants, 'mime' => $pm->mime];
+        if ($pm->width !== null && $pm->height !== null) {
+            $data['width'] = $pm->width;
+            $data['height'] = $pm->height;
+        }
+        $data += ['bytes' => $pm->bytes, 'sha256' => $pm->sha256, 'alt' => $alt];
+        if ($caption !== null) {
+            $data['caption'] = $caption;
+        }
+        return $data;
+    }
+
+    /** @return array{id:string, url:string, mime:string, width:?int, height:?int, bytes:int, alt:string, caption:?string, version:int, at:string} */
+    private static function summary(EntryVersion $e): array
+    {
+        $d = $e->data;
+        return [
+            'id' => $e->id,
+            'url' => '/media/' . (string) ($d['file'] ?? ''),
+            'mime' => (string) ($d['mime'] ?? ''),
+            'width' => isset($d['width']) ? (int) $d['width'] : null,
+            'height' => isset($d['height']) ? (int) $d['height'] : null,
+            'bytes' => (int) ($d['bytes'] ?? 0),
+            'alt' => (string) ($d['alt'] ?? ''),
+            'caption' => isset($d['caption']) ? (string) $d['caption'] : null,
+            'version' => $e->version,
+            'at' => $e->meta->at,
+        ];
+    }
+
+    private static function isMediaId(string $id): bool
+    {
+        return preg_match('/^m_[0-9a-f]{12}$/D', $id) === 1;
+    }
+
+    private static function removeTree(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            @unlink($path);
+            return;
+        }
+        if (!is_dir($path)) {
+            return;
+        }
+        foreach (scandir($path) ?: [] as $f) {
+            if ($f !== '.' && $f !== '..') {
+                self::removeTree("$path/$f");
+            }
+        }
+        @rmdir($path);
+    }
+}

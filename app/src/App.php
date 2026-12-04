@@ -6,6 +6,10 @@ namespace ChatCms;
 
 use ChatCms\Draft\DraftService;
 use ChatCms\Install\Installer;
+use ChatCms\Media\MediaLibrary;
+use ChatCms\Media\MediaLimits;
+use ChatCms\Media\MediaProcessor;
+use ChatCms\Media\MediaReferences;
 use ChatCms\Auth\AuthApp;
 use ChatCms\Auth\OAuthTokenValidator;
 use ChatCms\Mcp\Auth\CompositeTokenValidator;
@@ -43,6 +47,7 @@ final class App
         public readonly LiveSwitch $live,
         public readonly Installer $installer,
         public readonly Clock $clock,
+        public readonly MediaLibrary $media,
     ) {
     }
 
@@ -63,7 +68,11 @@ final class App
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);
         $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
         $installer = new Installer($draft, $releases, $manifests, $p, $clock);
-        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock);
+        $media = new MediaLibrary(
+            $p, new MediaProcessor(new MediaLimits($c)), $draft, $manifests, $entries,
+            new MediaReferences($p, $entries, $manifests), $writeLock, $audit, $clock,
+        );
+        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media);
     }
 
     /**

@@ -30,6 +30,8 @@ use ChatCms\Store\WriteLock;
 final class DraftService
 {
     private const MEDIA_NOT_ALLOWED = 'media is changed through uploads, not entry tools';
+    public const MAX_ALT = 500;
+    public const MAX_CAPTION = 1000;
 
     public function __construct(
         private SchemaRegistry $schema,
@@ -190,6 +192,98 @@ final class DraftService
     public function mediaExists(string $mediaId): bool
     {
         return $this->manifests->draft()->version('media', $mediaId) !== null;
+    }
+
+    /**
+     * The only way to write the built-in media type. Validates against the media schema and the alt/caption
+     * rules, appends a version, puts it in the draft, bumps revision/changedAt and audits $action.
+     * Takes the write lock unless $locked (the caller holds it).
+     * @param array<mixed> $data @param array<string,mixed> $details extra audit details
+     * @return int version
+     */
+    public function putMedia(?Actor $a, string $id, array $data, ?int $baseVersion, string $action, bool $locked = false, array $details = []): int
+    {
+        $fn = function () use ($a, $id, $data, $baseVersion, $action, $details): int {
+            Ids::mediaId($id);
+            $def = $this->schema->type('media');
+            if ($a !== null) {
+                $this->requireRole($a, $def);
+            }
+            $draft = $this->manifests->draft();
+            $key = Manifest::key('media', $id);
+            $current = $draft->version('media', $id);
+            if ($current !== null && $baseVersion !== $current) {
+                throw $this->conflict('media', $id, $current);
+            }
+            if ($current === null && $baseVersion !== null) {
+                throw new NotFound("{$key} (not in the draft)");
+            }
+            $errors = [
+                ...$this->validator->validate('media', $data, $this->mediaExists(...)),
+                ...self::mediaTextErrors((string) ($data['mime'] ?? ''), $data['alt'] ?? '', $data['caption'] ?? null),
+            ];
+            if ($errors !== []) {
+                $unique = [];
+                foreach ($errors as $e) {
+                    $unique["$e->path\0$e->message"] = $e;
+                }
+                throw new ValidationFailed(array_values($unique));
+            }
+            $version = $this->entries->append('media', $id, $data, $a === null ? new VersionMeta('system', 'system', $this->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'), '') : VersionMeta::from($a, $this->clock));
+            $draft->entries[$key] = $version;
+            $draft->revision++;
+            $draft->changedAt[$key] = $draft->revision;
+            $this->manifests->saveDraft($draft);
+            $this->audit->append($a, $action, ['key' => $key, 'version' => $version] + $details);
+            return $version;
+        };
+        return $locked ? $fn() : $this->lock->run($fn);
+    }
+
+    /** Removes media/<id> from the draft (revision/changedAt/audit); its versions and files stay. No-op if absent. */
+    public function removeMedia(?Actor $a, string $id, string $action, bool $locked = false): void
+    {
+        $fn = function () use ($a, $id, $action): void {
+            Ids::mediaId($id);
+            if ($a !== null) {
+                $this->requireRole($a, $this->schema->type('media'));
+            }
+            $draft = $this->manifests->draft();
+            $key = Manifest::key('media', $id);
+            $current = $draft->version('media', $id);
+            if ($current === null) {
+                return;
+            }
+            unset($draft->entries[$key]);
+            $draft->revision++;
+            $draft->changedAt[$key] = $draft->revision;
+            $this->manifests->saveDraft($draft);
+            $this->audit->append($a, $action, ['key' => $key, 'version' => $current]);
+        };
+        $locked ? $fn() : $this->lock->run($fn);
+    }
+
+    /**
+     * Alt text is required for images (1–500 characters after trimming) and optional for PDFs (≤ 500);
+     * a caption has at most 1000 characters. Values are checked as given: trim before calling.
+     * @return list<FieldError>
+     */
+    public static function mediaTextErrors(string $mime, mixed $alt, mixed $caption): array
+    {
+        $errors = [];
+        if (!is_string($alt)) {
+            $errors[] = new FieldError('/alt', 'must be a string');
+        } elseif (str_starts_with($mime, 'image/') && trim($alt) === '') {
+            $errors[] = new FieldError('/alt', 'is required for images: describe what the image shows');
+        } elseif (mb_strlen($alt, 'UTF-8') > self::MAX_ALT) {
+            $errors[] = new FieldError('/alt', 'must be at most ' . self::MAX_ALT . ' characters');
+        }
+        if ($caption !== null && !is_string($caption)) {
+            $errors[] = new FieldError('/caption', 'must be a string');
+        } elseif (is_string($caption) && mb_strlen($caption, 'UTF-8') > self::MAX_CAPTION) {
+            $errors[] = new FieldError('/caption', 'must be at most ' . self::MAX_CAPTION . ' characters');
+        }
+        return $errors;
     }
 
     /** Caller holds the write lock. @param array<mixed> $data */
