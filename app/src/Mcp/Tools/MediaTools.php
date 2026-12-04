@@ -33,6 +33,7 @@ final class MediaTools
         'unsupported_type' => 'the file is not a JPEG, PNG, WebP or GIF image or a PDF',
         'type_mismatch' => 'the file content does not match its image type',
         'too_many_pixels' => 'the image has too many pixels',
+        'not_allowed' => 'the user is no longer allowed to upload to this site',
         'corrupt' => 'the file could not be read',
         'invalid_alt' => 'the alt text given with the link does not fit',
         'server_error' => 'the server failed while storing it',
@@ -109,7 +110,7 @@ final class MediaTools
         if ($errors !== []) {
             throw new ValidationFailed($errors);
         }
-        $t = $this->tickets->issue(self::claims($u), $alt, $purpose);
+        $t = $this->tickets->issue($a->claims(), $alt, $purpose);
         return [
             'upload_id' => $t['upload_id'],
             'url' => $this->app->config->baseUrl . '/upload?t=' . $t['url_token'],
@@ -223,16 +224,5 @@ final class MediaTools
     private function absolute(string $sitePath): string
     {
         return $this->app->config->baseUrl . $sitePath;
-    }
-
-    /**
-     * The token claims the actor was resolved from (ActorResolver builds the id as provider:uid), so
-     * UploadController's ActorResolver::resolve() finds the same user when the file arrives.
-     * @return array{provider:string, uid:string, client:string}
-     */
-    private static function claims(Actor $u): array
-    {
-        [$provider, $uid] = explode(':', $u->id, 2) + [1 => ''];
-        return ['provider' => $provider, 'uid' => $uid, 'client' => $u->client];
     }
 }

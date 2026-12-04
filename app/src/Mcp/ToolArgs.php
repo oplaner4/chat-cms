@@ -14,9 +14,21 @@ use ChatCms\Schema\FieldError;
  */
 final class ToolArgs
 {
-    /** @param array<string,mixed> $raw */
-    public function __construct(private readonly array $raw)
+    /**
+     * @param array<string,mixed> $raw
+     * @param array{provider:string, uid:string, client:string}|null $claims the token claims the caller was resolved from
+     */
+    public function __construct(private readonly array $raw, private readonly ?array $claims = null)
     {
+    }
+
+    /**
+     * The caller's token claims, exact as issued (provider and uid may contain ':').
+     * @return array{provider:string, uid:string, client:string}
+     */
+    public function claims(): array
+    {
+        return $this->claims ?? throw new \LogicException('This call carries no token claims');
     }
 
     public function string(string $name): string

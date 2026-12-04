@@ -55,7 +55,7 @@ final class ToolRunner
             if ($unknown !== []) {
                 throw new ValidationFailed($unknown);
             }
-            $structured = ($tool->handler)(new ToolArgs($rawArgs), $actor);
+            $structured = ($tool->handler)(new ToolArgs($rawArgs, $claims), $actor);
             if (!is_array($structured)) {
                 throw new \UnexpectedValueException("Tool {$tool->name} returned " . get_debug_type($structured) . ' instead of an array');
             }

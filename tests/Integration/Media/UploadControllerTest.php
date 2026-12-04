@@ -211,6 +211,13 @@ final class UploadControllerTest extends TestCase
         self::assertSame(0, $this->mediaCount());
     }
 
+    public function test_removed_user_status_is_not_allowed(): void
+    {
+        $issued = $this->tickets->issue(self::BOB, 'alt', 'purpose');
+        $this->c->receive($this->raw($issued['url_token'], ImageFixtures::jpeg(40, 20)));
+        self::assertSame(['status' => 'rejected', 'reason' => 'not_allowed', 'attempts_left' => 0], $this->tickets->status($issued['upload_id']));
+    }
+
     public function test_get_page_and_expired_page(): void
     {
         $issued = $this->tickets->issue(self::ALICE, 'A "red" door', '<b>x</b>');
