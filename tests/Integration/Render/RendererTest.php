@@ -218,8 +218,8 @@ final class RendererTest extends TestCase
         $m->redirects = ['about' => '', 'old' => 'about'];
         $this->renderer->render($m, $out = $this->site->paths->rendered('r_0001'), RenderMode::Live);
         $ht = file_get_contents("$out/.htaccess");
-        self::assertStringNotContainsString('^/about/', $ht);
-        self::assertStringContainsString('RedirectMatch 301 ^/old/?$ /about/', $ht);
+        self::assertStringNotContainsString(')?/about/', $ht);
+        self::assertStringContainsString('RedirectMatch 301 ^(?:/releases/[^/]+)?/old/?$ /about/', $ht);
     }
 
     public function test_route_with_unsafe_file_name_fails_and_writes_nothing(): void
@@ -303,8 +303,8 @@ final class RendererTest extends TestCase
         $m->redirects = ['old' => 'about', 'x/y' => ''];
         $this->renderer->render($m, $out = $this->site->paths->rendered('r_0001'), RenderMode::Live);
         $ht = file_get_contents("$out/.htaccess");
-        self::assertStringContainsString('RedirectMatch 301 ^/old/?$ /about/', $ht);
-        self::assertStringContainsString('RedirectMatch 301 ^/x/y/?$ /', $ht);
+        self::assertStringContainsString('RedirectMatch 301 ^(?:/releases/[^/]+)?/old/?$ /about/', $ht);
+        self::assertStringContainsString('RedirectMatch 301 ^(?:/releases/[^/]+)?/x/y/?$ /', $ht);
         self::assertStringContainsString('ErrorDocument 404 /404.html', $ht);
     }
 
@@ -315,7 +315,7 @@ final class RendererTest extends TestCase
         $m->redirects = ['2024' => 'about'];   // PHP turns the key into int 2024
         $out = $this->site->paths->rendered('r_0001');
         $this->renderer->render($m, $out, RenderMode::Live);
-        self::assertStringContainsString('RedirectMatch 301 ^/2024/?$ /about/', file_get_contents("$out/.htaccess"));
+        self::assertStringContainsString('RedirectMatch 301 ^(?:/releases/[^/]+)?/2024/?$ /about/', file_get_contents("$out/.htaccess"));
     }
 
     public function test_refuses_output_outside_site_folders(): void
@@ -484,7 +484,7 @@ final class RendererTest extends TestCase
         self::assertStringContainsString('Header always set Referrer-Policy "strict-origin-when-cross-origin"', $ht);
         self::assertStringContainsString('Header always set X-Frame-Options "DENY"', $ht);
         self::assertStringContainsString('ErrorDocument 404 /404.html', $ht);
-        self::assertStringContainsString('RedirectMatch 301 ^/old/?$ /about/', $ht);
+        self::assertStringContainsString('RedirectMatch 301 ^(?:/releases/[^/]+)?/old/?$ /about/', $ht);
         self::assertStringNotContainsString('Strict-Transport-Security', $ht);
 
         // Without configured origins the policy is the plain one.

@@ -13,8 +13,9 @@ CGIPassAuth On
 
 RewriteEngine On
 
-# Dotfiles and dot-folders are never served, except .well-known/.
-RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
+# Dotfiles and dot-folders are never served, except .well-known/: 404, as if they did not exist (this also keeps
+# media/.staging/ a 404; media/.htaccess has no rewrite rules of its own, so these apply there).
+RewriteRule (^|/)\.(?!well-known(/|$)) - [R=404,L]
 
 # Fallback for older setups: expose the header as an environment variable.
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

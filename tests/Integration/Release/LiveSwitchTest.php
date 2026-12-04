@@ -113,7 +113,8 @@ final class LiveSwitchTest extends TestCase
         $sw->point('r_0002');
         self::assertSame('htaccess', $sw->mode());
         self::assertSame(
-            "RewriteEngine On\nRewriteRule ^current/(.*)\$ r_0002/\$1 [L]\n",
+            // Its own RewriteEngine replaces the root rules here, so it repeats the root's dotfile rule.
+            "RewriteEngine On\nRewriteRule (^|/)\\. - [R=404,L]\nRewriteRule ^current/(.*)\$ r_0002/\$1 [L]\n",
             file_get_contents($p->public . '/releases/.htaccess')
         );
         self::assertSame('r_0002', $sw->liveId());

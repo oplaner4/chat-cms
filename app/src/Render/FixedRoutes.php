@@ -51,10 +51,12 @@ final class FixedRoutes implements RouteProvider
             . "Header always set Referrer-Policy \"strict-origin-when-cross-origin\"\n"
             . "Header always set X-Frame-Options \"DENY\"\n"
             . "</IfModule>\n\n";
+        // The root .htaccess has already rewritten the request into releases/current/ (or releases/r_<N>/ with the
+        // .htaccess pointer), and mod_alias matches the rewritten path here: the optional prefix covers both.
         foreach ($c->redirects() as $old => $new) {
             $old = (string) $old;
             $target = $new === '' ? '/' : "/$new/";
-            $out .= 'RedirectMatch 301 ^/' . preg_quote($old) . "/?$ $target\n";
+            $out .= 'RedirectMatch 301 ^(?:/releases/[^/]+)?/' . preg_quote($old) . "/?$ $target\n";
         }
         return $out;
     }

@@ -143,11 +143,15 @@ final class LiveSwitch
         $this->writeAtomic($this->p->data . '/live-mode', "htaccess\n");
     }
 
+    /**
+     * The pointer as a rewrite line. A RewriteEngine of its own replaces the root .htaccess rules below releases/,
+     * so the root's dotfile rule is repeated (releases/.live and the like answer 404, as with the symlink).
+     */
     private function writeHtaccess(string $id): void
     {
         $this->writeAtomic(
             $this->releasesDir() . '/.htaccess',
-            "RewriteEngine On\nRewriteRule ^current/(.*)\$ $id/\$1 [L]\n"
+            "RewriteEngine On\nRewriteRule (^|/)\\. - [R=404,L]\nRewriteRule ^current/(.*)\$ $id/\$1 [L]\n"
         );
     }
 
