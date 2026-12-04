@@ -8,8 +8,10 @@ namespace ChatCms\Tools;
  * The release bundle (development tooling, never shipped): picks what goes onto FTP-only hosting out of a clean
  * export of the repository and writes the zip. Used by scripts/release through tools/release-bundle.php.
  *
- * Shipped: app/ (without config.php), public_html/index.php and the two .htaccess files, README.md, LICENSE.
- * Never: data/, tests/, docs/, scripts/, releases or media, or a dotfile other than .htaccess.
+ * Shipped: app/ (without config.php), public_html/index.php and the two .htaccess files, README.md, LICENSE and
+ * the top-level docs/*.md files (the webmaster guide; a source without docs/ still builds).
+ * Never: data/, tests/, scripts/, CONTRIBUTING.md, docs/superpowers/ or any other docs/ subfolder, releases or
+ * media, or a dotfile other than .htaccess.
  */
 final class ReleaseBundle
 {
@@ -31,6 +33,14 @@ final class ReleaseBundle
         @unlink("$out/app/config.php");
         foreach (self::FILES as $rel) {
             self::copyFile("$src/$rel", "$out/$rel");
+        }
+        foreach (glob("$src/docs/*.md") ?: [] as $doc) {
+            if (is_link($doc)) {
+                throw new \RuntimeException('Symlink in the bundle: docs/' . basename($doc));
+            }
+            if (is_file($doc)) {
+                self::copyFile($doc, "$out/docs/" . basename($doc));
+            }
         }
     }
 

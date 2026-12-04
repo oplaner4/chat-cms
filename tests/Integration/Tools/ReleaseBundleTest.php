@@ -29,7 +29,8 @@ final class ReleaseBundleTest extends TestCase
             'app/src/Thing.php', 'app/templates/layout.html.twig', 'app/styles/site.css',
             'app/vendor/autoload.php', 'app/vendor/pkg/src/A.php', 'app/vendor/pkg/.github/workflow.yml', 'app/vendor/pkg/.gitattributes',
             'public_html/index.php', 'public_html/.htaccess', 'public_html/media/.htaccess', 'public_html/media/m_1.jpg',
-            'public_html/releases/r_0001/index.html', 'data/entries/page/home/v1.json', 'tests/SomeTest.php', 'docs/plan.md',
+            'public_html/releases/r_0001/index.html', 'data/entries/page/home/v1.json', 'tests/SomeTest.php', 'docs/superpowers/plans/plan.md',
+            'docs/getting-started.md', 'docs/superpowers/specs/x.md', 'CONTRIBUTING.md',
             'scripts/release', 'README.md', 'LICENSE', '.gitignore', '.agents/skills/x/SKILL.md', 'composer.json',
         ] as $rel) {
             $this->put($rel);
@@ -51,9 +52,20 @@ final class ReleaseBundleTest extends TestCase
             'LICENSE', 'README.md', 'app/', 'app/.htaccess', 'app/bin/', 'app/bin/cms', 'app/config.example.php',
             'app/schema.php', 'app/src/', 'app/src/Thing.php', 'app/styles/', 'app/styles/site.css', 'app/templates/',
             'app/templates/layout.html.twig', 'app/vendor/', 'app/vendor/autoload.php', 'app/vendor/pkg/',
-            'app/vendor/pkg/src/', 'app/vendor/pkg/src/A.php', 'public_html/', 'public_html/.htaccess',
+            'app/vendor/pkg/src/', 'app/vendor/pkg/src/A.php', 'docs/', 'docs/getting-started.md', 'public_html/', 'public_html/.htaccess',
             'public_html/index.php', 'public_html/media/', 'public_html/media/.htaccess',
         ], array_keys($this->entries()));
+    }
+
+    public function test_a_source_without_docs_still_builds(): void
+    {
+        Fs::removeTree("$this->src/docs");
+
+        ReleaseBundle::assemble($this->src, $this->out);
+        ReleaseBundle::zip($this->out, $this->zip);
+
+        self::assertArrayNotHasKey('docs/', $this->entries());
+        self::assertArrayHasKey('README.md', $this->entries());
     }
 
     public function test_file_modes_keep_the_cli_executable(): void

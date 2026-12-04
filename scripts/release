@@ -8,7 +8,8 @@
 #   app/          code, templates, schema.php, config.example.php and app/vendor (no dev packages; no config.php)
 #   public_html/  index.php, .htaccess, media/.htaccess
 #   README.md, LICENSE
-# and never data/, tests/, docs/, or a dotfile other than .htaccess.
+#   docs/         the top-level docs/*.md files (the webmaster guide)
+# and never data/, tests/, CONTRIBUTING.md, docs/superpowers/, or a dotfile other than .htaccess.
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
