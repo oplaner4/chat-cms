@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Release;
 
+use ChatCms\Fs;
 use ChatCms\Paths;
 use ChatCms\Render\Renderer;
 use ChatCms\Render\RenderMode;
@@ -46,7 +47,7 @@ final class PreviewService
         $data = dirname($this->p->preview());
         // We hold the preview lock, so any temp folder is left over from a crash.
         foreach (glob($data . '/preview.tmp.*', GLOB_NOSORT) ?: [] as $stale) {
-            self::removeTree($stale);
+            Fs::removeTree($stale);
         }
 
         /** @var Manifest $draft */
@@ -68,33 +69,15 @@ final class PreviewService
                 throw new \RuntimeException("Cannot move preview into $preview");
             }
         } catch (\Throwable $e) {
-            self::removeTree($tmp);
+            Fs::removeTree($tmp);
             if ($old !== null && !file_exists($this->p->preview()) && !is_link($this->p->preview())) {
                 @rename($old, $this->p->preview());
             }
             throw $e;
         }
         if ($old !== null) {
-            self::removeTree($old);
+            Fs::removeTree($old);
         }
         return new PreviewResult($draft->revision, $report->pages);
-    }
-
-    /** Removes a tree without following symlinks; a symlink itself is just unlinked. */
-    private static function removeTree(string $path): void
-    {
-        if (is_link($path) || is_file($path)) {
-            @unlink($path);
-            return;
-        }
-        if (!is_dir($path)) {
-            return;
-        }
-        foreach (scandir($path) ?: [] as $f) {
-            if ($f !== '.' && $f !== '..') {
-                self::removeTree("$path/$f");
-            }
-        }
-        @rmdir($path);
     }
 }

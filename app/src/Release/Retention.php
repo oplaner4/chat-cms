@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Release;
 
+use ChatCms\Fs;
 use ChatCms\Ids;
 use ChatCms\Paths;
 use ChatCms\Store\ManifestStore;
@@ -67,25 +68,11 @@ class Retention
             if (isset($keep[$id]) || isset($unreadable[$id]) || ($status[$id] ?? null) === 'rendering') {
                 continue;
             }
-            $this->removeTree($this->p->rendered($id));
+            Fs::removeTree($this->p->rendered($id));
             if (!file_exists($this->p->rendered($id)) && !is_link($this->p->rendered($id))) {
                 $deleted[] = $id;
             }
         }
         return $deleted;
-    }
-
-    private function removeTree(string $path): void
-    {
-        if (is_link($path) || !is_dir($path)) {
-            @unlink($path);
-            return;
-        }
-        foreach (scandir($path) ?: [] as $f) {
-            if ($f !== '.' && $f !== '..') {
-                $this->removeTree("$path/$f");
-            }
-        }
-        @rmdir($path);
     }
 }

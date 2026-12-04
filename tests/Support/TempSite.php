@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Support;
 
+use ChatCms\Fs;
 use ChatCms\Paths;
 
 final class TempSite
@@ -56,7 +57,7 @@ final class TempSite
 
     public function destroy(): void
     {
-        self::removeTree($this->root);
+        Fs::removeTree($this->root);
     }
 
     private static function copyTree(string $from, string $to): void
@@ -72,22 +73,5 @@ final class TempSite
                 ? (is_dir("$to/$f") || mkdir("$to/$f", 0777, true)) && self::copyTree("$from/$f", "$to/$f")
                 : copy("$from/$f", "$to/$f");
         }
-    }
-
-    private static function removeTree(string $path): void
-    {
-        if (is_link($path) || is_file($path)) {
-            unlink($path);
-            return;
-        }
-        if (!is_dir($path)) {
-            return;
-        }
-        foreach (scandir($path) as $f) {
-            if ($f !== '.' && $f !== '..') {
-                self::removeTree("$path/$f");
-            }
-        }
-        rmdir($path);
     }
 }

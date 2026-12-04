@@ -15,6 +15,7 @@ use ChatCms\Error\NotFound;
 use ChatCms\Error\NotRollbackable;
 use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
+use ChatCms\Fs;
 use ChatCms\Paths;
 use ChatCms\Render\CodeHash;
 use ChatCms\Render\Renderer;
@@ -182,7 +183,7 @@ final class ReleaseService
                 }
                 $release->status = 'failed';
                 $this->m->saveRelease($release);
-                self::removeTree($this->p->rendered($release->id));
+                Fs::removeTree($this->p->rendered($release->id));
                 $this->audit->append(null, 'release.failed', ['release' => $release->id, 'error' => 'Rendering did not finish within 10 minutes']);
                 $count++;
             }
@@ -239,7 +240,7 @@ final class ReleaseService
         try {
             $this->r->render($release, $dir, RenderMode::Live);
         } catch (\Throwable $e) {
-            self::quietly(static fn () => self::removeTree($dir));
+            self::quietly(static fn () => Fs::removeTree($dir));
             self::quietly(function () use ($release): void {
                 $release->status = 'failed';
                 $this->m->saveRelease($release);
@@ -267,7 +268,7 @@ final class ReleaseService
     {
         $parent = dirname($dir);
         foreach (glob($parent . '/.r_*.tmp.*', GLOB_NOSORT) ?: [] as $stale) {
-            self::removeTree($stale);
+            Fs::removeTree($stale);
         }
         $tmp = $parent . '/.' . $target->id . '.tmp.' . bin2hex(random_bytes(6));
         try {
@@ -279,7 +280,7 @@ final class ReleaseService
                 throw new \RuntimeException("Cannot move rendered release into $dir");
             }
         } catch (\Throwable $e) {
-            self::quietly(static fn () => self::removeTree($tmp));
+            self::quietly(static fn () => Fs::removeTree($tmp));
             throw $e;
         }
     }
@@ -338,23 +339,5 @@ final class ReleaseService
     {
         $msg = $e->getMessage();
         return mb_strlen($msg) > 300 ? mb_substr($msg, 0, 299) . '…' : $msg;
-    }
-
-    /** Removes a tree without following symlinks; a symlink itself is just unlinked. */
-    private static function removeTree(string $path): void
-    {
-        if (is_link($path) || is_file($path)) {
-            @unlink($path);
-            return;
-        }
-        if (!is_dir($path)) {
-            return;
-        }
-        foreach (scandir($path) ?: [] as $f) {
-            if ($f !== '.' && $f !== '..') {
-                self::removeTree("$path/$f");
-            }
-        }
-        @rmdir($path);
     }
 }

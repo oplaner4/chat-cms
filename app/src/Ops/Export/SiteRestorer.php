@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Ops\Export;
 
 use ChatCms\Error\Busy;
+use ChatCms\Fs;
 use ChatCms\Install\Installer;
 use ChatCms\Paths;
 use ChatCms\Store\PublishLock;
@@ -156,10 +157,10 @@ final class SiteRestorer
             }
             $this->removeRenderedReleases();
         } finally {
-            self::removeTree($stage);
+            Fs::removeTree($stage);
             // After a failed swap $old is empty once everything went back; if not, it holds the site's data.
             if ($swapped || !is_dir($old) || (scandir($old) ?: []) === ['.', '..']) {
-                self::removeTree($old);
+                Fs::removeTree($old);
             }
         }
     }
@@ -259,7 +260,7 @@ final class SiteRestorer
         $dir = $this->p->public . '/releases';
         foreach (array_merge(glob("$dir/r_*", GLOB_NOSORT) ?: [], glob("$dir/.r_*.tmp.*", GLOB_NOSORT) ?: []) as $release) {
             if (preg_match('/^(r_[0-9]{4,}|\.r_[0-9]{4,}\.tmp\.[0-9a-f]+)$/D', basename($release)) === 1) {
-                self::removeTree($release);
+                Fs::removeTree($release);
             }
         }
     }
@@ -276,22 +277,5 @@ final class SiteRestorer
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
             throw new \RuntimeException('Cannot create a folder for the backup.');
         }
-    }
-
-    private static function removeTree(string $path): void
-    {
-        if (is_link($path) || is_file($path)) {
-            @unlink($path);
-            return;
-        }
-        if (!is_dir($path)) {
-            return;
-        }
-        foreach (scandir($path) ?: [] as $f) {
-            if ($f !== '.' && $f !== '..') {
-                self::removeTree("$path/$f");
-            }
-        }
-        @rmdir($path);
     }
 }

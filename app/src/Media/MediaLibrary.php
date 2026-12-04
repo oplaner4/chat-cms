@@ -14,6 +14,7 @@ use ChatCms\Error\MediaInUse;
 use ChatCms\Error\MediaRejected;
 use ChatCms\Error\NotFound;
 use ChatCms\Error\ValidationFailed;
+use ChatCms\Fs;
 use ChatCms\Ids;
 use ChatCms\Paths;
 use ChatCms\Role;
@@ -82,7 +83,7 @@ final class MediaLibrary
                 } catch (\Throwable $t) {
                     // A fresh id cannot be referenced yet, unless the draft was already saved before the failure.
                     if (!$this->draft->mediaExists($id)) {
-                        self::removeTree($target);
+                        Fs::removeTree($target);
                     }
                     throw $t;
                 }
@@ -90,7 +91,7 @@ final class MediaLibrary
             });
         } finally {
             if (is_dir($staging)) {
-                self::removeTree($staging);
+                Fs::removeTree($staging);
             }
         }
     }
@@ -216,7 +217,7 @@ final class MediaLibrary
             }
             $this->draft->removeMedia($a, $id, 'media.purge_entry', true);
             if (is_dir($folder) && !is_link($folder)) {
-                self::removeTree($folder);
+                Fs::removeTree($folder);
                 if (file_exists($folder)) {
                     throw new \RuntimeException("Cannot remove the media folder of $id");
                 }
@@ -265,7 +266,7 @@ final class MediaLibrary
                     }
                 }
                 $this->draft->removeMedia(null, $name, 'media.sweep', true);
-                self::removeTree($folder);
+                Fs::removeTree($folder);
                 $swept[] = $name;
             }
             $staging = $this->p->mediaStaging();
@@ -276,7 +277,7 @@ final class MediaLibrary
                 }
                 $path = "$staging/$name";
                 if (!is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
-                    self::removeTree($path);
+                    Fs::removeTree($path);
                 }
             }
             return $swept;
@@ -361,22 +362,5 @@ final class MediaLibrary
     private static function isMediaId(string $id): bool
     {
         return preg_match('/^m_[0-9a-f]{12}$/D', $id) === 1;
-    }
-
-    private static function removeTree(string $path): void
-    {
-        if (is_link($path) || is_file($path)) {
-            @unlink($path);
-            return;
-        }
-        if (!is_dir($path)) {
-            return;
-        }
-        foreach (scandir($path) ?: [] as $f) {
-            if ($f !== '.' && $f !== '..') {
-                self::removeTree("$path/$f");
-            }
-        }
-        @rmdir($path);
     }
 }

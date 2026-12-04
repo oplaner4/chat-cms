@@ -8,6 +8,7 @@ use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Clock;
 use ChatCms\Error\Busy;
+use ChatCms\Fs;
 use ChatCms\Release\Retention;
 use ChatCms\Store\LockFile;
 use ChatCms\Store\PublishLock;
@@ -135,26 +136,12 @@ final class Cleanup
             if ($name === '.' || $name === '..' || (int) @filemtime($path) >= $old) {
                 continue;
             }
-            self::removeTree($path);
+            Fs::removeTree($path);
             if (!file_exists($path) && !is_link($path)) {
                 $n++;
             }
         }
         return $n;
-    }
-
-    private static function removeTree(string $path): void
-    {
-        if (is_link($path) || !is_dir($path)) {
-            @unlink($path);
-            return;
-        }
-        foreach (scandir($path) ?: [] as $f) {
-            if ($f !== '.' && $f !== '..') {
-                self::removeTree("$path/$f");
-            }
-        }
-        @rmdir($path);
     }
 
     /** Class name only: no message (it may hold a path), logging never throws. */
