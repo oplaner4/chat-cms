@@ -67,7 +67,7 @@ fi
 
 if [ "${1:-}" = "--watch" ]; then
     echo "css: watch output has no fingerprint; run ./css before committing" >&2
-    exec "$tw" -i "$src" -o "$out" --watch
+    exec "$tw" -i "$src" -o "$out" --watch=always
 fi
 
 # The Tailwind output goes outside app/ so it can't enter the fingerprint; the final file is moved into place.
