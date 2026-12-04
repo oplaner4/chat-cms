@@ -6,6 +6,8 @@ namespace ChatCms;
 
 use ChatCms\Draft\DraftService;
 use ChatCms\Install\Installer;
+use ChatCms\Auth\SafeFetcher;
+use ChatCms\Media\MediaImporter;
 use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
@@ -48,10 +50,11 @@ final class App
         public readonly Installer $installer,
         public readonly Clock $clock,
         public readonly MediaLibrary $media,
+        public readonly MediaImporter $mediaImporter,
     ) {
     }
 
-    public static function boot(Paths $p, Config $c, ?Clock $clock = null): self
+    public static function boot(Paths $p, Config $c, ?Clock $clock = null, ?SafeFetcher $fetcher = null): self
     {
         $clock ??= new SystemClock();
         $schema = SchemaRegistry::fromFile($p->schemaFile());
@@ -68,11 +71,13 @@ final class App
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);
         $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
         $installer = new Installer($draft, $releases, $manifests, $p, $clock);
+        $limits = new MediaLimits($c);
         $media = new MediaLibrary(
-            $p, new MediaProcessor(new MediaLimits($c)), $draft, $manifests, $entries,
+            $p, new MediaProcessor($limits), $draft, $manifests, $entries,
             new MediaReferences($p, $entries, $manifests), $writeLock, $audit, $clock,
         );
-        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media);
+        return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,
+            new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c));
     }
 
     /**

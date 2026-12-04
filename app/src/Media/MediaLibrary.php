@@ -49,7 +49,7 @@ final class MediaLibrary
      * else moves the folder to media/<id> and puts the entry into the draft.
      * @throws MediaRejected|ValidationFailed
      */
-    public function add(Actor $a, string $bytes, string $alt, ?string $caption = null, string $source = 'upload'): AddResult
+    public function add(Actor $a, string $bytes, string $alt, ?string $caption = null, string $source = 'upload', ?string $sourceHost = null): AddResult
     {
         $alt = trim($alt);
         $caption = $caption === null || trim($caption) === '' ? null : trim($caption);
@@ -63,11 +63,12 @@ final class MediaLibrary
             if ($errors !== []) {
                 throw new ValidationFailed($errors);
             }
-            return $this->lock->run(function () use ($a, $pm, $alt, $caption, $source, $staging): AddResult {
+            return $this->lock->run(function () use ($a, $pm, $alt, $caption, $source, $sourceHost, $staging): AddResult {
+                $details = ['source' => $source] + ($sourceHost !== null ? ['host' => $sourceHost] : []);
                 $dup = $this->findDuplicate($pm->sha256);
                 if ($dup !== null) {
                     if (!$this->draft->mediaExists($dup->id)) {
-                        $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, ['source' => $source]);
+                        $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, $details);
                     }
                     return new AddResult($dup->id, true, $pm->warnings);
                 }
@@ -77,7 +78,7 @@ final class MediaLibrary
                     throw new \RuntimeException('Cannot move the staged media into place');
                 }
                 try {
-                    $this->draft->putMedia($a, $id, self::entryData($id, $pm, $alt, $caption), null, 'media.add', true, ['source' => $source]);
+                    $this->draft->putMedia($a, $id, self::entryData($id, $pm, $alt, $caption), null, 'media.add', true, $details);
                 } catch (\Throwable $t) {
                     // A fresh id cannot be referenced yet, unless the draft was already saved before the failure.
                     if (!$this->draft->mediaExists($id)) {
