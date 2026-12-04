@@ -61,6 +61,7 @@ final class MediaLifecycleTest extends TestCase
     {
         $id = $this->lib->add(Actors::editor(), ImageFixtures::png(10, 10), 'x')->id;
         $v = $this->savePage($id);
+        $this->s->releases()->publish(Actors::publisher(), 'one', $this->s->manifests->draft()->revision);
         try {
             $this->lib->delete(Actors::editor(), $id);
             self::fail('expected MediaInUse');
@@ -74,6 +75,8 @@ final class MediaLifecycleTest extends TestCase
         self::assertFalse($this->s->draft->mediaExists($id));
         self::assertFileExists($this->folder($id) . '/original.png');
         self::assertSame('media.delete', $this->s->audit->read(1)[0]['action']);
+        $changes = array_map(static fn ($c): string => "$c->key:$c->kind", $this->s->draft->changes()->changes);
+        self::assertContains("media/$id:removed", $changes);
         $this->expectException(NotFound::class);
         $this->lib->delete(Actors::editor(), $id);
     }
@@ -194,5 +197,43 @@ final class MediaLifecycleTest extends TestCase
             @unlink("$outside/keep");
             @rmdir($outside);
         }
+    }
+
+    public function test_sweep_age_counts_from_the_latest_version(): void
+    {
+        $b = ImageFixtures::png(10, 10);
+        $id = $this->lib->add(Actors::editor(), $b, 'x')->id;
+        $this->s->clock->advance('+10 days');
+        $this->lib->delete(Actors::editor(), $id);
+        $this->lib->add(Actors::editor(), $b, 'x');
+        self::assertSame([$id], array_column($this->lib->list(), 'id'));
+        self::assertSame([], $this->lib->sweepAbandoned());
+        self::assertDirectoryExists($this->folder($id));
+    }
+
+    public function test_sweep_skips_malformed_timestamp_and_continues(): void
+    {
+        $ed = Actors::editor();
+        $bad = $this->lib->add($ed, ImageFixtures::png(10, 10), 'a')->id;
+        $good = $this->lib->add($ed, ImageFixtures::png(11, 11), 'b')->id;
+        $f = $this->site->paths->entries() . "/media/$bad/v1.json";
+        $raw = (string) file_get_contents($f);
+        file_put_contents($f, preg_replace('/"at": "[^"]*"/', '"at": "not a date"', $raw, 1));
+        self::assertStringContainsString('not a date', (string) file_get_contents($f));
+        $this->s->clock->advance('+8 days');
+        self::assertSame([$good], $this->lib->sweepAbandoned());
+        self::assertDirectoryExists($this->folder($bad));
+    }
+
+    public function test_sweep_judges_orphan_folders_by_file_mtime(): void
+    {
+        $old = "{$this->public}/media/m_bbbbbbbbbbbb";
+        $new = "{$this->public}/media/m_cccccccccccc";
+        mkdir($old, 0775, true);
+        mkdir($new, 0775, true);
+        touch($old, time() - 8 * 86400);
+        self::assertSame(['m_bbbbbbbbbbbb'], $this->lib->sweepAbandoned());
+        self::assertDirectoryDoesNotExist($old);
+        self::assertDirectoryExists($new);
     }
 }

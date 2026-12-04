@@ -191,7 +191,7 @@ final class MediaLibrary
      */
     public function purge(Actor $a, string $id, bool $confirm): array
     {
-        if ($a->role !== Role::Publisher) {
+        if (!$a->role->allows(Role::Publisher)) {
             throw new Forbidden(Role::Publisher);
         }
         Ids::mediaId($id);
@@ -216,6 +216,9 @@ final class MediaLibrary
             $this->draft->removeMedia($a, $id, 'media.purge_entry', true);
             if (is_dir($folder) && !is_link($folder)) {
                 self::removeTree($folder);
+                if (file_exists($folder)) {
+                    throw new \RuntimeException("Cannot remove the media folder of $id");
+                }
             }
             $this->audit->append($a, 'media.purge', ['id' => $id] + $impact);
             return ['purged' => true] + $impact;
@@ -243,12 +246,22 @@ final class MediaLibrary
                     continue;
                 }
                 $versions = $this->e->versions(self::TYPE, $name);
-                $first = $versions === [] ? null : $this->e->get(self::TYPE, $name, $versions[0]);
-                $created = $first !== null
-                    ? new \DateTimeImmutable($first->meta->at)
-                    : (new \DateTimeImmutable())->setTimestamp((int) filemtime($folder));
-                if ($created >= $cutoff) {
-                    continue;
+                if ($versions === []) {
+                    // Orphan folder without any entry: judged by the file system's own time, not the injected clock.
+                    if ((int) filemtime($folder) >= time() - 7 * 86400) {
+                        continue;
+                    }
+                } else {
+                    // The latest version: media brought back by a re-upload gets a fresh 7 days.
+                    try {
+                        $latest = $this->e->get(self::TYPE, $name, $versions[count($versions) - 1]);
+                        $created = $latest === null ? null : new \DateTimeImmutable($latest->meta->at);
+                    } catch (\Throwable) {
+                        $created = null;   // unreadable or malformed: keep it and carry on
+                    }
+                    if ($created === null || $created >= $cutoff) {
+                        continue;
+                    }
                 }
                 $this->draft->removeMedia(null, $name, 'media.sweep', true);
                 self::removeTree($folder);
