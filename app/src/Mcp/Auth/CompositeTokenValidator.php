@@ -15,6 +15,7 @@ final class CompositeTokenValidator implements TokenValidator
         $this->validators = array_values($validators);
     }
 
+    #[\Override]
     public function validate(string $bearer): ?array
     {
         foreach ($this->validators as $v) {

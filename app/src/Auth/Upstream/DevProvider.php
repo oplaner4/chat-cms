@@ -17,11 +17,13 @@ final class DevProvider implements UpstreamProvider
     {
     }
 
+    #[\Override]
     public function name(): string
     {
         return 'dev';
     }
 
+    #[\Override]
     public function authorizationUrl(string $state, string $redirectUri): array
     {
         return [
@@ -30,6 +32,7 @@ final class DevProvider implements UpstreamProvider
         ];
     }
 
+    #[\Override]
     public function identity(string $code, string $verifier, string $redirectUri): Identity
     {
         $rec = $this->store->take(self::KIND, $code);

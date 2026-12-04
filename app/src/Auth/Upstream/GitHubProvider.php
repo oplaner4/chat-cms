@@ -18,11 +18,13 @@ final class GitHubProvider implements UpstreamProvider
     ) {
     }
 
+    #[\Override]
     public function name(): string
     {
         return 'github';
     }
 
+    #[\Override]
     public function authorizationUrl(string $state, string $redirectUri): array
     {
         $p = $this->league($redirectUri);
@@ -30,6 +32,7 @@ final class GitHubProvider implements UpstreamProvider
         return ['url' => $url, 'verifier' => (string) $p->getPkceCode()];
     }
 
+    #[\Override]
     public function identity(string $code, string $verifier, string $redirectUri): Identity
     {
         try {
@@ -56,12 +59,14 @@ final class GitHubProvider implements UpstreamProvider
             ['clientId' => $this->clientId, 'clientSecret' => $this->clientSecret, 'redirectUri' => $redirectUri],
             ['httpClient' => $this->http],
         ) extends Github {
+            #[\Override]
             protected function getPkceMethod()
             {
                 return self::PKCE_METHOD_S256;
             }
 
             /** The parent would make a second call for /user/emails; the user payload is all we use. */
+            #[\Override]
             protected function fetchResourceOwnerDetails(AccessToken $token)
             {
                 $request = $this->getAuthenticatedRequest(self::METHOD_GET, $this->getResourceOwnerDetailsUrl($token), $token);

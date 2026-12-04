@@ -9,6 +9,7 @@ use Twig\Environment;
 /** One route per page: '{slug}/index.html', or 'index.html' for the home page. */
 final class PageRoutes implements RouteProvider
 {
+    #[\Override]
     public function routes(ContentSnapshot $c, Environment $twig, RenderMode $mode, string $baseUrl): iterable
     {
         foreach ($c->pages() as $page) {

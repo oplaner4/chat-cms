@@ -31,11 +31,13 @@ final class AuthCodeRepository implements AuthCodeRepositoryInterface
     ) {
     }
 
+    #[\Override]
     public function getNewAuthCode(): AuthCodeEntityInterface
     {
         return new AuthCodeEntity();
     }
 
+    #[\Override]
     public function persistNewAuthCode(AuthCodeEntityInterface $authCodeEntity): void
     {
         $resource = $this->context->resource
@@ -55,6 +57,7 @@ final class AuthCodeRepository implements AuthCodeRepositoryInterface
     }
 
     /** Codes are claimed in isAuthCodeRevoked(); this only makes sure the record says so. */
+    #[\Override]
     public function revokeAuthCode(string $codeId): void
     {
         $this->store->updateExisting('oauth_codes', $codeId, static function (array $r): array {
@@ -68,6 +71,7 @@ final class AuthCodeRepository implements AuthCodeRepositoryInterface
      * so two concurrent exchanges of one code cannot both pass. A code presented again revokes the
      * family it already produced (RFC 6749 section 4.1.2).
      */
+    #[\Override]
     public function isAuthCodeRevoked(string $codeId): bool
     {
         $claimed = false;

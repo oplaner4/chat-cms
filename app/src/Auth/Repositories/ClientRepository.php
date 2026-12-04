@@ -17,6 +17,7 @@ final class ClientRepository implements ClientRepositoryInterface
     {
     }
 
+    #[\Override]
     public function getClientEntity(string $clientIdentifier): ?ClientEntityInterface
     {
         $record = $this->registry->find($clientIdentifier);
@@ -28,6 +29,7 @@ final class ClientRepository implements ClientRepositoryInterface
      * grants this server issues. league 9 calls this for confidential clients only; for ours the grant
      * restriction is enforced by ClientEntity::supportsGrantType.
      */
+    #[\Override]
     public function validateClient(string $clientIdentifier, ?string $clientSecret, ?string $grantType): bool
     {
         return ($clientSecret === null || $clientSecret === '')

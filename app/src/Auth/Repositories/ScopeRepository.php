@@ -28,12 +28,14 @@ final class ScopeRepository implements ScopeRepositoryInterface
         return $known === [] ? null : implode(' ', $known);
     }
 
+    #[\Override]
     public function getScopeEntityByIdentifier(string $identifier): ?ScopeEntityInterface
     {
         return $identifier === self::SCOPE ? new ScopeEntity(self::SCOPE) : null;
     }
 
     /** @return list<ScopeEntityInterface> always ['site'], whatever was asked */
+    #[\Override]
     public function finalizeScopes(
         array $scopes,
         string $grantType,

@@ -27,12 +27,14 @@ final class RefreshTokenRepository implements RefreshTokenRepositoryInterface
     ) {
     }
 
+    #[\Override]
     public function getNewRefreshToken(): ?RefreshTokenEntityInterface
     {
         return new RefreshTokenEntity();
     }
 
     /** Joins the family of the access token it is issued with. */
+    #[\Override]
     public function persistNewRefreshToken(RefreshTokenEntityInterface $refreshTokenEntity): void
     {
         $id = $refreshTokenEntity->getIdentifier();
@@ -45,6 +47,7 @@ final class RefreshTokenRepository implements RefreshTokenRepositoryInterface
     }
 
     /** league calls this when it rotates: the old token is kept, marked rotated, for reuse detection. */
+    #[\Override]
     public function revokeRefreshToken(string $tokenId): void
     {
         $this->families->rotate($tokenId);
@@ -57,6 +60,7 @@ final class RefreshTokenRepository implements RefreshTokenRepositoryInterface
      *
      * @throws OAuthServerException
      */
+    #[\Override]
     public function isRefreshTokenRevoked(string $tokenId): bool
     {
         $state = $this->families->presentRefreshToken($tokenId);

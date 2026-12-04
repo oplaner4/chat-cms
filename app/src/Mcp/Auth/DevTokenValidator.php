@@ -17,6 +17,7 @@ final class DevTokenValidator implements TokenValidator
     {
     }
 
+    #[\Override]
     public function validate(string $bearer): ?array
     {
         if (!$this->enabled || $bearer === '') {

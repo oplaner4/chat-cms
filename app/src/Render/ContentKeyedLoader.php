@@ -16,6 +16,7 @@ final class ContentKeyedLoader extends FilesystemLoader
     /** @var array<string, string> per loader, i.e. per render */
     private array $keys = [];
 
+    #[\Override]
     public function getCacheKey(string $name): string
     {
         if (isset($this->keys[$name])) {

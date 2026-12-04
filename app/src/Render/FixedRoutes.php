@@ -14,6 +14,7 @@ final class FixedRoutes implements RouteProvider
     {
     }
 
+    #[\Override]
     public function routes(ContentSnapshot $c, Environment $twig, RenderMode $mode, string $baseUrl): iterable
     {
         yield new Route('404.html', static fn (): string => $twig->render('404.html.twig'));

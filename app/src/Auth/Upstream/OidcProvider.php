@@ -26,6 +26,7 @@ final class OidcProvider implements UpstreamProvider
     ) {
     }
 
+    #[\Override]
     public function name(): string
     {
         return 'oidc';
@@ -41,6 +42,7 @@ final class OidcProvider implements UpstreamProvider
         }
     }
 
+    #[\Override]
     public function authorizationUrl(string $state, string $redirectUri): array
     {
         $p = $this->league($redirectUri);
@@ -48,6 +50,7 @@ final class OidcProvider implements UpstreamProvider
         return ['url' => $url, 'verifier' => (string) $p->getPkceCode()];
     }
 
+    #[\Override]
     public function identity(string $code, string $verifier, string $redirectUri): Identity
     {
         $p = $this->league($redirectUri);

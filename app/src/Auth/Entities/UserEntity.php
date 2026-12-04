@@ -21,6 +21,7 @@ final class UserEntity implements UserEntityInterface
         return new self($provider . ':' . $uid);
     }
 
+    #[\Override]
     public function getIdentifier(): string
     {
         return $this->identifier;

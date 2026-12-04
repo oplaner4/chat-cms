@@ -45,6 +45,7 @@ final class OAuthTokenValidator implements TokenValidator
     ) {
     }
 
+    #[\Override]
     public function validate(string $bearer): ?array
     {
         if (strlen($bearer) > self::MAX_LENGTH || preg_match(self::SHAPE, $bearer) !== 1) {

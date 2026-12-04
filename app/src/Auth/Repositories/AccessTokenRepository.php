@@ -31,6 +31,7 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface
     ) {
     }
 
+    #[\Override]
     public function getNewToken(ClientEntityInterface $clientEntity, array $scopes, ?string $userIdentifier = null): AccessTokenEntityInterface
     {
         $token = new AccessTokenEntity($this->clock);
@@ -44,6 +45,7 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface
         return $token;
     }
 
+    #[\Override]
     public function persistNewAccessToken(AccessTokenEntityInterface $accessTokenEntity): void
     {
         $jti = $accessTokenEntity->getIdentifier();
@@ -76,11 +78,13 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface
     }
 
     /** league calls this for the old access token on refresh: drops that one token, not the family. */
+    #[\Override]
     public function revokeAccessToken(string $tokenId): void
     {
         $this->families->forgetAccessToken($tokenId);
     }
 
+    #[\Override]
     public function isAccessTokenRevoked(string $tokenId): bool
     {
         return !$this->families->isAccessTokenActive($tokenId);

@@ -15,6 +15,7 @@ final class SdkValidatorAdapter implements AuthorizationTokenValidatorInterface
     {
     }
 
+    #[\Override]
     public function validate(string $accessToken): AuthorizationResult
     {
         $claims = $this->tokens->validate($accessToken);
