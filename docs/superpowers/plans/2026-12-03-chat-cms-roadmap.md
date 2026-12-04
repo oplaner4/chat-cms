@@ -11,7 +11,7 @@ The spec covers five subsystems. Each gets its own plan, and each plan ends with
 | 3 | **Sign-in** | OAuth authorization server (CIMD + dynamic registration, consent, PKCE, tokens, refresh, revoke), GitHub and OIDC upstream, allow-list and roles, browser sessions, preview served to signed-in users | 2 | done (merged to main) |
 | 4 | **Media** | Upload links, type/size/pixel checks, re-encoding with orientation, variants, import from URL with the SSRF-safe fetcher, media tools, `purge_media` | 2, (3 for sessions) | done (merged to main) |
 | 5 | **Operations and hardening** | Gated first setup, `site_health`, `export_site`, automatic clean-up, `.htaccess` files and security headers for mod_php / PHP-FPM, base-URL enforcement, README, end-to-end check with a real MCP client | 1–4 | done (merged to main); real-client check with Claude Code passed |
-| 6 | **Tailwind default styling** | Tailwind v4 source and tokens, built stylesheet inlined into the layout, `./css`, `styles_built` check, staleness guards in tests and `./release`; spec `2026-12-04-tailwind-default-styling-design.md` | 1 | done (on branch tailwind-styling) |
+| 6 | **Tailwind default styling** | Tailwind v4 source and tokens, built stylesheet inlined into the layout, `./css`, `styles_built` check, staleness guards in tests and `./release`; spec `2026-12-04-tailwind-default-styling-design.md` | 1 | done (merged to main) |
 
 ## Decisions shared by all plans
 
