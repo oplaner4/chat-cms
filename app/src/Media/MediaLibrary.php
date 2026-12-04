@@ -8,12 +8,15 @@ use ChatCms\Actor;
 use ChatCms\Clock;
 use ChatCms\Draft\DraftService;
 use ChatCms\Error\Conflict;
+use ChatCms\Error\Forbidden;
 use ChatCms\Error\InvalidId;
+use ChatCms\Error\MediaInUse;
 use ChatCms\Error\MediaRejected;
 use ChatCms\Error\NotFound;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Ids;
 use ChatCms\Paths;
+use ChatCms\Role;
 use ChatCms\Store\AuditLog;
 use ChatCms\Store\EntryStore;
 use ChatCms\Store\EntryVersion;
@@ -76,7 +79,10 @@ final class MediaLibrary
                 try {
                     $this->draft->putMedia($a, $id, self::entryData($id, $pm, $alt, $caption), null, 'media.add', true, ['source' => $source]);
                 } catch (\Throwable $t) {
-                    self::removeTree($target);   // never referenced: nothing can point at a fresh id yet
+                    // A fresh id cannot be referenced yet, unless the draft was already saved before the failure.
+                    if (!$this->draft->mediaExists($id)) {
+                        self::removeTree($target);
+                    }
                     throw $t;
                 }
                 return new AddResult($id, false, $pm->warnings);
@@ -155,6 +161,111 @@ final class MediaLibrary
                 }
             }
             return $this->draft->putMedia($a, $id, $data, $baseVersion, 'media.update', true);
+        });
+    }
+
+    /**
+     * Removes the media from the draft only; files and versions stay.
+     * @throws MediaInUse|NotFound|InvalidId
+     */
+    public function delete(Actor $a, string $id): void
+    {
+        Ids::mediaId($id);
+        $this->lock->run(function () use ($a, $id): void {
+            if (!$this->draft->mediaExists($id)) {
+                throw new NotFound("media/$id (not in the draft)");
+            }
+            $usedBy = $this->refs->inDraft($id);
+            if ($usedBy !== []) {
+                throw new MediaInUse($id, $usedBy);
+            }
+            $this->draft->removeMedia($a, $id, 'media.delete', true);
+        });
+    }
+
+    /**
+     * Publisher only. Without $confirm reports the impact and changes nothing; with it refuses while the
+     * draft uses the media, else removes the draft entry and then the folder media/<id>/.
+     * @return array{purged:bool, live_affected:bool, releases:list<string>, versions:list<string>}
+     * @throws Forbidden|MediaInUse|NotFound|InvalidId
+     */
+    public function purge(Actor $a, string $id, bool $confirm): array
+    {
+        if ($a->role !== Role::Publisher) {
+            throw new Forbidden(Role::Publisher);
+        }
+        Ids::mediaId($id);
+        return $this->lock->run(function () use ($a, $id, $confirm): array {
+            $folder = $this->p->media() . "/$id";
+            $known = $this->draft->mediaExists($id) || (is_dir($folder) && !is_link($folder));
+            if (!$known) {
+                throw new NotFound("media/$id");
+            }
+            $impact = [
+                'live_affected' => $this->refs->inLive($id) !== [],
+                'releases' => $this->refs->inReleases($id),
+                'versions' => $this->refs->inVersions($id),
+            ];
+            if (!$confirm) {
+                return ['purged' => false] + $impact;
+            }
+            $usedBy = $this->refs->inDraft($id);
+            if ($usedBy !== []) {
+                throw new MediaInUse($id, $usedBy);
+            }
+            $this->draft->removeMedia($a, $id, 'media.purge_entry', true);
+            if (is_dir($folder) && !is_link($folder)) {
+                self::removeTree($folder);
+            }
+            $this->audit->append($a, 'media.purge', ['id' => $id] + $impact);
+            return ['purged' => true] + $impact;
+        });
+    }
+
+    /**
+     * Deletes media never referenced by any non-media version whose first version is older than 7 days
+     * (also removing it from the draft), and clears stale staging folders (older than 1 hour).
+     * @return list<string> swept ids
+     */
+    public function sweepAbandoned(): array
+    {
+        return $this->lock->run(function (): array {
+            $root = $this->p->media();
+            $cutoff = $this->clock->now()->modify('-7 days');
+            $referenced = $this->refs->everReferenced();
+            $swept = [];
+            foreach (is_dir($root) ? (scandir($root) ?: []) : [] as $name) {
+                if (!self::isMediaId($name) || isset($referenced[$name])) {
+                    continue;
+                }
+                $folder = "$root/$name";
+                if (is_link($folder) || !is_dir($folder)) {
+                    continue;
+                }
+                $versions = $this->e->versions(self::TYPE, $name);
+                $first = $versions === [] ? null : $this->e->get(self::TYPE, $name, $versions[0]);
+                $created = $first !== null
+                    ? new \DateTimeImmutable($first->meta->at)
+                    : (new \DateTimeImmutable())->setTimestamp((int) filemtime($folder));
+                if ($created >= $cutoff) {
+                    continue;
+                }
+                $this->draft->removeMedia(null, $name, 'media.sweep', true);
+                self::removeTree($folder);
+                $swept[] = $name;
+            }
+            $staging = $this->p->mediaStaging();
+            $old = time() - 3600;
+            foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
+                if ($name === '.' || $name === '..') {
+                    continue;
+                }
+                $path = "$staging/$name";
+                if (!is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
+                    self::removeTree($path);
+                }
+            }
+            return $swept;
         });
     }
 
