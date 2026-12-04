@@ -7,6 +7,7 @@ namespace ChatCms\Tests\Integration\Ops;
 use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Config;
+use ChatCms\Install\Installer;
 use ChatCms\Ops\Export\SiteExporter;
 use ChatCms\Ops\Export\SiteRestorer;
 use ChatCms\Tests\Support\Actors;
@@ -58,6 +59,19 @@ final class SiteRestorerTest extends TestCase
         return $file;
     }
 
+    /** The RuntimeException $fn throws (PHPUnit's own failures are RuntimeExceptions too, so this stays outside the try). */
+    private static function refusal(\Closure $fn, string $label): \RuntimeException
+    {
+        try {
+            $fn();
+        } catch (\PHPUnit\Framework\Exception $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            return $e;
+        }
+        self::fail("$label: accepted");
+    }
+
     /** @return list<string> every path under $root, recursively */
     private static function listing(string $root): array
     {
@@ -90,16 +104,21 @@ final class SiteRestorerTest extends TestCase
             'secret folder' => [['data/auth/keys/private.key' => 'x'], 'never holds'],
             'staging' => [['media/.staging/a' => 'x'], 'never holds'],
             'media dotfile' => [['media/.htaccess' => 'php_flag engine on'], 'never holds'],
+            // data/ may sit under the web root: its deny-all .htaccess stays the site's, and nothing executable gets in.
+            'data htaccess' => [['data/.htaccess' => 'Require all granted'], 'never holds'],
+            'data dot folder' => [['data/entries/.hidden/v1.json' => '{}'], 'never holds'],
+            'data php' => [['data/x.php' => '<?php echo 1;'], 'never holds'],
+            'data nested phtml' => [['data/entries/page/x.phtml' => '<?php echo 1;'], 'never holds'],
+            'data other extension' => [['data/entries/page/home/v2.json.phar' => 'x'], 'never holds'],
+            // A file that is also a folder of another entry: found before anything is written.
+            'file and folder' => [['media/m_000000000001' => 'x', 'media/m_000000000001/original.png' => 'y'], 'both a file and a folder'],
+            'data file and folder' => [['data/entries/page' => 'x'], 'both a file and a folder'],
         ];
         foreach ($crafted as $label => [$bad, $reason]) {
             $zip = $this->zip($valid + $bad);
-            try {
-                $restorer->restore($zip);
-                self::fail("$label: accepted");
-            } catch (\RuntimeException $e) {
-                self::assertStringContainsString($reason, $e->getMessage(), $label);
-                self::assertStringNotContainsString($site->root(), $e->getMessage(), $label);
-            }
+            $e = self::refusal(static fn () => $restorer->restore($zip), $label);
+            self::assertStringContainsString($reason, $e->getMessage(), $label);
+            self::assertStringNotContainsString($site->root(), $e->getMessage(), $label);
             self::assertSame($before, self::listing($site->root()), "$label: something was written");
             self::assertFileDoesNotExist(dirname($site->root()) . '/x', $label);
         }
@@ -143,12 +162,7 @@ final class SiteRestorerTest extends TestCase
 
         // Restore over the installed site without --replace: refused, nothing changed.
         $restorer = new SiteRestorer($p);
-        try {
-            $restorer->restore($zip);
-            self::fail('restored over an installed site');
-        } catch (\RuntimeException $e) {
-            self::assertStringContainsString('installed', $e->getMessage());
-        }
+        self::assertStringContainsString('installed', self::refusal(static fn () => $restorer->restore($zip), 'over an installed site')->getMessage());
 
         // Wipe data/ (but keep the sign-in keys, which a backup never holds) and media/, as on a new host.
         $keep = "$p->data/auth/keep.txt";
@@ -160,11 +174,14 @@ final class SiteRestorerTest extends TestCase
         foreach (glob("$p->data/audit-*.log") ?: [] as $f) {
             unlink($f);
         }
+        unlink("$p->data/.htaccess");
         exec('rm -rf ' . escapeshellarg($p->media()));
         exec('rm -rf ' . escapeshellarg($p->public . '/releases'));
 
         $restorer->restore($zip);
         self::assertFileExists("$p->data/installed");
+        // The backup holds no .htaccess; a site without one gets the deny-all.
+        self::assertSame(Installer::DENY_ALL, file_get_contents("$p->data/.htaccess"));
         self::assertSame('kept', file_get_contents($keep));
         self::assertSame('png bytes', file_get_contents($p->media() . '/m_000000000001/original.png'));
         self::assertSame([], glob("$p->data/*.tmp.*") ?: []);
@@ -184,9 +201,71 @@ final class SiteRestorerTest extends TestCase
         $saved = $h->call('save_entry', ['type' => 'page', 'id' => 'later', 'data' => ['title' => 'Later', 'slug' => 'later', 'description' => 'Later', 'blocks' => []]]);
         self::assertFalse($saved['is_error'], $saved['text']);
         self::assertArrayHasKey('page/later', $app->manifests->draft()->entries);
+        file_put_contents("$p->data/.htaccess", "# the site's own\n" . Installer::DENY_ALL);
         $restorer->restore($zip, true);
+        self::assertSame("# the site's own\n" . Installer::DENY_ALL, file_get_contents("$p->data/.htaccess"));
         self::assertEquals($entries, $app->manifests->draft()->entries);
         self::assertFalse(is_dir("$p->data/entries/page/later"));
         self::assertSame('kept', file_get_contents($keep));
+    }
+
+    /** @return array<string, string> path => sha1 of every file and folder under data/ but locks/ (the restore takes its locks) */
+    private static function snapshot(string $data): array
+    {
+        $out = [];
+        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($data, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::SELF_FIRST);
+        foreach ($it as $f) {
+            $rel = substr((string) $f, strlen($data));
+            if (!str_starts_with($rel, '/locks')) {
+                $out[$rel] = $f->isDir() ? 'dir' : sha1_file((string) $f);
+            }
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /** An installed site with one more entry than its backup; returns [harness, zip]. */
+    private function siteWithBackup(): array
+    {
+        $h = McpHarness::create();
+        $this->cleanup[] = $h;
+        $app = $h->app;
+        $built = (new SiteExporter($app, new AuthStore($app->paths, $app->clock), $app->clock))->build();
+        $zip = $this->tmp . '/backup.zip';
+        rename($app->paths->data . '/exports/' . $built['file'], $zip);
+        $saved = $h->call('save_entry', ['type' => 'page', 'id' => 'later', 'data' => ['title' => 'Later', 'slug' => 'later', 'description' => 'Later', 'blocks' => []]]);
+        self::assertFalse($saved['is_error'], $saved['text']);
+        return [$h, $zip];
+    }
+
+    public function test_failed_swap_puts_the_old_data_back(): void
+    {
+        [$h, $zip] = $this->siteWithBackup();
+        $data = $h->app->paths->data;
+        $before = self::snapshot($data);
+        // Moving the staged releases/ into place fails: entries/ and the audit log were already swapped by then.
+        $rename = static fn (string $from, string $to): bool => str_contains($from, 'restore.tmp.') && $to === "$data/releases" ? false : rename($from, $to);
+        $e = self::refusal(static fn () => (new SiteRestorer($h->app->paths, $rename))->restore($zip, true), 'a rename failed');
+        self::assertStringNotContainsString($data, $e->getMessage());
+        self::assertSame($before, self::snapshot($data));
+        self::assertTrue(is_dir("$data/entries/page/later"));
+    }
+
+    public function test_failed_rollback_keeps_the_old_data_and_says_where(): void
+    {
+        [$h, $zip] = $this->siteWithBackup();
+        $data = $h->app->paths->data;
+        // releases/ cannot be moved into place, and entries/ cannot be moved back either.
+        $rename = static function (string $from, string $to) use ($data): bool {
+            if ((str_contains($from, 'restore.tmp.') && $to === "$data/releases") || (str_contains($from, 'restore-old.tmp.') && $to === "$data/entries")) {
+                return false;
+            }
+            return rename($from, $to);
+        };
+        $e = self::refusal(static fn () => (new SiteRestorer($h->app->paths, $rename))->restore($zip, true), 'a rename failed');
+        self::assertStringNotContainsString($data, $e->getMessage());
+        self::assertSame(1, preg_match('#data/(restore-old\.tmp\.[0-9a-f]+)/#', $e->getMessage(), $m), $e->getMessage());
+        // The old entries are still there, nothing deleted.
+        self::assertTrue(is_dir("$data/{$m[1]}/entries/page/later"));
     }
 }

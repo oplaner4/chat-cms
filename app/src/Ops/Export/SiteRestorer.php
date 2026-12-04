@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Ops\Export;
 
 use ChatCms\Error\Busy;
+use ChatCms\Install\Installer;
 use ChatCms\Paths;
 use ChatCms\Store\PublishLock;
 use ChatCms\Store\WriteLock;
@@ -13,13 +14,17 @@ use ChatCms\Store\WriteLock;
  * Restores a backup made by SiteExporter (cms restore). Every entry is checked before anything is written: only
  * manifest.json, data/… and media/…; no absolute path, drive letter, backslash, control character, empty, '.' or
  * '..' segment; nothing a backup never holds (data/auth/, locks/, preview/, cache/, logs/, exports/, temp files,
- * dotfiles under media/); regular files and folders only (a symlink entry is refused). Files are written by this
- * class, byte by byte, never through ZipArchive::extractTo, and never through a symlink on the disk.
+ * dotfiles under media/, and under data/ any name the site does not write, see SiteExporter::dataNameAllowed(): so
+ * no data/.htaccess and nothing executable); no path that is both a file and a folder; regular files and folders
+ * only (a symlink entry is refused). Files are written by this class, byte by byte, never through
+ * ZipArchive::extractTo, and never through a symlink on the disk.
  *
  * Under the publish and the write lock, data/ is staged in data/restore.tmp.{hex}/ and each top-level item of the
- * backup replaces the site's (auth/, locks/ and anything the backup does not hold stay); media files are written
- * over the site's. The rendered release folders belong to the replaced data, so they are removed: run rerender
- * next (the CLI does) to make the restored live release live again.
+ * backup replaces the site's (auth/, locks/, .htaccess and anything the backup does not hold stay; a site without
+ * data/.htaccess gets the deny-all). The replaced items wait in data/restore-old.tmp.{hex}/ until every item is in
+ * place; when a move fails they are moved back (and if even that fails, they are kept there and the error says
+ * so). Media files are written over the site's first. The rendered release folders belong to the replaced data,
+ * so they are removed: run rerender next (the CLI does) to make the restored live release live again.
  */
 final class SiteRestorer
 {
@@ -28,8 +33,12 @@ final class SiteRestorer
     private const S_IFREG = 0100000;
     private const S_IFDIR = 0040000;
 
-    public function __construct(private readonly Paths $p)
+    private readonly \Closure $rename;
+
+    /** @param ?\Closure(string, string): bool $rename the folder moves of the swap; tests make one fail */
+    public function __construct(private readonly Paths $p, ?\Closure $rename = null)
     {
+        $this->rename = $rename ?? static fn (string $from, string $to): bool => @rename($from, $to);
     }
 
     /** @throws \RuntimeException with a person-readable reason; nothing is written when validation fails */
@@ -62,6 +71,7 @@ final class SiteRestorer
     private function validate(\ZipArchive $zip): array
     {
         $files = [];
+        $folders = [];   // every folder an entry needs, path => entry name as shown
         $hasManifest = false;
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $name = $zip->getNameIndex($i, \ZipArchive::FL_UNCHANGED);
@@ -86,9 +96,12 @@ final class SiteRestorer
             } elseif ($top === 'data' || $top === 'media') {
                 $sub = $segments[1] ?? null;
                 if ($sub !== null && (str_contains($path, '.tmp.')
-                    || ($top === 'data' && in_array($sub, self::EXCLUDED, true))
+                    || ($top === 'data' && (in_array($sub, self::EXCLUDED, true) || !self::dataPathAllowed(array_slice($segments, 1), !$isDir)))
                     || ($top === 'media' && array_filter(array_slice($segments, 1), static fn (string $s): bool => $s[0] === '.') !== []))) {
                     throw new \RuntimeException("The backup has an entry a backup never holds: $shown");
+                }
+                for ($n = 2; $n < count($segments) + ($isDir ? 1 : 0); $n++) {
+                    $folders[implode('/', array_slice($segments, 0, $n))] = $shown;
                 }
             } else {
                 throw new \RuntimeException("The backup has an entry outside data/ and media/: $shown");
@@ -101,6 +114,11 @@ final class SiteRestorer
             }
             if (!$isDir && isset($segments[1])) {
                 $files[$path] = $i;
+            }
+        }
+        foreach ($files as $path => $_) {
+            if (isset($folders[$path])) {
+                throw new \RuntimeException('The backup has a path that is both a file and a folder: ' . self::shown($path));
             }
         }
         if (!$hasManifest) {
@@ -116,6 +134,7 @@ final class SiteRestorer
         self::mkdir($data);
         $stage = "$data/restore.tmp." . bin2hex(random_bytes(6));
         $old = "$data/restore-old.tmp." . bin2hex(random_bytes(6));
+        $swapped = false;
         try {
             self::mkdir($stage);
             foreach ($files as $name => $index) {
@@ -128,23 +147,72 @@ final class SiteRestorer
                     $this->write($zip, $index, $this->p->media(), substr($name, 6));
                 }
             }
-            // The staged top-level items replace the site's, one rename each.
-            self::mkdir($old);
-            foreach (array_diff(scandir($stage) ?: [], ['.', '..']) as $item) {
-                if (file_exists("$data/$item") || is_link("$data/$item")) {
-                    if (!@rename("$data/$item", "$old/$item")) {
-                        throw new \RuntimeException("Cannot replace data/$item");
-                    }
-                }
-                if (!@rename("$stage/$item", "$data/$item")) {
-                    throw new \RuntimeException("Cannot move data/$item into place");
-                }
+            $this->swap($stage, $old);
+            $swapped = true;
+            if (!is_file("$data/.htaccess")
+                && @file_put_contents("$data/.htaccess", Installer::DENY_ALL) !== strlen(Installer::DENY_ALL)) {
+                // data/ may sit under the web root: never leave it servable.
+                throw new \RuntimeException('Cannot write data/.htaccess.');
             }
             $this->removeRenderedReleases();
         } finally {
             self::removeTree($stage);
-            self::removeTree($old);
+            // After a failed swap $old is empty once everything went back; if not, it holds the site's data.
+            if ($swapped || !is_dir($old) || (scandir($old) ?: []) === ['.', '..']) {
+                self::removeTree($old);
+            }
         }
+    }
+
+    /**
+     * The staged top-level items replace the site's, one rename each; the site's wait in $old. On a failed move
+     * everything done so far is undone. When that fails too, $old stays and the error names it.
+     */
+    private function swap(string $stage, string $old): void
+    {
+        $data = $this->p->data;
+        $rename = $this->rename;
+        self::mkdir($old);
+        $moved = [];    // site items now in $old
+        $placed = [];   // staged items now in data/
+        try {
+            foreach (array_diff(scandir($stage) ?: [], ['.', '..']) as $item) {
+                if (file_exists("$data/$item") || is_link("$data/$item")) {
+                    if (!$rename("$data/$item", "$old/$item")) {
+                        throw new \RuntimeException("Cannot replace data/$item.");
+                    }
+                    $moved[] = $item;
+                }
+                if (!$rename("$stage/$item", "$data/$item")) {
+                    throw new \RuntimeException("Cannot move data/$item into place.");
+                }
+                $placed[] = $item;
+            }
+        } catch (\Throwable $e) {
+            $undone = true;
+            foreach (array_reverse($placed) as $item) {
+                $undone = $rename("$data/$item", "$stage/$item") && $undone;
+            }
+            foreach (array_reverse($moved) as $item) {
+                $undone = $rename("$old/$item", "$data/$item") && $undone;
+            }
+            if (!$undone) {
+                throw new \RuntimeException($e->getMessage() . ' The site\'s previous data could not all be put back: what is missing from data/ is in data/' . basename($old) . '/.', 0, $e);
+            }
+            throw new \RuntimeException($e->getMessage() . ' Nothing was changed in data/.', 0, $e);
+        }
+    }
+
+    /** @param list<string> $segments the path below data/ */
+    private static function dataPathAllowed(array $segments, bool $isFile): bool
+    {
+        $last = count($segments) - 1;
+        foreach ($segments as $i => $s) {
+            if (!SiteExporter::dataNameAllowed($s, $isFile && $i === $last)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** One file of the backup at $root/$rel; refuses to write through a symlink that is already on the disk. */

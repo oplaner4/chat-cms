@@ -106,6 +106,14 @@ final class OpsToolsTest extends TestCase
         self::assertSame([], $this->h->call('describe_site')['structured']['disabled_features']);
     }
 
+    public function test_describe_site_reports_missing_exif(): void
+    {
+        $this->h->exifAvailable = static fn (): bool => false;
+        $features = $this->h->call('describe_site')['structured']['disabled_features'];
+        self::assertSame(['photo_orientation'], array_column($features, 'feature'));
+        self::assertStringContainsString('exif', $features[0]['reason']);
+    }
+
     public function test_export_tool_without_signin_points_to_cli_and_ftp(): void
     {
         $r = $this->h->call('export_site');

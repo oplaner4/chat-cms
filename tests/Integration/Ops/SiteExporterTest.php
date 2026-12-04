@@ -64,6 +64,10 @@ final class SiteExporterTest extends TestCase
         self::put($p->media() . '/m_000000000001/original.png', str_repeat('p', 100));
         self::put($p->mediaStaging() . '/u1/upload.bin', 'staged');
         self::put($p->media() . '/.htaccess', 'shipped');
+        // Names the site never writes under data/ are left out (a restore would refuse them); data/.htaccess is the site's own.
+        self::put("$p->data/stray.php", '<?php');
+        self::put("$p->data/entries/notes.txt", 'x');
+        self::assertFileExists("$p->data/.htaccess");
 
         $built = $this->exporter()->build();
         self::assertMatchesRegularExpression('/^export-\d{8}-\d{6}-[0-9a-f]{8}\.zip$/D', $built['file']);
@@ -78,7 +82,7 @@ final class SiteExporterTest extends TestCase
         $names = $this->entries($zip);
         foreach ($names as $n) {
             self::assertMatchesRegularExpression('#^(manifest\.json|data/|media/)#', $n);
-            foreach (['data/auth', 'data/locks', 'data/preview', 'data/cache', 'data/logs', 'data/exports', 'media/.staging', 'media/.htaccess'] as $no) {
+            foreach (['data/auth', 'data/locks', 'data/preview', 'data/cache', 'data/logs', 'data/exports', 'media/.staging', 'media/.htaccess', 'data/.htaccess', 'data/stray.php', 'data/entries/notes.txt'] as $no) {
                 self::assertStringStartsNotWith($no, $n);
             }
             self::assertStringNotContainsString('.tmp.', $n);
@@ -160,5 +164,18 @@ final class SiteExporterTest extends TestCase
         self::assertTrue($this->exporter()->available());
         $this->expectException(\RuntimeException::class);
         $e->build();
+    }
+
+    public function test_keeps_the_three_newest_exports(): void
+    {
+        $p = $this->h->app->paths;
+        self::put("$p->data/exports/old.zip", 'not ours');   // not an export name: left alone
+        $files = [];
+        for ($i = 0; $i < 4; $i++) {
+            $files[] = $this->exporter()->build()['file'];
+            $this->h->app->clock->advance('+1 second');
+        }
+        $left = array_values(array_diff(scandir("$p->data/exports"), ['.', '..']));
+        self::assertSame([...array_slice($files, 1), 'old.zip'], $left);
     }
 }

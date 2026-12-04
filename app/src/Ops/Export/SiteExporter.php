@@ -16,8 +16,9 @@ use ChatCms\Store\WriteLock;
  *   media/…        public_html/media/ without dotfiles (.staging/, the shipped .htaccess), only while its files
  *                  take at most export_max_media_bytes
  *   manifest.json  {created_at, release, media_included}
- * Symlinks are never followed and temp files of interrupted writes (*.tmp.*) are left out. Clean-up deletes
- * exports after 24 hours.
+ * Symlinks are never followed; under data/ only names the site writes are taken (see dataNameAllowed(): no
+ * dotfiles such as data/.htaccess, no temp files of interrupted writes, nothing executable). The three newest
+ * exports are kept; clean-up deletes any export after 24 hours.
  *
  * Download links: AuthStore kind 'export_links', keyed by the secret url_token, 15 minutes, bound to the actor
  * who asked; claimDownload() uses one up.
@@ -29,6 +30,16 @@ final class SiteExporter
     private const EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports'];
     private const FILE = '/^export-\d{8}-\d{6}-[0-9a-f]{8}\.zip$/D';
     private const TOKEN = '/^[0-9a-f]{64}$/D';
+    private const KEEP = 3;
+
+    /**
+     * A name the site itself writes under data/: folders are letters, digits, '_' and '-'; files may add a .json
+     * or .log extension (installed, live-mode, r_0001.json, audit-2026.log). The restorer refuses anything else.
+     */
+    public static function dataNameAllowed(string $name, bool $isFile): bool
+    {
+        return preg_match($isFile ? '/^[A-Za-z0-9_-]+(\.(json|log))?$/D' : '/^[A-Za-z0-9_-]+$/D', $name) === 1;
+    }
 
     private readonly \Closure $zipAvailable;
 
@@ -66,8 +77,8 @@ final class SiteExporter
             if (!is_dir($dir) && !@mkdir($dir, 0770, true) && !is_dir($dir)) {
                 throw new \RuntimeException('Cannot create the exports folder');
             }
-            $data = self::files($p->data, self::EXCLUDED, false);
-            $media = is_dir($p->media()) ? self::files($p->media(), [], true) : [];
+            $data = self::files($p->data, self::EXCLUDED, true);
+            $media = is_dir($p->media()) ? self::files($p->media(), [], false) : [];
             $mediaBytes = 0;
             foreach ($media as $abs) {
                 $mediaBytes += (int) filesize($abs);
@@ -103,6 +114,7 @@ final class SiteExporter
                 @unlink($tmp);
                 throw $e;
             }
+            $this->pruneExports($name);
             return ['file' => $name, 'bytes' => (int) filesize("$dir/$name"), 'media_included' => $withMedia, 'media_bytes' => $mediaBytes];
         });
     }
@@ -179,6 +191,19 @@ final class SiteExporter
         return $d === false ? 0 : $d->getTimestamp() - $this->clock->now()->getTimestamp();
     }
 
+    /** Keeps $new and the newest KEEP - 1 other exports (names start with their time); other files are not touched. */
+    private function pruneExports(string $new): void
+    {
+        $others = array_values(array_filter(
+            scandir($this->dir()) ?: [],
+            static fn (string $f): bool => $f !== $new && preg_match(self::FILE, $f) === 1,
+        ));
+        sort($others, SORT_STRING);
+        foreach (array_slice($others, 0, max(0, count($others) - (self::KEEP - 1))) as $old) {
+            @unlink($this->dir() . "/$old");
+        }
+    }
+
     private static function add(\ZipArchive $zip, string $abs, string $entry): void
     {
         if (!$zip->addFile($abs, $entry)) {
@@ -187,13 +212,14 @@ final class SiteExporter
     }
 
     /**
-     * Regular files under $root, relative path => absolute path, sorted. Symlinks and *.tmp.* names are skipped,
-     * as are the top-level names in $exclude and, with $skipDot, every name starting with '.'.
+     * Regular files under $root, relative path => absolute path, sorted. Symlinks, names starting with '.' and
+     * *.tmp.* names are skipped, as are the top-level names in $exclude and, with $dataNames, every name
+     * dataNameAllowed() refuses.
      *
      * @param list<string> $exclude
      * @return array<string, string>
      */
-    private static function files(string $root, array $exclude, bool $skipDot, string $rel = ''): array
+    private static function files(string $root, array $exclude, bool $dataNames, string $rel = ''): array
     {
         $out = [];
         $names = scandir($rel === '' ? $root : "$root/$rel");
@@ -201,7 +227,7 @@ final class SiteExporter
             throw new \RuntimeException('Cannot read a folder for the export');
         }
         foreach ($names as $name) {
-            if ($name === '.' || $name === '..' || str_contains($name, '.tmp.') || ($skipDot && $name[0] === '.')
+            if ($name === '.' || $name === '..' || str_contains($name, '.tmp.') || $name[0] === '.'
                 || ($rel === '' && in_array($name, $exclude, true))) {
                 continue;
             }
@@ -211,8 +237,10 @@ final class SiteExporter
                 continue;
             }
             if (is_dir($abs)) {
-                $out += self::files($root, $exclude, $skipDot, $r);
-            } elseif (is_file($abs)) {
+                if (!$dataNames || self::dataNameAllowed($name, false)) {
+                    $out += self::files($root, $exclude, $dataNames, $r);
+                }
+            } elseif (is_file($abs) && (!$dataNames || self::dataNameAllowed($name, true))) {
                 $out[$r] = $abs;
             }
         }

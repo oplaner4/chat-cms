@@ -154,6 +154,25 @@ final class CliTest extends TestCase
         self::assertSame(2, $this->cms('backup', 'x')[0]);
     }
 
+    public function test_restore_says_the_site_is_offline_when_rendering_fails(): void
+    {
+        $this->cms('init');
+        [, $out] = $this->cms('backup');
+        self::assertSame(1, preg_match('#^Backup: (\S+\.zip) #m', $out, $m), $out);
+        // The schema no longer fits the backup's content (no 'columns' block): the restore works, the render does not.
+        $schemaFile = $this->site->paths->schemaFile();
+        $schema = require $schemaFile;
+        unset($schema['blocks']['columns']);
+        $schema['types']['page']['fields']['blocks']['items']['blocks'] = ['hero', 'text', 'gallery', 'cta'];
+        file_put_contents($schemaFile, '<?php return ' . var_export($schema, true) . ';');
+
+        [$code, $out, $err] = $this->cms('restore', $m[1], '--replace');
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertStringContainsString('The backup was restored, but the live release could not be rendered: the site is offline until `cms render` succeeds.', $err);
+        self::assertStringContainsString('page/about: ', $err);
+    }
+
     public function test_render_failure_lists_payload_lines(): void
     {
         $this->cms('init');

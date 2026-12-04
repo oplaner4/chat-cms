@@ -19,8 +19,12 @@ use ChatCms\Schema\Kind;
 /** Tools that tell the agent what the site is. */
 final class SiteTools
 {
-    public function __construct(private readonly App $app, private readonly ?SiteExporter $exporter = null)
+    private readonly \Closure $exifAvailable;
+
+    /** @param ?\Closure(): bool $exifAvailable tests replace the ext-exif check (MediaLimits' by default) */
+    public function __construct(private readonly App $app, private readonly ?SiteExporter $exporter = null, ?\Closure $exifAvailable = null)
     {
+        $this->exifAvailable = $exifAvailable ?? static fn (): bool => (new MediaLimits($app->config))->exif();
     }
 
     /** @return list<ToolDefinition> */
@@ -82,7 +86,7 @@ final class SiteTools
         if (!($this->exporter ?? $this->app->exporter())->available()) {
             $out[] = ['feature' => 'export_site', 'reason' => OpsTools::NO_ZIP];
         }
-        if (!(new MediaLimits($this->app->config))->exif()) {
+        if (!($this->exifAvailable)()) {
             $out[] = ['feature' => 'photo_orientation', 'reason' => 'The exif extension is not installed; the orientation of JPEG photos is not corrected, so a photo taken sideways may show rotated.'];
         }
         return $out;
