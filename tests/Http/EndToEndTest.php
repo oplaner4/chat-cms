@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Http;
 
+use ChatCms\Render\FixedRoutes;
 use ChatCms\Tests\Support\ImageFixtures;
 use PHPUnit\Framework\TestCase;
 
@@ -152,8 +153,11 @@ final class EndToEndTest extends TestCase
         self::assertSame(200, $live['status']);
         self::assertStringContainsString('Hello from the end-to-end test', $live['body']);
         self::assertStringContainsString($mediaPath, $live['body']);
+        // The release's own .htaccess sets the CSP: a / answered by PHP (or by a wrong rewrite) would lack it.
+        self::assertSame(FixedRoutes::csp([]), $live['headers']['content-security-policy'] ?? null);
 
-        // 8. Refresh-token rotation: a new pair works, the old refresh token is spent.
+        // 8. Refresh-token rotation: a new pair works. (The old refresh token stays usable as a client retry for
+        // TokenFamilies::GRACE seconds and revokes the family when replayed later; ServerFactoryTest covers both.)
         $rotated = $this->token(['grant_type' => 'refresh_token', 'client_id' => $clientId, 'refresh_token' => $tokens['refresh_token']]);
         self::assertNotSame($tokens['refresh_token'], $rotated['refresh_token']);
         $this->tool($rotated['access_token'], 'describe_site');
@@ -164,6 +168,12 @@ final class EndToEndTest extends TestCase
         $r = $this->mcp($rotated['access_token'], 'tools/call', ['name' => 'describe_site', 'arguments' => new \stdClass()]);
         self::assertSame(401, $r['status'], $r['body']);
         self::assertStringContainsString('invalid_token', ($r['headers']['www-authenticate'] ?? '') . $r['body']);
+        // Revoking the rotated token ends the whole family: neither refresh token, the original included (which the
+        // grace window would otherwise still accept as a retry), gets a new access token.
+        foreach (['original' => $tokens['refresh_token'], 'rotated' => $rotated['refresh_token']] as $which => $refresh) {
+            $r = $this->request('POST', '/oauth/token', http_build_query(['grant_type' => 'refresh_token', 'client_id' => $clientId, 'refresh_token' => $refresh]), ['Content-Type' => 'application/x-www-form-urlencoded']);
+            self::assertSame('invalid_grant', $this->json($r, 400)['error'] ?? null, $which);
+        }
     }
 
     /**
