@@ -127,6 +127,24 @@ final class MediaProcessorTest extends TestCase
         self::assertSame([40, 20], [$p->width, $p->height]);
     }
 
+    public function test_webp_with_exif_warns_even_with_exif_extension(): void
+    {
+        $p = $this->proc()->process(ImageFixtures::webpWithExif(1000, 500), $this->dir);
+        self::assertSame(['image/webp', 1000, 500], [$p->mime, $p->width, $p->height]);
+        self::assertSame(['orientation_not_checked'], $p->warnings);
+        $this->tearDown();
+        $this->setUp();
+        self::assertSame([], $this->proc()->process(ImageFixtures::webp(1000, 500), $this->dir)->warnings);
+    }
+
+    public function test_png_and_gif_never_warn_about_orientation(): void
+    {
+        self::assertSame([], $this->proc(exif: false)->process(ImageFixtures::png(20, 20), $this->dir)->warnings);
+        $this->tearDown();
+        $this->setUp();
+        self::assertSame([], $this->proc(exif: false)->process(ImageFixtures::gif(20, 20), $this->dir)->warnings);
+    }
+
     public function test_polyglot_jpeg_loses_payload(): void
     {
         $bytes = ImageFixtures::jpeg(50, 50);
@@ -158,6 +176,12 @@ final class MediaProcessorTest extends TestCase
         self::assertSame('This image is 20000 × 20000 pixels; the limit is 25 megapixels. Please upload a smaller image.', $e->getMessage());
     }
 
+    public function test_megapixel_limit_is_rounded_down(): void
+    {
+        $e = $this->reason($this->proc(['max_pixels' => 24_960_000]), ImageFixtures::pngHeaderClaiming(5000, 5000));
+        self::assertSame('This image is 5000 × 5000 pixels; the limit is 24.9 megapixels. Please upload a smaller image.', $e->getMessage());
+    }
+
     public function test_pixel_limit_zero_blames_server_memory(): void
     {
         $e = $this->reason($this->proc(ini: ['memory_limit' => '32M']), ImageFixtures::png(10, 10));
@@ -187,9 +211,23 @@ final class MediaProcessorTest extends TestCase
     public function test_animated_gif_with_broken_first_frame_is_corrupt(): void
     {
         $b = ImageFixtures::animatedGif(30, 30, 3);
-        // cut inside the image data of the first frame and append a second, valid-looking descriptor
-        $broken = substr($b, 0, 60) . str_repeat("\x00", 20);
+        // The block structure still parses (it is still animated), but the first frame's LZW
+        // minimum code size is set to 13, above GIF's 12-bit maximum, so GD cannot decode it.
+        $gce = strpos($b, "\x21\xF9");
+        $desc = strpos($b, "\x2C", $gce + 8);
+        $packed = ord($b[$desc + 9]);
+        $lzw = $desc + 10 + (($packed & 0x80) !== 0 ? 3 * (2 << ($packed & 7)) : 0);
+        $broken = $b;
+        $broken[$lzw] = "\x0D";
+        self::assertTrue(\Intervention\Gif\Decoder::decode($broken)->isAnimated(), 'structure parses');
+        self::assertFalse(@imagecreatefromstring($broken), 'GD cannot decode the first frame');
         self::assertSame('corrupt', $this->reason($this->proc(), $broken)->reason);
+    }
+
+    public function test_unparseable_gif_structure_is_corrupt(): void
+    {
+        $b = ImageFixtures::animatedGif(30, 30, 3);
+        self::assertSame('corrupt', $this->reason($this->proc(), substr($b, 0, 60) . str_repeat("\x00", 20))->reason);
     }
 
     public function test_static_gif_is_reencoded(): void

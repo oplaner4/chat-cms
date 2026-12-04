@@ -30,6 +30,19 @@ final class ImageFixtures
         return self::capture(static fn ($s) => imagewebp(self::canvas($w, $h), $s, 90));
     }
 
+    /** Extended (VP8X) WebP: GD's simple WebP wrapped with an EXIF chunk carrying Orientation. */
+    public static function webpWithExif(int $w, int $h, int $orientation = 6): string
+    {
+        $simple = self::webp($w, $h);
+        $image = substr($simple, 12);                                // the VP8 chunk, as GD wrote it
+        $tiff = self::tiffOrientation($orientation);
+        $exif = 'EXIF' . pack('V', strlen($tiff)) . $tiff . (strlen($tiff) % 2 ? "\x00" : '');
+        $vp8x = 'VP8X' . pack('V', 10) . "\x08\x00\x00\x00"            // flags: EXIF present
+            . substr(pack('V', $w - 1), 0, 3) . substr(pack('V', $h - 1), 0, 3);
+        $body = 'WEBP' . $vp8x . $image . $exif;
+        return 'RIFF' . pack('V', strlen($body)) . $body;
+    }
+
     public static function gif(int $w, int $h): string
     {
         return self::capture(static fn ($s) => imagegif(self::canvas($w, $h), $s));
@@ -49,11 +62,7 @@ final class ImageFixtures
     /** JPEG with an APP1 Exif segment (big-endian TIFF, one IFD0 entry 0x0112 SHORT) right after SOI. */
     public static function jpegWithOrientation(int $w, int $h, int $orientation): string
     {
-        $tiff = "MM\x00\x2A" . pack('N', 8)                        // header, IFD0 at offset 8
-            . pack('n', 1)                                          // one entry
-            . pack('nnN', 0x0112, 3, 1) . pack('n', $orientation) . "\x00\x00"
-            . pack('N', 0);                                         // no next IFD
-        $payload = "Exif\x00\x00" . $tiff;
+        $payload = "Exif\x00\x00" . self::tiffOrientation($orientation);
         $app1 = "\xFF\xE1" . pack('n', strlen($payload) + 2) . $payload;
         $jpeg = self::jpeg($w, $h);
         return substr($jpeg, 0, 2) . $app1 . substr($jpeg, 2);
@@ -71,6 +80,15 @@ final class ImageFixtures
         return "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
             . "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
             . "trailer\n<< /Root 1 0 R >>\n%%EOF\n";
+    }
+
+    /** Big-endian TIFF with one IFD0 entry: 0x0112 Orientation, SHORT. */
+    private static function tiffOrientation(int $orientation): string
+    {
+        return "MM\x00\x2A" . pack('N', 8)                            // header, IFD0 at offset 8
+            . pack('n', 1)                                              // one entry
+            . pack('nnN', 0x0112, 3, 1) . pack('n', $orientation) . "\x00\x00"
+            . pack('N', 0);                                             // no next IFD
     }
 
     private static function canvas(int $w, int $h): \GdImage

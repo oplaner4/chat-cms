@@ -122,8 +122,11 @@ final class MediaProcessor
             throw $e;
         }
 
-        // Orientation is only stored in EXIF for JPEG in practice, and that is what the decoder reads.
-        $warnings = (!$exif && $mime === 'image/jpeg') ? ['orientation_not_checked'] : [];
+        // Warn when an orientation tag may exist that was not applied: JPEG without the exif
+        // extension, and WebP carrying EXIF (Intervention reads orientation only for JPEG/TIFF,
+        // and the GD re-encode drops the tag).
+        $unchecked = ($mime === 'image/jpeg' && !$exif) || ($mime === 'image/webp' && self::webpHasExif($bytes));
+        $warnings = $unchecked ? ['orientation_not_checked'] : [];
 
         return new ProcessedMedia($mime, $ext, $image->width(), $image->height(), $sha256, strlen($original), $variants, $warnings);
     }
@@ -177,10 +180,25 @@ final class MediaProcessor
         return new MediaRejected('corrupt', 'The image could not be read; it may be damaged or incomplete.');
     }
 
+    /** Rounded down to one decimal, so the stated limit is never above the real one. */
     private static function megapixels(int $pixels): string
     {
-        $mp = $pixels / 1_000_000;
-        return $pixels % 1_000_000 === 0 ? (string) intdiv($pixels, 1_000_000) : rtrim(rtrim(number_format($mp, 1, '.', ''), '0'), '.');
+        $tenths = intdiv($pixels, 100_000);
+        return $tenths % 10 === 0 ? (string) intdiv($tenths, 10) : intdiv($tenths, 10) . '.' . ($tenths % 10);
+    }
+
+    /** Walks the RIFF chunks of a WebP file looking for an EXIF chunk. */
+    private static function webpHasExif(string $bytes): bool
+    {
+        $len = strlen($bytes);
+        for ($pos = 12; $pos + 8 <= $len;) {
+            if (substr($bytes, $pos, 4) === 'EXIF') {
+                return true;
+            }
+            $size = unpack('V', substr($bytes, $pos + 4, 4))[1];
+            $pos += 8 + $size + ($size % 2);
+        }
+        return false;
     }
 
     private static function humanBytes(int $n): string
