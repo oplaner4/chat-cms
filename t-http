@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Verifies the shipped .htaccess set on real Apache: one disposable copy of the site behind mod_php and behind
 # PHP-FPM (compose project "chatcms-http", compose.http.yaml), HtaccessTest run once per host and per live
-# pointer (the releases/current symlink, then the releases/.htaccess fallback). Extra arguments go to phpunit.
+# pointer (the releases/current symlink, then the releases/.htaccess fallback); then EndToEndTest once per host
+# with the dev sign-in provider switched on in that throw-away config only. Extra arguments go to phpunit.
 # Never touches the developer's own site: not the `web` service, not data/, not app/config.php.
 # Ports: CHATCMS_HTTP_PORT_PHP (default 18080) and CHATCMS_HTTP_PORT_FPM (default 18081), bound to 127.0.0.1.
 set -euo pipefail
@@ -82,6 +83,23 @@ if ! grep -q REDIRECT_STATUS "$pub/releases/.htaccess"; then
     failed=1
 fi
 run_suite "releases/.htaccess rewrite"
+
+# The whole chat flow (OAuth with the dev provider, MCP, upload, publish, revoke) on each host. The dev provider is
+# switched on here only: these disposable hosts run with CHATCMS_DEV_AUTH=1 (compose.http.yaml). The config files
+# are rewritten in place (same inode), so the read-only bind mounts see the change.
+for host in php fpm; do
+    port_var="CHATCMS_HTTP_PORT_${host^^}"
+    printf "<?php\nreturn ['base_url' => 'http://localhost:%s', 'allow_setup' => false, 'signin' => ['provider' => 'dev'], 'users' => [['provider' => 'github', 'id' => 1, 'name' => 'tester', 'role' => 'publisher']]];\n" \
+        "${!port_var}" > "$CHATCMS_HTTP_TMP/config-$host.php"
+done
+sleep 3   # OPcache re-checks a cached file's timestamp at most every 2 s (opcache.revalidate_freq)
+for host in php fpm; do
+    port_var="CHATCMS_HTTP_PORT_${host^^}"
+    port="${!port_var}"
+    echo "== EndToEndTest against web-$host (http://localhost:$port)"
+    dc run --rm --no-deps -e "CHATCMS_HTTP_BASE=http://localhost:$port" runner \
+        app/vendor/bin/phpunit tests/Http/EndToEndTest.php "${phpunit_args[@]}" || failed=1
+done
 
 if [ "$failed" -ne 0 ]; then
     echo "== web server logs" >&2

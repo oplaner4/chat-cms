@@ -1,0 +1,85 @@
+#!/bin/sh
+# Builds the release bundle dist/chat-cms-<version>.zip: what goes onto FTP-only hosting, ready to upload.
+# Usage: ./release [version]   (default: `git describe --tags --always` of HEAD)
+#
+# Built from a clean export of the committed HEAD (git archive), never from the working tree, so uncommitted
+# changes, data/, app/config.php and the developer's releases and media never end up in it. Composer runs in the
+# dev image (Docker); neither Node nor PHP is needed on this machine. The zip holds:
+#   app/          code, templates, schema.php, config.example.php and app/vendor (no dev packages; no config.php)
+#   public_html/  index.php, .htaccess, media/.htaccess
+#   README.md, LICENSE
+# and never data/, tests/, docs/, or a dotfile other than .htaccess.
+set -eu
+
+repo="$(cd "$(dirname "$0")" && pwd)"
+cd "$repo"
+
+version="${1:-$(git describe --tags --always)}"
+case "$version" in
+    '' | *[!A-Za-z0-9._-]* | [.-]*)
+        echo "release: the version may only use letters, digits and . _ - (got: $version)" >&2
+        exit 2
+        ;;
+esac
+name="chat-cms-$version"
+zip="dist/$name.zip"
+build="dist/.build-$version"
+
+# compose.yaml runs the dev container as this user, so the files it writes stay ours (bash has UID already).
+: "${UID:=$(id -u)}"
+GID="$(id -g)"
+export UID GID
+
+cleanup() {
+    rm -rf "$build"
+}
+trap cleanup EXIT INT TERM
+
+rm -rf "$build" "$zip"
+mkdir -p "$build/src" "$build/out"
+
+# 1. The committed tree only.
+git archive --format=tar HEAD | tar -C "$build/src" -xf -
+
+# 2. Production dependencies into app/vendor (composer.json sets vendor-dir), in the dev image.
+docker compose run --rm -T --no-deps dev sh -c "cd '$build/src' && composer install --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader --classmap-authoritative --quiet"
+
+# 3. Only what goes onto the server.
+out="$build/out"
+cp -R "$build/src/app" "$out/app"
+rm -f "$out/app/config.php"
+mkdir -p "$out/public_html/media"
+cp "$build/src/public_html/index.php" "$build/src/public_html/.htaccess" "$out/public_html/"
+cp "$build/src/public_html/media/.htaccess" "$out/public_html/media/"
+cp "$build/src/README.md" "$build/src/LICENSE" "$out/"
+# Dotfiles and dot-folders (package metadata such as .github/ in vendor), except the .htaccess files.
+find "$out" -name '.*' ! -name '.htaccess' -prune -exec rm -rf {} +
+
+# 4. The zip, written by PHP's zip extension in the dev image (no zip tool needed here), entries in sorted order.
+docker compose run --rm -T --no-deps dev php -r '
+    [$dir, $file] = [$argv[1], $argv[2]];
+    $files = [];
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+    foreach ($it as $f) {
+        $files[substr($f->getPathname(), strlen($dir) + 1)] = $f;
+    }
+    ksort($files, SORT_STRING);
+    $zip = new ZipArchive();
+    if ($zip->open($file, ZipArchive::CREATE | ZipArchive::EXCL) !== true) {
+        fwrite(STDERR, "release: cannot create $file\n");
+        exit(1);
+    }
+    foreach ($files as $rel => $f) {
+        if ($f->isLink()) {
+            fwrite(STDERR, "release: symlink in the bundle: $rel\n");
+            exit(1);
+        }
+        $f->isDir() ? $zip->addEmptyDir($rel) : $zip->addFile($f->getPathname(), $rel);
+        // Unix permissions: app/bin/cms stays executable, everything else readable.
+        $mode = $f->isDir() ? 040755 : ($f->isExecutable() ? 0100755 : 0100644);
+        $zip->setExternalAttributesName($rel . ($f->isDir() ? "/" : ""), ZipArchive::OPSYS_UNIX, $mode << 16);
+    }
+    exit($zip->close() ? 0 : 1);
+' "$out" "$zip"
+
+echo "Built $zip"

@@ -6,3 +6,4 @@
 /app/config.php
 /app/vendor/
 /.phpunit.result.cache
+/dist/

@@ -1,5 +1,6 @@
 # Disposable hosts for ./t-http (compose project "chatcms-http"): the same site copy behind Apache with mod_php
-# and behind Apache with PHP-FPM, plus a runner on the host network that seeds the site and runs HtaccessTest.
+# and behind Apache with PHP-FPM, plus a runner on the host network that seeds the site and runs HtaccessTest and
+# EndToEndTest.
 # Never used for the developer's own site (compose.yaml); ./t-http sets the variables below and tears it down.
 services:
   web-php:
@@ -14,6 +15,7 @@ services:
     environment:
       APACHE_RUN_USER: "#${UID:-1000}"
       APACHE_RUN_GROUP: "#${GID:-1000}"
+      CHATCMS_DEV_AUTH: "1"   # disposable test host only: EndToEndTest signs in with the dev provider
   web-fpm:
     build:
       context: .
@@ -23,6 +25,8 @@ services:
     volumes:
       - ${CHATCMS_HTTP_TMP}/site:/var/www/site
       - ${CHATCMS_HTTP_TMP}/config-fpm.php:/var/www/site/public_html/app/config.php:ro
+    environment:
+      CHATCMS_DEV_AUTH: "1"   # disposable test host only: EndToEndTest signs in with the dev provider
   runner:
     build:
       context: .
