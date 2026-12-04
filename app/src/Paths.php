@@ -26,6 +26,8 @@ final readonly class Paths
     public function preview(): string { return $this->data . '/preview'; }
     public function cache(): string { return $this->data . '/cache'; }
     public function rendered(string $releaseId): string { return $this->public . '/releases/' . $releaseId; }
+    public function media(): string { return $this->public . '/media'; }
+    public function mediaStaging(): string { return $this->public . '/media/.staging'; }
     public function templates(): string { return $this->app . '/templates'; }
     public function schemaFile(): string { return $this->app . '/schema.php'; }
 }

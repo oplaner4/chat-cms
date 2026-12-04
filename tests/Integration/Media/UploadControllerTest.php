@@ -1,0 +1,246 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Media;
+
+use ChatCms\App;
+use ChatCms\Auth\AuthStore;
+use ChatCms\Auth\Http\Html;
+use ChatCms\Config;
+use ChatCms\Mcp\ActorResolver;
+use ChatCms\Media\MediaLimits;
+use ChatCms\Media\UploadController;
+use ChatCms\Media\UploadTickets;
+use ChatCms\Paths;
+use ChatCms\Tests\Support\FixedClock;
+use ChatCms\Tests\Support\ImageFixtures;
+use ChatCms\Tests\Support\TempSite;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\UploadedFile;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
+final class UploadControllerTest extends TestCase
+{
+    private const ALICE = ['provider' => 'github', 'uid' => '7', 'client' => 'test'];
+    private const BOB = ['provider' => 'github', 'uid' => '8', 'client' => 'test'];
+
+    private TempSite $site;
+    private FixedClock $clock;
+    private App $app;
+    private UploadTickets $tickets;
+    private UploadController $c;
+    private Psr17Factory $f;
+
+    protected function setUp(): void
+    {
+        $this->site = TempSite::createFromShipped();
+        $this->clock = new FixedClock('2026-12-04T10:00:00Z');
+        $config = new Config('https://cms.example.com', false, 20, [
+            ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
+        ]);
+        $this->app = App::boot($this->site->paths, $config, $this->clock);
+        $this->tickets = new UploadTickets(new AuthStore($this->site->paths, $this->clock), $this->clock);
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true, 'exif' => true]);
+        // The system pages ship with the code.
+        $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
+        $this->c = new UploadController($this->tickets, new ActorResolver($config), $this->app->media, $limits, $html);
+        $this->f = new Psr17Factory();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->site->destroy();
+    }
+
+    private function raw(string $ticket, string $bytes): ServerRequestInterface
+    {
+        return $this->f->createServerRequest('POST', 'https://cms.example.com/upload?t=' . $ticket)
+            ->withQueryParams(['t' => $ticket])
+            ->withHeader('Content-Type', 'application/octet-stream')
+            ->withBody($this->f->createStream($bytes));
+    }
+
+    private function multipart(string $ticket, ?UploadedFile $file): ServerRequestInterface
+    {
+        return $this->f->createServerRequest('POST', 'https://cms.example.com/upload?t=' . $ticket)
+            ->withQueryParams(['t' => $ticket])
+            ->withHeader('Content-Type', 'multipart/form-data; boundary=----x')
+            ->withUploadedFiles($file === null ? [] : ['file' => $file]);
+    }
+
+    private function get(string $ticket): ServerRequestInterface
+    {
+        return $this->f->createServerRequest('GET', 'https://cms.example.com/upload?t=' . $ticket)->withQueryParams(['t' => $ticket]);
+    }
+
+    /** @return array<string, mixed> */
+    private static function json(ResponseInterface $r): array
+    {
+        self::assertStringStartsWith('application/json', $r->getHeaderLine('Content-Type'));
+        $data = json_decode((string) $r->getBody(), true);
+        self::assertIsArray($data);
+        return $data;
+    }
+
+    private function mediaCount(): int
+    {
+        return count($this->app->media->list());
+    }
+
+    public function test_raw_upload_creates_media(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        $r = $this->c->receive($this->raw($issued['url_token'], ImageFixtures::jpeg(40, 20)));
+        self::assertSame(201, $r->getStatusCode(), (string) $r->getBody());
+        $body = self::json($r);
+        self::assertSame('done', $body['status']);
+        self::assertMatchesRegularExpression('/^m_[0-9a-f]{12}$/D', $body['media_id']);
+        self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+
+        $status = $this->tickets->status($issued['upload_id']);
+        self::assertSame('done', $status['status']);
+        self::assertSame($body['media_id'], $status['media_id']);
+        self::assertSame('A red and blue square', $this->app->media->list()[0]['alt']);
+        self::assertFileExists($this->site->paths->media() . '/' . $body['media_id'] . '/original.jpg');
+
+        // single use
+        $r = $this->c->receive($this->raw($issued['url_token'], ImageFixtures::jpeg(40, 20)));
+        self::assertSame(410, $r->getStatusCode());
+        self::assertSame('expired', self::json($r)['status']);
+    }
+
+    public function test_multipart_upload_html(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        $png = ImageFixtures::png(30, 30);
+        $file = new UploadedFile($this->f->createStream($png), strlen($png), UPLOAD_ERR_OK, 'evil.svg', 'image/svg+xml');
+        $r = $this->c->receive($this->multipart($issued['url_token'], $file));
+        self::assertSame(201, $r->getStatusCode(), (string) $r->getBody());
+        self::assertStringStartsWith('text/html', $r->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('Uploaded. You can go back to the chat.', (string) $r->getBody());
+        self::assertSame('no-referrer', $r->getHeaderLine('Referrer-Policy'));
+        $id = $this->tickets->status($issued['upload_id'])['media_id'];
+        // the type comes from the content, never from the client's name or type
+        self::assertFileExists($this->site->paths->media() . "/$id/original.png");
+    }
+
+    public function test_multipart_size_errors_and_missing_file(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'alt', 'purpose');
+        $t = $issued['url_token'];
+
+        $r = $this->c->receive($this->multipart($t, new UploadedFile($this->f->createStream(''), 0, UPLOAD_ERR_INI_SIZE)));
+        self::assertSame(422, $r->getStatusCode());
+        self::assertStringContainsString('too large', (string) $r->getBody());
+        self::assertSame(['status' => 'rejected', 'reason' => 'too_large', 'attempts_left' => 2], $this->tickets->status($issued['upload_id']));
+
+        // post_max_size exceeded: PHP drops the whole body, so no parts arrive at all
+        $r = $this->c->receive($this->multipart($t, null)->withHeader('Content-Length', '999999999'));
+        self::assertSame(422, $r->getStatusCode());
+        self::assertSame('too_large', $this->tickets->status($issued['upload_id'])['reason']);
+
+        $r = $this->c->receive($this->multipart($t, null));
+        self::assertSame(422, $r->getStatusCode());
+        self::assertSame(['status' => 'rejected', 'reason' => 'empty', 'attempts_left' => 0], $this->tickets->status($issued['upload_id']));
+        self::assertStringContainsString('Ask the chat for a new one', (string) $r->getBody());
+        self::assertSame(0, $this->mediaCount());
+    }
+
+    public function test_rejection_keeps_ticket_for_remaining_attempts(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        $svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>alert(1)</script></svg>';
+        $r = $this->c->receive($this->raw($issued['url_token'], $svg));
+        self::assertSame(422, $r->getStatusCode());
+        $body = self::json($r);
+        self::assertSame('rejected', $body['status']);
+        self::assertSame('unsupported_type', $body['reason']);
+        self::assertSame(2, $body['attempts_left']);
+        self::assertNotSame('', $body['message']);
+        self::assertSame(0, $this->mediaCount());
+
+        $r = $this->c->receive($this->raw($issued['url_token'], ImageFixtures::jpeg(40, 20)));
+        self::assertSame(201, $r->getStatusCode(), (string) $r->getBody());
+        self::assertSame('done', $this->tickets->status($issued['upload_id'])['status']);
+    }
+
+    public function test_raw_body_over_the_limit_is_too_large(): void
+    {
+        $config = new Config('https://cms.example.com', false, 20, [
+            ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
+        ], [], null, ['max_bytes' => 1000] + Config::MEDIA_DEFAULTS);
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1');
+        $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
+        $c = new UploadController($this->tickets, new ActorResolver($config), $this->app->media, $limits, $html);
+        $issued = $this->tickets->issue(self::ALICE, 'alt', 'purpose');
+        $r = $c->receive($this->raw($issued['url_token'], str_repeat('x', 5000)));
+        self::assertSame(422, $r->getStatusCode());
+        self::assertSame('too_large', self::json($r)['reason']);
+    }
+
+    public function test_blank_alt_for_an_image_counts_as_a_rejection(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, '   ', 'purpose');
+        $r = $this->c->receive($this->raw($issued['url_token'], ImageFixtures::jpeg(40, 20)));
+        self::assertSame(422, $r->getStatusCode());
+        $body = self::json($r);
+        self::assertSame('invalid_alt', $body['reason']);
+        self::assertSame(2, $body['attempts_left']);
+        self::assertStringNotContainsString('/', $body['message']);
+        self::assertSame(0, $this->mediaCount());
+    }
+
+    public function test_removed_user_is_refused(): void
+    {
+        $issued = $this->tickets->issue(self::BOB, 'alt', 'purpose');
+        $r = $this->c->receive($this->raw($issued['url_token'], ImageFixtures::jpeg(40, 20)));
+        self::assertSame(403, $r->getStatusCode());
+        self::assertSame(0, $this->mediaCount());
+        self::assertDirectoryDoesNotExist($this->site->paths->media() . '/m_');
+        // not given back
+        self::assertNull($this->tickets->peek($issued['url_token']));
+
+        $issued = $this->tickets->issue(self::BOB, 'alt', 'purpose');
+        $png = ImageFixtures::png(10, 10);
+        $r = $this->c->receive($this->multipart($issued['url_token'], new UploadedFile($this->f->createStream($png), strlen($png), UPLOAD_ERR_OK)));
+        self::assertSame(403, $r->getStatusCode());
+        self::assertStringStartsWith('text/html', $r->getHeaderLine('Content-Type'));
+        self::assertSame(0, $this->mediaCount());
+    }
+
+    public function test_get_page_and_expired_page(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A "red" door', '<b>x</b>');
+        $r = $this->c->show($this->get($issued['url_token']));
+        self::assertSame(200, $r->getStatusCode());
+        $html = (string) $r->getBody();
+        self::assertStringContainsString('&lt;b&gt;x&lt;/b&gt;', $html);
+        self::assertStringNotContainsString('<b>x</b>', $html);
+        self::assertStringContainsString('A &quot;red&quot; door', $html);
+        self::assertStringContainsString('enctype="multipart/form-data"', $html);
+        self::assertStringContainsString('name="file"', $html);
+        self::assertStringContainsString('method="post"', $html);
+        self::assertStringContainsString('3', $html);
+        self::assertStringContainsString('10 MB', $html);
+        self::assertStringContainsString('PDF', $html);
+        self::assertStringNotContainsString('<script', $html);
+        self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+        self::assertSame('no-referrer', $r->getHeaderLine('Referrer-Policy'));
+        // peeking does not use the ticket up
+        self::assertNotNull($this->tickets->peek($issued['url_token']));
+
+        $this->clock->advance('+901 seconds');
+        $r = $this->c->show($this->get($issued['url_token']));
+        self::assertSame(410, $r->getStatusCode());
+        self::assertStringContainsString('This upload link has expired or was already used. Ask the chat for a new one.', (string) $r->getBody());
+        self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+
+        foreach (['', 'nothex', str_repeat('a', 32)] as $bad) {
+            self::assertSame(410, $this->c->show($this->get($bad))->getStatusCode());
+        }
+        self::assertSame(410, $this->c->show($this->f->createServerRequest('GET', 'https://cms.example.com/upload'))->getStatusCode());
+    }
+}

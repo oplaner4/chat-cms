@@ -1,0 +1,27 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Media;
+
+/** The result of MediaProcessor::process(); file names are relative to the staging dir. */
+final readonly class ProcessedMedia
+{
+    /**
+     * @param string $sha256 of the received bytes
+     * @param int $bytes size of the stored original
+     * @param array<int,string> $variants width => file name inside the staging dir, e.g. 800 => 'w800.webp'
+     * @param list<string> $warnings e.g. 'orientation_not_checked'
+     */
+    public function __construct(
+        public string $mime,
+        public string $ext,
+        public ?int $width,
+        public ?int $height,
+        public string $sha256,
+        public int $bytes,
+        public array $variants,
+        public array $warnings,
+    ) {
+    }
+}

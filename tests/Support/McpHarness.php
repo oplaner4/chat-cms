@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Support;
 
 use ChatCms\App;
+use ChatCms\Auth\SafeFetcher;
 use ChatCms\Config;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Mcp\ErrorPresenter;
@@ -13,6 +14,7 @@ use ChatCms\Mcp\ToolRunner;
 use ChatCms\Mcp\Tools\AdminTools;
 use ChatCms\Mcp\Tools\DraftTools;
 use ChatCms\Mcp\Tools\EntryTools;
+use ChatCms\Mcp\Tools\MediaTools;
 use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
 
@@ -34,7 +36,8 @@ final class McpHarness
         }
     }
 
-    public static function create(): self
+    /** @param ?SafeFetcher $fetcher for import_media_from_url; tests pass one with fake resolver/transport */
+    public static function create(?SafeFetcher $fetcher = null): self
     {
         $site = TempSite::createFromShipped();
         $users = [
@@ -43,7 +46,7 @@ final class McpHarness
         ];
         file_put_contents($site->paths->app . '/config.php', '<?php return ' . var_export(['base_url' => 'http://localhost:8080', 'users' => $users], true) . ';');
         $clock = new FixedClock('2026-12-03T10:00:00Z');
-        $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock);
+        $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock, $fetcher);
         $app->installer->install();
         $runner = new ToolRunner(new ActorResolver($app->config), new ErrorPresenter($app->paths, $clock));
         return new self($app, $site, $runner);
@@ -56,6 +59,7 @@ final class McpHarness
             ...(new SiteTools($this->app))->definitions(),
             ...(new EntryTools($this->app))->definitions(),
             ...(new DraftTools($this->app))->definitions(),
+            ...(new MediaTools($this->app))->definitions(),
             ...(new ReleaseTools($this->app))->definitions(),
             ...(new AdminTools($this->app))->definitions(),
         ];

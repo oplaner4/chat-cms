@@ -432,4 +432,70 @@ final class DraftServiceTest extends TestCase
         $this->expectException(Conflict::class);
         $this->svc->patch($ed, 'page', 'a', [['op' => 'set', 'path' => '/title', 'value' => 'N']], 1);
     }
+
+    private static function mediaData(string $id, string $alt = 'Alt'): array
+    {
+        return ['file' => "$id/original.jpg", 'variants' => ['800' => "$id/w800.webp"], 'mime' => 'image/jpeg', 'width' => 1000, 'height' => 500, 'bytes' => 1234, 'sha256' => str_repeat('a', 64), 'alt' => $alt];
+    }
+
+    public function test_put_media_appends_version_and_audits(): void
+    {
+        $id = 'm_0123456789ab';
+        $rev = $this->manifests->draft()->revision;
+        self::assertSame(1, $this->svc->putMedia(Actors::editor(), $id, self::mediaData($id), null, 'media.add'));
+        self::assertTrue($this->svc->mediaExists($id));
+        $d = $this->manifests->draft();
+        self::assertSame($rev + 1, $d->revision);
+        self::assertSame($d->revision, $d->changedAt["media/$id"]);
+        self::assertSame("$id/w800.webp", $this->svc->get('media', $id)->data['variants']['800']);
+        $row = $this->audit->read(1)[0];
+        self::assertSame('media.add', $row['action']);
+        self::assertSame(['key' => "media/$id", 'version' => 1], $row['details']);
+
+        self::assertSame(2, $this->svc->putMedia(Actors::editor(), $id, self::mediaData($id, 'New'), 1, 'media.update', true));
+        try {
+            $this->svc->putMedia(Actors::editor(), $id, self::mediaData($id, 'Again'), 1, 'media.update');
+            self::fail('expected Conflict');
+        } catch (Conflict $e) {
+            self::assertSame(2, $e->currentVersion);
+        }
+    }
+
+    public function test_put_media_validates_schema_id_and_text(): void
+    {
+        $id = 'm_0123456789ab';
+        $cases = [
+            '/bytes' => ['bytes' => 'many'] + self::mediaData($id),
+            '/alt' => self::mediaData($id, ''),
+            '/caption' => ['caption' => str_repeat('c', 1001)] + self::mediaData($id),
+        ];
+        foreach ($cases as $path => $data) {
+            try {
+                $this->svc->putMedia(Actors::editor(), $id, $data, null, 'media.add');
+                self::fail("expected ValidationFailed for $path");
+            } catch (ValidationFailed $e) {
+                self::assertContains($path, array_map(static fn ($f) => $f->path, $e->errors));
+            }
+        }
+        $pdf = ['file' => "$id/original.pdf", 'variants' => [], 'mime' => 'application/pdf', 'bytes' => 10, 'sha256' => str_repeat('b', 64), 'alt' => ''];
+        self::assertSame(1, $this->svc->putMedia(null, $id, $pdf, null, 'media.add'));
+        $this->expectException(\ChatCms\Error\InvalidId::class);
+        $this->svc->putMedia(Actors::editor(), '../etc', self::mediaData('x'), null, 'media.add');
+    }
+
+    public function test_remove_media_takes_it_out_of_the_draft(): void
+    {
+        $id = 'm_0123456789ab';
+        $this->svc->removeMedia(Actors::editor(), $id, 'media.delete');   // absent: no-op
+        self::assertSame(0, $this->manifests->draft()->revision);
+        self::assertSame([], $this->audit->read());
+        $this->svc->putMedia(Actors::editor(), $id, self::mediaData($id), null, 'media.add');
+        $this->svc->removeMedia(Actors::editor(), $id, 'media.delete');
+        $d = $this->manifests->draft();
+        self::assertFalse($this->svc->mediaExists($id));
+        self::assertSame(2, $d->revision);
+        self::assertSame(2, $d->changedAt["media/$id"]);
+        self::assertSame('media.delete', $this->audit->read(1)[0]['action']);
+        self::assertSame([1], $this->entries->versions('media', $id), 'versions stay');
+    }
 }

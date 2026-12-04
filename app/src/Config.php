@@ -8,10 +8,13 @@ use ChatCms\Error\SchemaError;
 
 final readonly class Config
 {
+    public const MEDIA_DEFAULTS = ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false];
+
     /**
      * @param list<array{provider:string,id:string|int,name:string,role:string}> $users
      * @param array<string, array{provider:string, id:string|int, client:string}> $devTokens token => identity
      * @param array{provider:string, client_id?:string, client_secret?:string, discovery_url?:string, require_verified_email?:bool}|null $signin
+     * @param array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool} $media
      */
     public function __construct(
         public string $baseUrl,
@@ -20,6 +23,7 @@ final readonly class Config
         public array $users,
         public array $devTokens = [],
         public ?array $signin = null,
+        public array $media = self::MEDIA_DEFAULTS,
     ) {
     }
 
@@ -49,7 +53,7 @@ final readonly class Config
         if (!is_array($users)) {
             throw new SchemaError('Config: users must be a list');
         }
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null));
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), self::media($raw['media'] ?? []));
     }
 
     /**
@@ -116,6 +120,48 @@ final readonly class Config
                 throw new SchemaError('Config: dev_tokens client must be a string');
             }
             $out[$token] = ['provider' => $provider, 'id' => $id, 'client' => $client];
+        }
+        return $out;
+    }
+
+    /** @return array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool} */
+    private static function media(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            throw new SchemaError('Config: media must be an array');
+        }
+        $out = self::MEDIA_DEFAULTS;
+        foreach (['max_bytes', 'max_pixels'] as $k) {
+            if (!array_key_exists($k, $raw)) {
+                continue;
+            }
+            if (!is_int($raw[$k]) || $raw[$k] < 1) {
+                throw new SchemaError("Config: media.$k must be a positive integer");
+            }
+            $out[$k] = $raw[$k];
+        }
+        if (array_key_exists('variant_widths', $raw)) {
+            $w = $raw['variant_widths'];
+            $valid = is_array($w) && array_is_list($w) && count($w) >= 1 && count($w) <= 4
+                && count(array_unique($w)) === count($w);
+            if ($valid) {
+                foreach ($w as $n) {
+                    if (!is_int($n) || $n < 100 || $n > 4000) {
+                        $valid = false;
+                        break;
+                    }
+                }
+            }
+            if (!$valid) {
+                throw new SchemaError('Config: media.variant_widths must be 1 to 4 distinct integers between 100 and 4000');
+            }
+            $out['variant_widths'] = $w;
+        }
+        if (array_key_exists('allow_http_import', $raw)) {
+            if (!is_bool($raw['allow_http_import'])) {
+                throw new SchemaError('Config: media.allow_http_import must be true or false');
+            }
+            $out['allow_http_import'] = $raw['allow_http_import'];
         }
         return $out;
     }

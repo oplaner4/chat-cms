@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Http;
 
 use ChatCms\App;
+use ChatCms\Auth\AuthStore;
 use ChatCms\Config;
+use ChatCms\Media\UploadTickets;
+use ChatCms\SystemClock;
+use ChatCms\Tests\Support\ImageFixtures;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
 
@@ -30,6 +34,15 @@ final class SmokeTest extends TestCase
         symlink("$repo/app/vendor", "$root/app/vendor");
         copy("$repo/public_html/index.php", "$root/public_html/index.php");
         symlink("$repo/app/templates-system", "$root/app/templates-system");
+        // php -S has no .htaccess: like Apache, it serves uploaded media files itself and sends the rest to index.php.
+        file_put_contents("$root/router.php", <<<'PHP'
+            <?php
+            $path = (string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+            if (preg_match('#^/media/m_[0-9a-f]{12}/[a-z0-9]+\.(jpg|png|webp|gif|pdf)$#D', $path) === 1) {
+                return false;
+            }
+            require __DIR__ . '/public_html/index.php';
+            PHP);
 
         $this->port = self::freePort();
         $config = [
@@ -72,7 +85,7 @@ final class SmokeTest extends TestCase
             'CHATCMS_DEV_AUTH' => '1',
             'PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin',
         ];
-        $command = [PHP_BINARY, '-S', "127.0.0.1:{$this->port}", '-t', "$root/public_html", "$root/public_html/index.php"];
+        $command = [PHP_BINARY, '-S', "127.0.0.1:{$this->port}", '-t', "$root/public_html", "$root/router.php"];
         $this->process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root, $env);
         self::assertIsResource($this->process);
 
@@ -268,10 +281,39 @@ final class SmokeTest extends TestCase
         }
         self::assertSame(404, $this->request('POST', '/oauth/token', 'grant_type=x', ['Content-Type' => 'application/x-www-form-urlencoded'])['status']);
         self::assertSame(200, $this->request('GET', '/.well-known/oauth-protected-resource/mcp')['status']);
+        // Upload links need no sign-in: the route exists (an unknown ticket is 410, not 404).
+        self::assertSame(410, $this->request('GET', '/upload?t=' . str_repeat('a', 32))['status']);
         $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => ['name' => 'describe_site', 'arguments' => new \stdClass()]]);
         self::assertSame(200, $r['status'], $r['body']);
         // No OAuth key was ever needed.
         self::assertDirectoryDoesNotExist($this->site->root() . '/data/auth/keys');
+    }
+
+    public function test_upload_endpoint_end_to_end(): void
+    {
+        $tickets = new UploadTickets(new AuthStore($this->site->paths, new SystemClock()), new SystemClock());
+        $issued = $tickets->issue(['provider' => 'github', 'uid' => '7', 'client' => 'smoke'], 'A red and blue square', 'smoke test');
+        $path = '/upload?t=' . $issued['url_token'];
+
+        $r = $this->request('GET', $path);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertStringContainsString('enctype="multipart/form-data"', $r['body']);
+        self::assertSame('no-store', $r['headers']['cache-control'] ?? null);
+
+        $r = $this->request('POST', $path, ImageFixtures::png(64, 32), ['Content-Type' => 'image/png']);
+        self::assertSame(201, $r['status'], $r['body']);
+        $id = json_decode($r['body'], true)['media_id'] ?? '';
+        self::assertMatchesRegularExpression('/^m_[0-9a-f]{12}$/D', $id);
+        self::assertSame(['status' => 'done', 'media_id' => $id, 'warnings' => []], $tickets->status($issued['upload_id']));
+
+        $r = $this->request('GET', "/media/$id/original.png");
+        self::assertSame(200, $r['status']);
+        self::assertStringStartsWith('image/png', $r['headers']['content-type'] ?? '');
+        self::assertSame([64, 32], array_slice((array) getimagesizefromstring($r['body']), 0, 2));
+
+        // used up
+        self::assertSame(410, $this->request('POST', $path, ImageFixtures::png(8, 8), ['Content-Type' => 'image/png'])['status']);
+        self::assertSame(410, $this->request('GET', $path)['status']);
     }
 
     public function test_server_error_is_generic_and_logged(): void

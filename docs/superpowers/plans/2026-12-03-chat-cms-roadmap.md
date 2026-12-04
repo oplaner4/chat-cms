@@ -49,3 +49,14 @@ Sign-in work deliberately left for Plan 5:
 - **CORS** for browser-based MCP clients.
 - **HEAD** handling on the auth and preview routes.
 - **Known limitation:** one sign-in flow per browser at a time (the flow cookie); document it.
+
+### Hand-off from Plan 4
+
+Media work deliberately left for Plan 5:
+
+- **Clean-up:** schedule `MediaLibrary::sweepAbandoned()` (also clears `media/.staging` folders older than 1 h) and `AuthStore::purgeExpired()` (upload tickets and statuses) in the hourly clean-up.
+- **`media/.htaccess`:** verify under PHP-FPM and LiteSpeed (verified under mod_php only); the health-check probe that `media/` answers 200/404, not 500; warn when `exif` is missing.
+- **Limits:** report `memory_limit` in `site_health` (below 256M a 12 MP photo is refused; see README).
+- **Tall images:** a variant taller than 16383 px cannot be written as WebP; reject such images with `MediaRejected` (or fall back to the original format) instead of an internal error.
+- **Tool claims:** give tool handlers the raw claims instead of splitting `Actor::$id` at the first colon (used by `request_upload`).
+- **Upload status:** record `rejected`/`not_allowed` when a removed user posts to an upload link; optionally bind `check_upload` to the requester.

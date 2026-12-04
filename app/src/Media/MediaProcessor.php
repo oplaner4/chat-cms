@@ -1,0 +1,285 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Media;
+
+use ChatCms\Error\MediaRejected;
+use Intervention\Gif\Decoder as GifDecoder;
+use Intervention\Gif\Exceptions\GifException;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\Exceptions\ImageException;
+use Intervention\Image\ImageManager;
+
+/**
+ * Turns untrusted uploaded bytes into safe files in a staging folder: the type is decided by
+ * content only, images are re-encoded with GD (except animated GIFs), PDFs are stored as-is.
+ */
+final class MediaProcessor
+{
+    /** finfo type => extension; nothing else is accepted (SVG never). */
+    private const TYPES = [
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+        'image/gif' => 'gif',
+        'application/pdf' => 'pdf',
+    ];
+
+    private const QUALITY_ORIGINAL = 88;
+    private const QUALITY_VARIANT = 82;
+
+    public function __construct(private readonly MediaLimits $limits)
+    {
+    }
+
+    /**
+     * Writes original.<ext> and the variants into $stagingDir (must exist, empty).
+     *
+     * @throws MediaRejected
+     */
+    public function process(string $bytes, string $stagingDir): ProcessedMedia
+    {
+        $size = strlen($bytes);
+        if ($size === 0) {
+            throw new MediaRejected('empty', 'The file is empty.');
+        }
+        $max = $this->limits->maxBytes();
+        if ($size > $max) {
+            throw new MediaRejected('too_large', sprintf('This file is %s; the limit is %s. Please upload a smaller file.', self::humanBytes($size), self::humanBytes($max)));
+        }
+
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        if (!is_string($mime) || !isset(self::TYPES[$mime])) {
+            throw new MediaRejected('unsupported_type', 'This type of file is not accepted. Please upload a JPEG, PNG, WebP or GIF image, or a PDF.');
+        }
+        $ext = self::TYPES[$mime];
+        if ($mime === 'image/webp' && self::webpHasChunk($bytes, 'ANIM')) {
+            throw new MediaRejected('unsupported_type', 'Animated WebP is not supported; upload a GIF or a still image.');
+        }
+        $sha256 = hash('sha256', $bytes);
+
+        if ($mime === 'application/pdf') {
+            $this->write("$stagingDir/original.pdf", $bytes);
+            return new ProcessedMedia($mime, $ext, null, null, $sha256, $size, [], []);
+        }
+
+        $info = @getimagesizefromstring($bytes);
+        if ($info === false || ($info[0] ?? 0) < 1 || ($info[1] ?? 0) < 1) {
+            throw self::corrupt();
+        }
+        if (($info['mime'] ?? '') !== $mime) {
+            throw new MediaRejected('type_mismatch', 'The contents of this file do not match its image type, so it was not accepted.');
+        }
+        [$w, $h] = [(int) $info[0], (int) $info[1]];
+        $this->checkPixels($w, $h);
+
+        if ($mime === 'image/gif' && $this->isAnimatedGif($bytes)) {
+            // stored as-is (re-encoding animations with GD is lossy and slow); the first frame must decode
+            $first = @imagecreatefromstring($bytes);
+            if ($first === false) {
+                throw self::corrupt();
+            }
+            unset($first);
+            $this->write("$stagingDir/original.gif", $bytes);
+            return new ProcessedMedia($mime, $ext, $w, $h, $sha256, $size, [], []);
+        }
+
+        return $this->reencode($bytes, $mime, $ext, $sha256, $stagingDir);
+    }
+
+    /**
+     * Decoding is done by Intervention; everything after works on the one GD image directly
+     * (Intervention's encoders and modifiers would each clone the full image), so at most two
+     * full-size bitmaps exist at once: while GD decodes a PNG or WebP, or while a quarter-turn
+     * orientation is applied. See MediaLimits::BYTES_PER_PIXEL.
+     */
+    private function reencode(string $bytes, string $mime, string $ext, string $sha256, string $stagingDir): ProcessedMedia
+    {
+        $exif = $this->limits->exif();
+        $gd = $this->decode($bytes, $mime === 'image/jpeg' && $exif);
+        [$w, $h] = [imagesx($gd), imagesy($gd)];
+
+        $variantMime = $this->limits->webp() ? 'image/webp' : ($mime === 'image/gif' ? 'image/png' : $mime);
+        $variantExt = self::TYPES[$variantMime];
+        $widths = array_reverse(array_values(array_filter($this->limits->variantWidths(), static fn (int $vw): bool => $vw < $w)));
+
+        $written = [];
+        $variants = [];
+        try {
+            $written[] = $file = "$stagingDir/original.$ext";
+            $this->encode($gd, $mime, self::QUALITY_ORIGINAL, $file);
+            // largest variant first, each next one from the previous: the full-size bitmap is freed
+            // as soon as the largest variant exists
+            foreach ($widths as $vw) {
+                $gd = self::scaled($gd, $vw, max(1, (int) round($vw / ($w / $h))));
+                $name = "w$vw.$variantExt";
+                $written[] = "$stagingDir/$name";
+                $this->encode($gd, $variantMime, self::QUALITY_VARIANT, "$stagingDir/$name");
+                $variants[$vw] = $name;
+            }
+        } catch (\Throwable $e) {
+            foreach ($written as $f) {
+                @unlink($f);
+            }
+            throw $e;
+        }
+        unset($gd);
+        ksort($variants);
+
+        // Warn when an orientation tag may exist that was not applied: JPEG without the exif
+        // extension, and WebP carrying EXIF (only JPEG orientation is read, and the GD re-encode
+        // drops the tag).
+        $unchecked = ($mime === 'image/jpeg' && !$exif) || ($mime === 'image/webp' && self::webpHasChunk($bytes, 'EXIF'));
+        $warnings = $unchecked ? ['orientation_not_checked'] : [];
+
+        clearstatcache(true, $file);
+        return new ProcessedMedia($mime, $ext, $w, $h, $sha256, (int) filesize($file), $variants, $warnings);
+    }
+
+    /** Truecolor GD image with alpha kept, EXIF orientation applied when $orient. */
+    private function decode(string $bytes, bool $orient): \GdImage
+    {
+        $manager = new ImageManager(new Driver(), autoOrientation: false, decodeAnimation: false, strip: true);
+        try {
+            $image = $manager->decodeBinary($bytes);
+        } catch (ImageException) {
+            throw self::corrupt();
+        }
+        $tag = $orient ? $image->exif('IFD0.Orientation') : null;
+        $gd = $image->core()->native();
+        unset($image);
+        if (!$gd instanceof \GdImage) {
+            throw self::corrupt();
+        }
+        imagealphablending($gd, false);
+        imagesavealpha($gd, true);
+        imageinterlace($gd, false);
+        return self::orient($gd, is_numeric($tag) ? (int) $tag : 1);
+    }
+
+    /**
+     * EXIF orientation 2–8. imagerotate() turns counter-clockwise; exact multiples of 90° take
+     * GD's lossless path. Flips are done in place.
+     */
+    private static function orient(\GdImage $gd, int $orientation): \GdImage
+    {
+        if (in_array($orientation, [2, 5, 7], true)) {
+            imageflip($gd, IMG_FLIP_HORIZONTAL);
+        }
+        if ($orientation === 4) {
+            imageflip($gd, IMG_FLIP_VERTICAL);
+        }
+        $angle = match ($orientation) {
+            3 => 180,
+            5, 8 => 90,
+            6, 7 => 270,
+            default => 0,
+        };
+        if ($angle === 0) {
+            return $gd;
+        }
+        $rotated = imagerotate($gd, $angle, 0);
+        unset($gd);
+        if ($rotated === false) {
+            throw self::corrupt();
+        }
+        imagealphablending($rotated, false);
+        imagesavealpha($rotated, true);
+        return $rotated;
+    }
+
+    private static function scaled(\GdImage $src, int $w, int $h): \GdImage
+    {
+        $out = imagecreatetruecolor($w, $h);
+        imagealphablending($out, false);
+        imagesavealpha($out, true);
+        imagefill($out, 0, 0, imagecolorallocatealpha($out, 0, 0, 0, 127));
+        imagecopyresampled($out, $src, 0, 0, 0, 0, $w, $h, imagesx($src), imagesy($src));
+        return $out;
+    }
+
+    /** Writes straight to the file: no encoded copy is held in memory. */
+    private function encode(\GdImage $gd, string $mime, int $quality, string $file): void
+    {
+        $ok = match ($mime) {
+            'image/jpeg' => imagejpeg($gd, $file, $quality),
+            'image/webp' => imagewebp($gd, $file, $quality),
+            'image/png' => imagepng($gd, $file),
+            'image/gif' => imagegif($gd, $file),
+        };
+        if (!$ok || !is_file($file) || filesize($file) === 0) {
+            throw new \RuntimeException('Could not write a staged media file');
+        }
+    }
+
+    private function checkPixels(int $w, int $h): void
+    {
+        $max = $this->limits->maxPixels();
+        if ($max === 0) {
+            throw new MediaRejected('too_many_pixels', 'The server does not have enough memory to process images. Please ask the site administrator to raise the PHP memory_limit.');
+        }
+        if ($w * $h > $max) {
+            throw new MediaRejected('too_many_pixels', sprintf(
+                'This image is %d × %d pixels; the limit is %s megapixels. Please upload a smaller image.',
+                $w,
+                $h,
+                self::megapixels($max),
+            ));
+        }
+    }
+
+    /** More than one image descriptor; a GIF whose structure cannot be parsed is rejected. */
+    private function isAnimatedGif(string $bytes): bool
+    {
+        try {
+            return GifDecoder::decode($bytes)->isAnimated();
+        } catch (GifException) {
+            throw self::corrupt();
+        }
+    }
+
+    private function write(string $file, string $data): void
+    {
+        if (file_put_contents($file, $data) !== strlen($data)) {
+            throw new \RuntimeException('Could not write a staged media file');
+        }
+    }
+
+    private static function corrupt(): MediaRejected
+    {
+        return new MediaRejected('corrupt', 'The image could not be read; it may be damaged or incomplete.');
+    }
+
+    /** Rounded down to one decimal, so the stated limit is never above the real one. */
+    private static function megapixels(int $pixels): string
+    {
+        $tenths = intdiv($pixels, 100_000);
+        return $tenths % 10 === 0 ? (string) intdiv($tenths, 10) : intdiv($tenths, 10) . '.' . ($tenths % 10);
+    }
+
+    /** Walks the top-level RIFF chunks of a WebP file looking for a chunk with this FourCC. */
+    private static function webpHasChunk(string $bytes, string $fourcc): bool
+    {
+        $len = strlen($bytes);
+        for ($pos = 12; $pos + 8 <= $len;) {
+            if (substr($bytes, $pos, 4) === $fourcc) {
+                return true;
+            }
+            $size = unpack('V', substr($bytes, $pos + 4, 4))[1];
+            $pos += 8 + $size + ($size % 2);
+        }
+        return false;
+    }
+
+    public static function humanBytes(int $n): string
+    {
+        if ($n >= 1_000_000) {
+            return rtrim(rtrim(number_format($n / 1_000_000, 1, '.', ''), '0'), '.') . ' MB';
+        }
+        if ($n >= 10_000) {
+            return rtrim(rtrim(number_format($n / 1_000, 1, '.', ''), '0'), '.') . ' kB';
+        }
+        return "$n bytes";
+    }
+}

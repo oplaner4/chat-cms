@@ -1,0 +1,238 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Mcp\Tools;
+
+use ChatCms\Actor;
+use ChatCms\App;
+use ChatCms\Auth\AuthStore;
+use ChatCms\Error\NotFound;
+use ChatCms\Error\ValidationFailed;
+use ChatCms\Mcp\ToolArgs;
+use ChatCms\Mcp\ToolDefinition;
+use ChatCms\Media\MediaLimits;
+use ChatCms\Media\UploadTickets;
+use ChatCms\Role;
+use ChatCms\Schema\FieldError;
+
+/** Tools for images and files: upload links, import from a URL, and the media library. URLs are absolute. */
+final class MediaTools
+{
+    /** The accepted file types, decided by content. */
+    public const TYPES = ['jpeg', 'png', 'webp', 'gif', 'pdf'];
+
+    private const MAX_ALT = 500;
+    private const MAX_PURPOSE = 200;
+    private const MAX_LIMIT = 200;
+
+    /** What an agent can tell the user about a refused upload, by reason. */
+    private const REASONS = [
+        'too_large' => 'the file is larger than the size limit',
+        'empty' => 'no file arrived, or it arrived incomplete',
+        'unsupported_type' => 'the file is not a JPEG, PNG, WebP or GIF image or a PDF',
+        'type_mismatch' => 'the file content does not match its image type',
+        'too_many_pixels' => 'the image has too many pixels',
+        'corrupt' => 'the file could not be read',
+        'invalid_alt' => 'the alt text given with the link does not fit',
+        'server_error' => 'the server failed while storing it',
+    ];
+
+    private readonly UploadTickets $tickets;
+    private readonly MediaLimits $limits;
+
+    public function __construct(private readonly App $app, ?UploadTickets $tickets = null, ?MediaLimits $limits = null)
+    {
+        $this->tickets = $tickets ?? new UploadTickets(new AuthStore($app->paths, $app->clock), $app->clock);
+        $this->limits = $limits ?? new MediaLimits($app->config);
+    }
+
+    /** @return list<ToolDefinition> */
+    public function definitions(): array
+    {
+        $mediaId = ['type' => 'string', 'description' => 'A media id like m_0123456789ab'];
+        $schema = static fn (array $props, array $required): array => ['type' => 'object', 'properties' => $props, 'required' => $required, 'additionalProperties' => false];
+        $def = static fn (string $name, string $title, string $description, array $schema, array $annotations, \Closure $h, Role $role = Role::Editor): ToolDefinition
+            => new ToolDefinition($name, $title, $description, $schema, $annotations, $role, $h);
+
+        return [
+            $def('request_upload', 'Request an upload link',
+                'Get a one-time link where the user uploads one image or PDF from their device. Pass alt (a description of the image, 1-500 characters) and purpose (what it is for, shown on the upload page). Give the user the url; it works for 15 minutes and 3 attempts. Then call check_upload with upload_id. Uploaded files are reachable by their direct link immediately, before publish. An identical file already in the library keeps its existing alt text; use update_media to change it.',
+                $schema(['alt' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_ALT], 'purpose' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_PURPOSE]], ['alt', 'purpose']),
+                [], fn (ToolArgs $a, Actor $u): array => $this->requestUpload($a, $u)),
+            $def('check_upload', 'Check an upload',
+                'Check whether the user has uploaded the file for an upload link. status is waiting, done (with media_id and media), rejected (with reason; when can_retry is true the user can try again with the same link) or expired (request a new link).',
+                $schema(['upload_id' => ['type' => 'string']], ['upload_id']),
+                ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->checkUpload($a)),
+            $def('import_media_from_url', 'Import a file from a URL',
+                'Download an image or PDF from a public http(s) URL into the media library. Pass alt (required for images) and optionally caption. Identical files are stored once (deduplicated: true). An identical file already in the library keeps its existing alt text; use update_media to change it.',
+                $schema(['url' => ['type' => 'string'], 'alt' => ['type' => 'string', 'maxLength' => self::MAX_ALT], 'caption' => ['type' => 'string', 'maxLength' => 1000]], ['url', 'alt']),
+                [], fn (ToolArgs $a, Actor $u): array => $this->import($a, $u)),
+            $def('list_media', 'List media',
+                'List the images and files in the draft, most recently changed first, with their URL, size, alt text and version.',
+                $schema(['limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => self::MAX_LIMIT], 'offset' => ['type' => 'integer', 'minimum' => 0]], []),
+                ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->list($a)),
+            $def('get_media', 'Read a media item',
+                'Read one image or file: URLs of the original and its resized variants, alt text, caption, version (the base_version for update_media) and which entries use it in the draft and live.',
+                $schema(['media_id' => $mediaId], ['media_id']),
+                ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->get($a->string('media_id'))),
+            $def('update_media', 'Change alt text or caption',
+                'Change the alt text and/or caption of an image or file. Pass base_version from get_media; an empty caption removes it.',
+                $schema(['media_id' => $mediaId, 'base_version' => ['type' => 'integer', 'minimum' => 1], 'alt' => ['type' => 'string', 'maxLength' => self::MAX_ALT], 'caption' => ['type' => 'string', 'maxLength' => 1000]], ['media_id', 'base_version']),
+                ['idempotent' => true], fn (ToolArgs $a, Actor $u): array => $this->update($a, $u)),
+            $def('delete_media', 'Remove a media item',
+                'Remove an image or file from the media library of the draft; ask the user first. Refused while a draft entry uses it. The file stays reachable until purge_media.',
+                $schema(['media_id' => $mediaId], ['media_id']),
+                ['destructive' => true], fn (ToolArgs $a, Actor $u): array => $this->delete($a, $u)),
+            $def('purge_media', 'Delete a file for good',
+                'Delete the file itself, for takedowns; publishers only; ask the user first. Without confirm it only reports the impact: live_affected, the releases and entry versions that use it, and used_in_draft (draft entries using it; confirm is refused until they no longer do). With confirm: true it deletes the file.',
+                $schema(['media_id' => $mediaId, 'confirm' => ['type' => 'boolean']], ['media_id']),
+                ['destructive' => true], fn (ToolArgs $a, Actor $u): array => $this->app->media->purge($u, $a->string('media_id'), $a->bool('confirm', false)),
+                Role::Publisher),
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    private function requestUpload(ToolArgs $a, Actor $u): array
+    {
+        $alt = trim($a->string('alt'));
+        $purpose = trim($a->string('purpose'));
+        $errors = [];
+        $altLength = mb_strlen($alt, 'UTF-8');
+        if ($altLength < 1 || $altLength > self::MAX_ALT) {
+            $errors[] = new FieldError('/alt', 'must be 1 to ' . self::MAX_ALT . ' characters: describe what the image shows');
+        }
+        $purposeLength = mb_strlen($purpose, 'UTF-8');
+        if ($purposeLength < 1 || $purposeLength > self::MAX_PURPOSE) {
+            $errors[] = new FieldError('/purpose', 'must be 1 to ' . self::MAX_PURPOSE . ' characters');
+        }
+        if ($errors !== []) {
+            throw new ValidationFailed($errors);
+        }
+        $t = $this->tickets->issue(self::claims($u), $alt, $purpose);
+        return [
+            'upload_id' => $t['upload_id'],
+            'url' => $this->app->config->baseUrl . '/upload?t=' . $t['url_token'],
+            'expires_at' => $t['expires_at'],
+            'max_bytes' => $this->limits->maxBytes(),
+            'types' => self::TYPES,
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    private function checkUpload(ToolArgs $a): array
+    {
+        $id = $a->string('upload_id');
+        if (preg_match('/^[0-9a-f]{32}$/D', $id) !== 1) {
+            throw new ValidationFailed([new FieldError('/upload_id', 'must be the upload_id from request_upload')]);
+        }
+        $s = $this->tickets->status($id);
+        $reason = $s['reason'] ?? null;
+        $left = $s['attempts_left'] ?? 0;
+        switch ($s['status']) {
+            case 'done':
+                try {
+                    $s['media'] = $this->get($s['media_id'] ?? '');
+                } catch (NotFound) {
+                    $s['media'] = null;   // removed from the draft since
+                }
+                return $s + ['can_retry' => false];
+            case 'waiting':
+                return $s + ['can_retry' => false, 'message' => 'The user has not uploaded a file yet.'];
+            case 'rejected':
+                $why = self::REASONS[$reason] ?? 'it was refused';
+                if ($left > 0 && $reason !== 'invalid_alt') {
+                    return $s + ['can_retry' => true, 'message' => "The file was not accepted: $why. The user can try again with the same link ($left attempts left)."];
+                }
+                return $s + ['can_retry' => false, 'message' => "The file was not accepted: $why. Call request_upload for a new link."];
+            default:
+                return $s + ['can_retry' => false, 'message' => 'The upload link has expired. Call request_upload for a new link.'];
+        }
+    }
+
+    /** @return array<string,mixed> */
+    private function import(ToolArgs $a, Actor $u): array
+    {
+        $r = $this->app->mediaImporter->import($u, $a->string('url'), $a->string('alt'), $a->optionalString('caption'));
+        return ['media_id' => $r->id, 'deduplicated' => $r->deduplicated, 'warnings' => $r->warnings, 'media' => $this->get($r->id)];
+    }
+
+    /** @return array<string,mixed> */
+    private function list(ToolArgs $a): array
+    {
+        $limit = $a->optionalInt('limit') ?? 100;
+        $offset = $a->optionalInt('offset') ?? 0;
+        $errors = [];
+        if ($limit < 1 || $limit > self::MAX_LIMIT) {
+            $errors[] = new FieldError('/limit', 'must be between 1 and ' . self::MAX_LIMIT);
+        }
+        if ($offset < 0) {
+            $errors[] = new FieldError('/offset', 'must not be negative');
+        }
+        if ($errors !== []) {
+            throw new ValidationFailed($errors);
+        }
+        $total = 0;
+        foreach (array_keys($this->app->manifests->draft()->entries) as $key) {
+            if (preg_match('#^media/m_[0-9a-f]{12}$#D', (string) $key) === 1) {
+                $total++;
+            }
+        }
+        $items = [];
+        foreach ($this->app->media->list($limit, $offset) as $m) {
+            $m['url'] = $this->absolute($m['url']);
+            $items[] = $m;
+        }
+        return ['media' => $items, 'total' => $total];
+    }
+
+    /** @return array<string,mixed> */
+    private function get(string $id): array
+    {
+        $m = $this->app->media->get($id);
+        $m['url'] = $this->absolute($m['url']);
+        $variants = [];
+        foreach ($m['variants'] as $w => $path) {
+            $variants[(string) $w] = $this->absolute($path);
+        }
+        $m['variants'] = $variants === [] ? new \stdClass() : $variants;   // {} on the wire, not []
+        return $m;
+    }
+
+    /** @return array<string,mixed> */
+    private function update(ToolArgs $a, Actor $u): array
+    {
+        $id = $a->string('media_id');
+        $base = $a->int('base_version');
+        $alt = $a->optionalString('alt');
+        $caption = $a->optionalString('caption');
+        if ($alt === null && $caption === null) {
+            throw new ValidationFailed([new FieldError('/alt', 'pass alt, caption or both')]);
+        }
+        return ['media_id' => $id, 'version' => $this->app->media->update($u, $id, $base, $alt, $caption)];
+    }
+
+    /** @return array<string,mixed> */
+    private function delete(ToolArgs $a, Actor $u): array
+    {
+        $id = $a->string('media_id');
+        $this->app->media->delete($u, $id);
+        return ['media_id' => $id, 'deleted' => true];
+    }
+
+    private function absolute(string $sitePath): string
+    {
+        return $this->app->config->baseUrl . $sitePath;
+    }
+
+    /**
+     * The token claims the actor was resolved from (ActorResolver builds the id as provider:uid), so
+     * UploadController's ActorResolver::resolve() finds the same user when the file arrives.
+     * @return array{provider:string, uid:string, client:string}
+     */
+    private static function claims(Actor $u): array
+    {
+        [$provider, $uid] = explode(':', $u->id, 2) + [1 => ''];
+        return ['provider' => $provider, 'uid' => $uid, 'client' => $u->client];
+    }
+}

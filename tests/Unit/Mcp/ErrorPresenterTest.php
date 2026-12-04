@@ -7,7 +7,10 @@ namespace ChatCms\Tests\Unit\Mcp;
 use ChatCms\Draft\Change;
 use ChatCms\Error\Conflict;
 use ChatCms\Error\DraftHasChanges;
+use ChatCms\Error\FetchRefused;
 use ChatCms\Error\Forbidden;
+use ChatCms\Error\MediaInUse;
+use ChatCms\Error\MediaRejected;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
@@ -50,6 +53,17 @@ final class ErrorPresenterTest extends TestCase
         self::assertSame(9, $this->p()->present(new DraftHasChanges([$ch], 9))['details']['draft_revision']);
         self::assertSame(['errors' => [['path' => '/title', 'message' => 'is required']]], $this->p()->present(new ValidationFailed([new FieldError('/title', 'is required')]))['details']);
         self::assertSame(['required_role' => 'publisher'], $this->p()->present(new Forbidden(Role::Publisher))['details']);
+    }
+
+    public function test_error_details(): void
+    {
+        $r = $this->p()->present(new MediaRejected('too_large', 'This file is too large; the limit is 10 MB.'));
+        self::assertSame(['error' => 'MediaRejected', 'message' => 'This file is too large; the limit is 10 MB.', 'details' => ['reason' => 'too_large']], $r);
+        $r = $this->p()->present(new MediaInUse('m_0123456789ab', ['page/about', 'page/home']));
+        self::assertSame('MediaInUse', $r['error']);
+        self::assertSame(['media_id' => 'm_0123456789ab', 'used_by' => ['page/about', 'page/home']], $r['details']);
+        $r = $this->p()->present(new FetchRefused('address is not public'));
+        self::assertSame(['error' => 'FetchRefused', 'message' => 'Fetch refused: address is not public', 'details' => []], $r);
     }
 
     public function test_other_domain_errors(): void

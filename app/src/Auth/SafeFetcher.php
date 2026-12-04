@@ -72,7 +72,7 @@ final class SafeFetcher
                 'allow_http' => $allowHttp,
             ]);
             if (strlen($result->body) > $maxBytes) {
-                throw new FetchRefused('response too large');
+                throw new FetchRefused(FetchRefused::TOO_LARGE);
             }
             $location = trim($result->headers['location'] ?? '');
             if (!in_array($result->status, self::REDIRECT_STATUSES, true) || $location === '') {
@@ -332,7 +332,7 @@ final class SafeFetcher
         $connectedTo = (string) curl_getinfo($ch, CURLINFO_PRIMARY_IP);
 
         if ($tooLarge || $errno === CURLE_FILESIZE_EXCEEDED) {
-            throw new FetchRefused('response too large');
+            throw new FetchRefused(FetchRefused::TOO_LARGE);
         }
         if ($errno === CURLE_OPERATION_TIMEDOUT) {
             throw new FetchRefused('timed out');
