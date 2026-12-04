@@ -31,7 +31,7 @@ use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupController;
 use ChatCms\Paths;
 use Http\Discovery\Psr17Factory;
-use Laminas\HttpHandlerRunner\Emitter\SapiEmitter;
+use Laminas\HttpHandlerRunner\Emitter\SapiStreamEmitter;
 
 $paths = null;
 
@@ -123,7 +123,8 @@ try {
             ->withHeader('Retry-After', '3600')
             ->withHeader('Cache-Control', 'no-store');
     }
-    (new SapiEmitter())->emit($response);
+    // Streamed in 8 KiB chunks: a backup download can be larger than memory_limit.
+    (new SapiStreamEmitter())->emit($response);
 
     // Housekeeping after the response is out (once an hour, one run at a time); it never reaches the client.
     // Nothing to keep house for before the site is installed.

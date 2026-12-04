@@ -77,7 +77,8 @@ final class SmokeTest extends TestCase
         return $port;
     }
 
-    private function startServer(): void
+    /** @param list<string> $phpArgs extra php CLI options for the server process (e.g. -d settings) */
+    private function startServer(array $phpArgs = []): void
     {
         $root = $this->site->root();
         $env = [
@@ -86,7 +87,7 @@ final class SmokeTest extends TestCase
             'CHATCMS_DEV_AUTH' => '1',
             'PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin',
         ];
-        $command = [PHP_BINARY, '-S', "127.0.0.1:{$this->port}", '-t', "$root/public_html", "$root/router.php"];
+        $command = [PHP_BINARY, ...$phpArgs, '-S', "127.0.0.1:{$this->port}", '-t', "$root/public_html", "$root/router.php"];
         $this->process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root, $env);
         self::assertIsResource($this->process);
 
@@ -310,6 +311,58 @@ final class SmokeTest extends TestCase
         self::assertSame('no-store', $r['headers']['cache-control'] ?? null);
         self::assertStringStartsWith("PK\x03\x04", $r['body']);
         self::assertSame(410, $this->request('GET', $path, null, $cookie)['status']);
+    }
+
+    public function test_export_larger_than_the_memory_limit_downloads_intact(): void
+    {
+        // The server gets a 32M memory_limit; the backup is 40 MB, so it must be streamed, not read into memory.
+        proc_terminate($this->process);
+        proc_close($this->process);
+        $this->process = null;
+        $this->startServer(['-d', 'memory_limit=32M']);
+
+        $base = 'http://localhost:' . $this->port;
+        $this->install();
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'export_site', 'arguments' => new \stdClass()]]);
+        self::assertSame(200, $r['status'], $r['body']);
+        $url = json_decode($r['body'], true)['result']['structuredContent']['url'] ?? '';
+        self::assertStringStartsWith($base . '/export?t=', $url, $r['body']);
+        $path = substr($url, strlen($base));
+
+        // Swap the small zip for a 40 MB one under the same name (incompressible bytes, so any copy shows).
+        $zips = glob($this->site->root() . '/data/exports/*.zip') ?: [];
+        self::assertCount(1, $zips);
+        $out = fopen($zips[0], 'wb');
+        self::assertIsResource($out);
+        for ($i = 0; $i < 40; $i++) {
+            fwrite($out, random_bytes(1024 * 1024));
+        }
+        fclose($out);
+        $expected = hash_file('sha256', $zips[0]);
+
+        // Read and hash in chunks: the test process must not hold the 40 MB either.
+        $cookie = self::cookieHeader($this->signInDev($path));
+        $context = stream_context_create(['http' => [
+            'header' => "Host: localhost:{$this->port}\r\nCookie: $cookie",
+            'ignore_errors' => true,
+            'follow_location' => 0,
+            'timeout' => 30,
+        ]]);
+        $in = @fopen("http://127.0.0.1:{$this->port}$path", 'rb', false, $context);
+        self::assertIsResource($in);
+        $meta = stream_get_meta_data($in)['wrapper_data'] ?? [];
+        self::assertStringContainsString(' 200 ', (string) ($meta[0] ?? ''));
+        self::assertContains('Content-Length: ' . (40 * 1024 * 1024), $meta);
+        $hash = hash_init('sha256');
+        $bytes = 0;
+        while (!feof($in)) {
+            $chunk = (string) fread($in, 1 << 16);
+            $bytes += strlen($chunk);
+            hash_update($hash, $chunk);
+        }
+        fclose($in);
+        self::assertSame(40 * 1024 * 1024, $bytes);
+        self::assertSame($expected, hash_final($hash));
     }
 
     public function test_without_signin_config_only_mcp_and_its_metadata_exist(): void
