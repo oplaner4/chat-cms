@@ -63,6 +63,8 @@ final class DeployScriptTest extends TestCase
             'web root inside app' => [['DEPLOY_PUBLIC' => 'app/public']],
             'plain http url' => [['DEPLOY_URL' => 'http://example.com']],
             'newline in a path' => [['DEPLOY_APP' => "a\nb"]],
+            'dot segment in a path' => [['DEPLOY_PUBLIC' => './app/www']],
+            'tilde in a path' => [['DEPLOY_APP' => '~/app']],
             'port not a number' => [['DEPLOY_PORT' => '22; rm -rf ~']],
         ];
     }
@@ -196,6 +198,60 @@ final class DeployScriptTest extends TestCase
         file_put_contents($file, "DEPLOY_TARGET=test@server\n");
         [$code, , $err] = $this->deploy(['DEPLOY_TARGET' => '', 'DEPLOY_ENV_FILE' => $file], '--dry-run');
         self::assertSame(0, $code, $err);
+    }
+
+    /** Settings whose strings look fine but name the wrong folders on the server: refused before any sync. */
+    public function test_settings_that_resolve_to_dangerous_folders_are_refused(): void
+    {
+        $this->server();
+        mkdir("$this->home/keep");
+        file_put_contents("$this->home/keep/precious", 'x');
+        $before = $this->snapshot();
+        foreach ([
+            'app is the home folder' => ['DEPLOY_APP' => '.'],
+            'app is the home folder, absolute' => ['DEPLOY_APP' => $this->home],
+            'app is not a chat-cms app' => ['DEPLOY_APP' => 'keep'],
+            'web root inside app, absolute' => ['DEPLOY_PUBLIC' => "$this->home/app/www"],
+            'data inside app' => ['DEPLOY_DATA' => 'app/data'],
+            'missing web root next to an installed app' => ['DEPLOY_PUBLIC' => 'publichtml'],
+            'missing data folder' => ['DEPLOY_DATA' => 'nodata'],
+        ] as $case => $env) {
+            if (str_contains($case, 'inside app')) {
+                @mkdir("$this->home/app/www");
+                @mkdir("$this->home/app/data");
+            }
+            [$code, $out, $err] = $this->deploy($env, '--yes');
+            self::assertNotSame(0, $code, "$case: $out$err");
+            self::assertStringNotContainsString('Files synced', $out, $case);
+            @rmdir("$this->home/app/www");
+            @rmdir("$this->home/app/data");
+            self::assertSame($before, $this->snapshot(), $case);
+        }
+    }
+
+    public function test_preview_lists_only_files_whose_content_changed(): void
+    {
+        // The release zip gives every file the build time, so times can't tell what changed.
+        $this->server();
+        exec('find ' . escapeshellarg($this->source) . ' -exec touch -h -d @1577836800 {} +', $o, $c);
+        self::assertSame(0, $c);
+        [$code, $out, $err] = $this->deploy([], '--dry-run');
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString("Will change in app/ (1):\n  src/NewThing.php\n", $out);
+        self::assertStringContainsString("Will change in public_html/ (1):\n  index.php\n", $out);
+    }
+
+    public function test_rsync_without_secluded_args_is_refused(): void
+    {
+        // macOS ships openrsync / rsync 2.6, which lack the -s the deploy relies on for paths with spaces.
+        $this->server();
+        $bin = "$this->root/bin";
+        mkdir($bin);
+        file_put_contents("$bin/rsync", "#!/bin/sh\necho 'openrsync: protocol version 29'\n");
+        chmod("$bin/rsync", 0755);
+        [$code, , $err] = $this->deploy(['PATH' => "$bin:" . getenv('PATH')], '--dry-run');
+        self::assertSame(1, $code, $err);
+        self::assertStringContainsString('rsync 3', $err);
     }
 
     /**

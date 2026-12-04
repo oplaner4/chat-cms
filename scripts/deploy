@@ -67,6 +67,9 @@ check_path() {
     [[ "$value" =~ [[:cntrl:]] ]] && usage_fail "$name contains a control character"
     [[ "$value" == -* ]] && usage_fail "$name must not start with -"
     [[ "/$value/" == */../* ]] && usage_fail "$name must not contain .."
+    [[ "/$value/" == */./* || "$value" == . ]] && usage_fail "$name must not contain . as a folder (use app, not ./app)"
+    [[ "$value" == *//* ]] && usage_fail "$name must not contain //"
+    [[ "$value" == "~"* ]] && usage_fail "$name must not start with ~: give it relative to the SSH home folder (app, not ~/app)"
     return 0
 }
 
@@ -119,7 +122,7 @@ setup_ssh() {
 
 # Runs one command string on the server.
 remote() {
-    "$DEPLOY_SSH" "${ssh_opts[@]}" "$DEPLOY_TARGET" "$1"
+    "$DEPLOY_SSH" ${ssh_opts[@]+"${ssh_opts[@]}"} "$DEPLOY_TARGET" "$1"
 }
 
 # The command string for `cms <args>` on the server, with the web root (and data/) of the settings, so the CLI writes
@@ -133,9 +136,10 @@ cms_cmd() {
     echo "cd ~ && $env $DEPLOY_PHP $(printf %q "$DEPLOY_APP/bin/cms") $*"
 }
 
-# rsync of app/: --delete, except config.php.
+# rsync of app/: --delete, except config.php. -c (checksums): the release zip gives every file the build time, so
+# times can't tell which files changed.
 rsync_app() {
-    rsync -rlt -z -s -e "$DEPLOY_SSH ${ssh_opts[*]}" --delete --exclude /config.php "$@" \
+    rsync -rlt -z -s -c -e "$DEPLOY_SSH ${ssh_opts[*]-}" --delete --exclude /config.php "$@" \
         "$src/app/" "$DEPLOY_TARGET:$DEPLOY_APP/"
 }
 
@@ -143,13 +147,47 @@ rsync_app() {
 rsync_public() {
     local exclude=()
     [ -z "$app_in_public" ] || exclude=(--exclude "/$app_in_public/")
-    rsync -rlt -z -s -e "$DEPLOY_SSH ${ssh_opts[*]}" "${exclude[@]}" "$@" \
+    rsync -rlt -z -s -c -e "$DEPLOY_SSH ${ssh_opts[*]-}" ${exclude[@]+"${exclude[@]}"} "$@" \
         "$src/public_html/" "$DEPLOY_TARGET:$DEPLOY_PUBLIC/"
 }
 
 check_server_php() {
     remote "$DEPLOY_PHP -r 'exit(PHP_VERSION_ID >= 80300 ? 0 : 1);'" ||
         fail "the server's PHP ($DEPLOY_PHP) is missing or older than 8.3, or the server can't be reached: set DEPLOY_PHP to the PHP 8.3+ command on the host"
+}
+
+# Resolves the settings' folders on the server and refuses the ones that would let `rsync --delete` on app/ remove
+# anything else: app/ must be a chat-cms app/ (it has bin/cms) and not the home folder, and the web root and data/
+# must exist next to an existing app/ and not be inside it. A first deploy (no app/ yet) only needs the string checks.
+check_server_paths() {
+    local script result data_arg="''"
+    [ -z "$DEPLOY_DATA" ] || data_arg="$(printf %q "$DEPLOY_DATA")"
+    # shellcheck disable=SC2016 # expanded by sh on the server
+    script='cd ~ || exit 1
+home=$(pwd -P)
+real() { [ -n "$1" ] && (cd -- "$1" 2>/dev/null && pwd -P); }
+app=$(real "$1"); public=$(real "$2"); data=$(real "$3")
+if [ -n "$3" ] && [ -z "$data" ]; then echo data_missing; exit 0; fi
+[ -n "$app" ] || { echo ok; exit 0; }
+if [ "$app" = / ] || [ "$app" = "$home" ]; then echo app_home; exit 0; fi
+[ -f "$app/bin/cms" ] || { echo app_not_cms; exit 0; }
+[ -n "$public" ] || { echo public_missing; exit 0; }
+case "$public/" in "$app/"*) echo public_in_app; exit 0 ;; esac
+case "$data/" in "$app/"*) [ -n "$data" ] && { echo data_in_app; exit 0; } ;; esac
+echo ok'
+    # The script goes to sh on stdin, so only the three paths need quoting.
+    result="$(remote "sh -s -- $(printf %q "$DEPLOY_APP") $(printf %q "$DEPLOY_PUBLIC") $data_arg" <<< "$script")" ||
+        fail "the server can't be reached to check the folders"
+    case "$result" in
+        ok) ;;
+        app_home) usage_fail "DEPLOY_APP ($DEPLOY_APP) is the home folder or /: syncing it with --delete would remove everything else" ;;
+        app_not_cms) usage_fail "DEPLOY_APP ($DEPLOY_APP) exists but is not a chat-cms app/ folder (no bin/cms): check the path" ;;
+        public_missing) usage_fail "DEPLOY_PUBLIC ($DEPLOY_PUBLIC) does not exist next to the installed app/: check the path" ;;
+        public_in_app) usage_fail "DEPLOY_PUBLIC ($DEPLOY_PUBLIC) is app/ or inside it: syncing app/ with --delete would remove it" ;;
+        data_missing) usage_fail "DEPLOY_DATA ($DEPLOY_DATA) does not exist on the server: check the path" ;;
+        data_in_app) usage_fail "DEPLOY_DATA ($DEPLOY_DATA) is inside app/: syncing app/ with --delete would remove the content" ;;
+        *) fail "unexpected answer from the server while checking the folders: $result" ;;
+    esac
 }
 
 # --- The source ----------------------------------------------------------------------------------------------------
@@ -200,12 +238,18 @@ preview() {
 
 load_settings
 command -v rsync > /dev/null || fail "rsync is not installed on this machine"
+# rsync 3 for -s (paths with spaces); macOS ships openrsync or rsync 2.6: install rsync 3 (e.g. brew install rsync).
+rsync_version="$(rsync --version 2> /dev/null || true)"
+rsync_version="${rsync_version%%$'\n'*}"
+[[ "$rsync_version" =~ rsync\ +version\ +([3-9]|[1-9][0-9])\. ]] ||
+    fail "rsync 3 or newer is needed on this machine (found: ${rsync_version:-none})"
 [ "$DEPLOY_SSH" != ssh ] || command -v ssh > /dev/null || fail "ssh is not installed on this machine"
 if [ -n "$(git -C "$repo" status --porcelain 2> /dev/null || true)" ]; then
     warn "uncommitted changes are not deployed: the deploy builds the committed HEAD"
 fi
 setup_ssh
 check_server_php
+check_server_paths
 prepare_source
 echo "Deploying to $DEPLOY_TARGET: $DEPLOY_APP/ and $DEPLOY_PUBLIC/"
 preview

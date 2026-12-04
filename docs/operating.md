@@ -138,7 +138,9 @@ asks, syncs `app/` and the web root, re-renders the live release (`cms render`) 
 runs in GitHub Actions (`.github/workflows/deploy.yml`). It needs SSH; FTP-only hosts keep the steps above. Scripts
 are not in the release zip: this is for forks.
 
-It never touches `app/config.php`, `data/`, or the web root's `releases/` and `media/`. It doesn't install a new
+It never touches `app/config.php`, `data/`, or the web root's `releases/` and `media/`. Before it syncs, it checks the
+folders on the server: `DEPLOY_APP` must be a chat-cms `app/` (not your home folder), and the web root and `data/`
+must exist and not be inside it, so a mistyped setting stops the deploy instead of deleting files. It doesn't install a new
 site: on a site that isn't installed yet it syncs the files and prints the install steps instead of rendering.
 
 **Settings.** Copy `deploy.env.example` to `deploy.env` (gitignored) and fill it in. A variable already set in the
@@ -156,7 +158,8 @@ environment wins.
 
 **Once, on your computer:**
 
-1. `rsync` and `ssh`. On Windows, Git Bash has ssh but not rsync: add it (e.g. from MSYS2), or use WSL.
+1. `rsync` 3 or newer and `ssh`. On Windows, Git Bash has ssh but not rsync: add it (e.g. from MSYS2), or use WSL.
+   On macOS, the built-in rsync is too old: `brew install rsync`.
 2. A key pair (`ssh-keygen -t ed25519`) whose public key is in the hosting account's authorized SSH keys. A key with
    a passphrase goes into `ssh-agent`, or every connection asks.
 3. The server's host key in `~/.ssh/known_hosts`: connect once with `ssh user@host exit` and accept it only after
