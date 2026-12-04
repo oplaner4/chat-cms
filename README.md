@@ -22,6 +22,10 @@ rollback is just as quick.
 
 ## Deploy on FTP-only hosting
 
+You need only the FTP access your hosting account comes with (use its login; prefer FTPS or SFTP when the host offers
+them, because plain FTP sends your password and `config.php` unencrypted) and a browser. A shell (SSH) is not needed;
+if you have one, the `php app/bin/cms` commands below are an alternative to the browser steps.
+
 1. **Get the release zip.** Download `chat-cms-<version>.zip` from the project's releases, or build it yourself with
    `scripts/release` (needs Docker; see "Development"). The zip holds `app/`, `public_html/`, `README.md` and `LICENSE`.
    It has no `data/` and no `config.php`.
@@ -51,12 +55,16 @@ rollback is just as quick.
 
    `index.php` looks for `app/` next to the web root first, then inside it. `site_health` checks that `app/` and
    `data/` answer 403 or 404.
-3. **Configure.** Copy `app/config.example.php` to `app/config.php` and edit it. At least set `base_url`, add
-   yourself to `users` as `publisher`, and add a `signin` section. See "Configuration" and "Sign-in".
-4. **Install.** Set `'allow_setup' => true` in `app/config.php`, open `{base_url}/setup` and press **Install**. It
-   seeds a demo site and publishes the first release. Then **set `allow_setup` back to `false`**. `site_health` warns
-   while it is still on. Until the site is installed, every page answers 503 "not installed". If the setup fails, the
-   page says so without details. The reason is in `data/setup.log`.
+3. **Configure.** PHP reads `app/config.php` on the server. The simplest way: before uploading, copy
+   `app/config.example.php` to `app/config.php` in the unzipped folder on your computer and edit it there, then upload
+   it with `app/`. At least set `base_url`, add yourself to `users` as `publisher`, and add a `signin` section. See
+   "Configuration" and "Sign-in". To change it later, edit your local copy and upload it again (or edit the server
+   file in your FTP client). The release zip never contains `config.php`, so upgrading never overwrites it.
+4. **Install.** Set `'allow_setup' => true` in `app/config.php` (and upload it), open `{base_url}/setup` and press
+   **Install**. It seeds a demo site and publishes the first release. Then **set `allow_setup` back to `false`** and
+   upload `config.php` again. `site_health` warns while it is still on. Until the site is installed, every page
+   answers 503 "not installed". If the setup fails, the page says so without details. The reason is in
+   `data/setup.log`.
 5. **Connect your AI client** (see "Connect an AI client") and ask it to check the site (`site_health`).
 
 With a shell on the server, `php app/bin/cms init` installs without `allow_setup`.
