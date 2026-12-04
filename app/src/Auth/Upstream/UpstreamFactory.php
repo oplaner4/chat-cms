@@ -27,24 +27,20 @@ final class UpstreamFactory
         if ($s === null) {
             throw new SchemaError('Sign-in is not configured');
         }
-        switch ($s['provider']) {
-            case 'github':
-                return new GitHubProvider($s['client_id'] ?? '', $s['client_secret'] ?? '', $this->http());
-            case 'oidc':
-                return new OidcProvider(
-                    $s['discovery_url'] ?? '',
-                    $s['client_id'] ?? '',
-                    $s['client_secret'] ?? '',
-                    $s['require_verified_email'] ?? true,
-                    $this->http(),
-                    $this->store,
-                );
-            default:
-                if (!$this->devAuth) {
-                    throw new SchemaError('The dev sign-in provider needs CHATCMS_DEV_AUTH=1');
-                }
-                return new DevProvider($this->store, $this->config->baseUrl);
-        }
+        return match ($s['provider']) {
+            'github' => new GitHubProvider($s['client_id'] ?? '', $s['client_secret'] ?? '', $this->http()),
+            'oidc' => new OidcProvider(
+                $s['discovery_url'] ?? '',
+                $s['client_id'] ?? '',
+                $s['client_secret'] ?? '',
+                $s['require_verified_email'] ?? true,
+                $this->http(),
+                $this->store,
+            ),
+            default => $this->devAuth
+                ? new DevProvider($this->store, $this->config->baseUrl)
+                : throw new SchemaError('The dev sign-in provider needs CHATCMS_DEV_AUTH=1'),
+        };
     }
 
     private function http(): ClientInterface

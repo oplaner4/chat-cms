@@ -182,23 +182,31 @@ final class AuthorizeController
         $redirect = (string) $flow['redirect_uri'];
         $state = is_string($flow['state'] ?? null) ? $flow['state'] : null;
 
-        switch (Requests::str($form, 'decision')) {
-            case 'deny':
-                $this->flows->delete($flowId);
-                return $this->flows->clearCookie($this->redirectError($redirect, $state, 'access_denied', 'The person declined to connect the application'));
-            case 'approve':
-                $consentId = bin2hex(random_bytes(32));
-                $this->store->put(self::CONSENT_KIND, $consentId, [
-                    'client_id' => (string) $flow['client_id'],
-                    'redirect_uris_hash' => hash('sha256', ClientRegistry::redirectKey($redirect)),
-                ], self::CONSENT_TTL);
-                $client = $this->clients->find((string) $flow['client_id']);
-                $this->audit->append(null, 'consent.given', ['client_id' => (string) $flow['client_id'], 'client_name' => $client?->name]);
-                $res = $this->toUpstream($flowId);
-                return $this->cookies->set($res, self::CONSENT_COOKIE, $consentId, self::CONSENT_TTL);
-            default:
-                return $this->errors->badRequest('Choose Approve or Deny.', 'consent: no decision');
-        }
+        return match (Requests::str($form, 'decision')) {
+            'deny' => $this->denyConsent($flowId, $redirect, $state),
+            'approve' => $this->approveConsent($flowId, (string) $flow['client_id'], $redirect),
+            default => $this->errors->badRequest('Choose Approve or Deny.', 'consent: no decision'),
+        };
+    }
+
+    private function denyConsent(string $flowId, string $redirect, ?string $state): ResponseInterface
+    {
+        $this->flows->delete($flowId);
+        return $this->flows->clearCookie($this->redirectError($redirect, $state, 'access_denied', 'The person declined to connect the application'));
+    }
+
+    /** Remembers the consent for this browser, then continues to the upstream sign-in. */
+    private function approveConsent(string $flowId, string $clientId, string $redirect): ResponseInterface
+    {
+        $consentId = bin2hex(random_bytes(32));
+        $this->store->put(self::CONSENT_KIND, $consentId, [
+            'client_id' => $clientId,
+            'redirect_uris_hash' => hash('sha256', ClientRegistry::redirectKey($redirect)),
+        ], self::CONSENT_TTL);
+        $client = $this->clients->find($clientId);
+        $this->audit->append(null, 'consent.given', ['client_id' => $clientId, 'client_name' => $client?->name]);
+        $res = $this->toUpstream($flowId);
+        return $this->cookies->set($res, self::CONSENT_COOKIE, $consentId, self::CONSENT_TTL);
     }
 
     /** This browser approved this client_id and redirect URI (loopback: any port) within the last 30 days. */

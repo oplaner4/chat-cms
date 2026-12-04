@@ -128,27 +128,41 @@ final class MediaTools
             throw new ValidationFailed([new FieldError('/upload_id', 'must be the upload_id from request_upload')]);
         }
         $s = $this->tickets->status($id);
+        return match ($s['status']) {
+            'done' => $this->uploadDone($s),
+            'waiting' => $s + ['can_retry' => false, 'message' => 'The user has not uploaded a file yet.'],
+            'rejected' => $this->uploadRejected($s),
+            default => $s + ['can_retry' => false, 'message' => 'The upload link has expired. Call request_upload for a new link.'],
+        };
+    }
+
+    /**
+     * @param array<string,mixed> $s
+     * @return array<string,mixed>
+     */
+    private function uploadDone(array $s): array
+    {
+        try {
+            $s['media'] = $this->get($s['media_id'] ?? '');
+        } catch (NotFound) {
+            $s['media'] = null;   // removed from the draft since
+        }
+        return $s + ['can_retry' => false];
+    }
+
+    /**
+     * @param array<string,mixed> $s
+     * @return array<string,mixed>
+     */
+    private function uploadRejected(array $s): array
+    {
         $reason = $s['reason'] ?? null;
         $left = $s['attempts_left'] ?? 0;
-        switch ($s['status']) {
-            case 'done':
-                try {
-                    $s['media'] = $this->get($s['media_id'] ?? '');
-                } catch (NotFound) {
-                    $s['media'] = null;   // removed from the draft since
-                }
-                return $s + ['can_retry' => false];
-            case 'waiting':
-                return $s + ['can_retry' => false, 'message' => 'The user has not uploaded a file yet.'];
-            case 'rejected':
-                $why = self::REASONS[$reason] ?? 'it was refused';
-                if ($left > 0 && $reason !== 'invalid_alt') {
-                    return $s + ['can_retry' => true, 'message' => "The file was not accepted: $why. The user can try again with the same link ($left attempts left)."];
-                }
-                return $s + ['can_retry' => false, 'message' => "The file was not accepted: $why. Call request_upload for a new link."];
-            default:
-                return $s + ['can_retry' => false, 'message' => 'The upload link has expired. Call request_upload for a new link.'];
+        $why = self::REASONS[$reason] ?? 'it was refused';
+        if ($left > 0 && $reason !== 'invalid_alt') {
+            return $s + ['can_retry' => true, 'message' => "The file was not accepted: $why. The user can try again with the same link ($left attempts left)."];
         }
+        return $s + ['can_retry' => false, 'message' => "The file was not accepted: $why. Call request_upload for a new link."];
     }
 
     /** @return array<string,mixed> */
