@@ -245,7 +245,24 @@ final class SmokeTest extends TestCase
         self::assertSame($base . '/_preview/', json_decode($r['body'], true)['result']['structuredContent']['url'] ?? null, $r['body']);
 
         // Browser sign-in with the dev provider: /signin → /signin/dev → /oauth/callback → /_preview/.
-        $r = $this->request('GET', '/signin?return=' . rawurlencode('/_preview/'));
+        $jar = $this->signInDev('/_preview/');
+
+        $r = $this->request('GET', '/_preview/', null, ['Cookie' => self::cookieHeader($jar)]);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertStringStartsWith('text/html', $r['headers']['content-type'] ?? '');
+        self::assertSame('noindex', $r['headers']['x-robots-tag'] ?? null);
+        self::assertStringContainsString('<html', $r['body']);
+        self::assertSame(404, $this->request('GET', '/_preview/../app/config.php', null, ['Cookie' => self::cookieHeader($jar)])['status']);
+    }
+
+    /**
+     * Browser sign-in as github:7 with the dev provider: /signin → /signin/dev → /oauth/callback → $return.
+     * @return array{chatcms_session:string} the cookie jar
+     */
+    private function signInDev(string $return): array
+    {
+        $base = 'http://localhost:' . $this->port;
+        $r = $this->request('GET', '/signin?return=' . rawurlencode($return));
         self::assertSame(302, $r['status'], $r['body']);
         $jar = ['chatcms_flow' => $r['cookies']['chatcms_flow'] ?? ''];
         $location = $r['headers']['location'] ?? '';
@@ -263,16 +280,36 @@ final class SmokeTest extends TestCase
 
         $r = $this->request('GET', substr($callback, strlen($base)), null, ['Cookie' => self::cookieHeader($jar)]);
         self::assertSame(302, $r['status'], $r['body']);
-        self::assertSame('/_preview/', $r['headers']['location'] ?? null);
+        self::assertSame($return, $r['headers']['location'] ?? null);
         self::assertNotEmpty($r['cookies']['chatcms_session'] ?? '');
-        $jar = ['chatcms_session' => $r['cookies']['chatcms_session']];
+        return ['chatcms_session' => $r['cookies']['chatcms_session']];
+    }
 
-        $r = $this->request('GET', '/_preview/', null, ['Cookie' => self::cookieHeader($jar)]);
+    public function test_export_download_over_real_http(): void
+    {
+        $base = 'http://localhost:' . $this->port;
+        $this->install();
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'export_site', 'arguments' => new \stdClass()]]);
         self::assertSame(200, $r['status'], $r['body']);
-        self::assertStringStartsWith('text/html', $r['headers']['content-type'] ?? '');
-        self::assertSame('noindex', $r['headers']['x-robots-tag'] ?? null);
-        self::assertStringContainsString('<html', $r['body']);
-        self::assertSame(404, $this->request('GET', '/_preview/../app/config.php', null, ['Cookie' => self::cookieHeader($jar)])['status']);
+        $url = json_decode($r['body'], true)['result']['structuredContent']['url'] ?? '';
+        self::assertStringStartsWith($base . '/export?t=', $url, $r['body']);
+        $path = substr($url, strlen($base));
+
+        // No session: to the sign-in, with the way back (the token included).
+        $r = $this->request('GET', $path);
+        self::assertSame(302, $r['status'], $r['body']);
+        self::assertSame('/signin?return=' . rawurlencode($path), $r['headers']['location'] ?? null);
+
+        $cookie = ['Cookie' => self::cookieHeader($this->signInDev($path))];
+        // HEAD does not use the link up.
+        self::assertSame(200, $this->request('HEAD', $path, null, $cookie)['status']);
+        $r = $this->request('GET', $path, null, $cookie);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertSame('application/zip', $r['headers']['content-type'] ?? null);
+        self::assertStringStartsWith('attachment; filename="export-', $r['headers']['content-disposition'] ?? '');
+        self::assertSame('no-store', $r['headers']['cache-control'] ?? null);
+        self::assertStringStartsWith("PK\x03\x04", $r['body']);
+        self::assertSame(410, $this->request('GET', $path, null, $cookie)['status']);
     }
 
     public function test_without_signin_config_only_mcp_and_its_metadata_exist(): void
@@ -283,7 +320,7 @@ final class SmokeTest extends TestCase
         file_put_contents($file, '<?php return ' . var_export($config, true) . ';');
         $this->install();
 
-        foreach (['/signin', '/signin/dev?state=x', '/_preview/', '/oauth/authorize', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'] as $path) {
+        foreach (['/signin', '/signin/dev?state=x', '/_preview/', '/export?t=x', '/oauth/authorize', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'] as $path) {
             $r = $this->request('GET', $path);
             self::assertSame(404, $r['status'], $path);
             self::assertSame('Not found', $r['body'], $path);

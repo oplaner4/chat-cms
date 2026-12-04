@@ -12,13 +12,14 @@ use ChatCms\Error\UnknownType;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Ops\Export\SiteExporter;
 use ChatCms\Role;
 use ChatCms\Schema\Kind;
 
 /** Tools that tell the agent what the site is. */
 final class SiteTools
 {
-    public function __construct(private readonly App $app)
+    public function __construct(private readonly App $app, private readonly ?SiteExporter $exporter = null)
     {
     }
 
@@ -70,7 +71,21 @@ final class SiteTools
             'code_changed' => $app->releases->codeChanged(),
             'limits' => ['max_patch_ops' => EntryPatcher::MAX_OPS, 'markdown_max_length' => 50000],
             'media' => $this->media(),
+            'disabled_features' => $this->disabledFeatures(),
         ];
+    }
+
+    /** @return list<array{feature:string, reason:string}> what the PHP of this host cannot do */
+    private function disabledFeatures(): array
+    {
+        $out = [];
+        if (!($this->exporter ?? $this->app->exporter())->available()) {
+            $out[] = ['feature' => 'export_site', 'reason' => OpsTools::NO_ZIP];
+        }
+        if (!(new MediaLimits($this->app->config))->exif()) {
+            $out[] = ['feature' => 'photo_orientation', 'reason' => 'The exif extension is not installed; the orientation of JPEG photos is not corrected, so a photo taken sideways may show rotated.'];
+        }
+        return $out;
     }
 
     /** @return array<string,mixed> */

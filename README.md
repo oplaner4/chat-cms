@@ -114,3 +114,15 @@ clean-up after 7 days.
 
 **`exif` recommended.** With PHP's `exif` extension, photos are turned the right way up from their camera orientation;
 without it they are kept as stored and the upload reports `orientation_not_checked`.
+
+## Backup and restore
+
+- **Backup.** A publisher asks Claude for a backup (`export_site`), or runs `php app/bin/cms backup` on the server.
+  The zip holds `data/` without sign-in keys, sessions, locks, caches and logs, plus `public_html/media/` while it is
+  at most `export_max_media_bytes` (default 200 MB; above that, copy `public_html/media/` by FTP). The chat link works
+  once, for 15 minutes, and only in the browser where the publisher who asked is signed in. Backups are kept in
+  `data/exports/` for 24 hours. Without PHP's `zip` extension, copy `data/` and `public_html/media/` by FTP instead.
+- **Restore with a shell.** `php app/bin/cms restore backup.zip` (add `--replace` on an installed site; it overwrites
+  its content) checks every file in the zip first, restores it and renders the live release again.
+- **Restore by FTP.** Unzip the backup on your computer, upload its `data/` contents into the site's `data/` folder and
+  its `media/` contents into `public_html/media/`, then ask Claude to `rerender` (or run `php app/bin/cms render`).

@@ -121,6 +121,39 @@ final class CliTest extends TestCase
         self::assertSame(2, $this->cms()[0]);
     }
 
+    public function test_backup_then_restore_on_an_empty_site(): void
+    {
+        $this->cms('init');
+        [$code, $out, $err] = $this->cms('backup');
+        self::assertSame(0, $code, $err);
+        self::assertSame(1, preg_match('#^Backup: (\S+/data/exports/export-[0-9-]+-[0-9a-f]{8}\.zip) \(\d+ bytes, media included\)$#m', $out, $m), $out);
+        $zip = $this->site->root() . '/backup.zip';
+        rename($m[1], $zip);
+
+        // Over the installed site: refused without --replace.
+        [$code, $out, $err] = $this->cms('restore', $zip);
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertStringContainsString('--replace', $err);
+
+        // A new host: empty data/ and web root. Restore, then the live release is rendered again.
+        exec('rm -rf ' . escapeshellarg($this->tmpData) . ' ' . escapeshellarg($this->tmpPublic));
+        mkdir($this->tmpPublic, 0777, true);
+        [$code, $out, $err] = $this->cms('restore', $zip);
+        self::assertSame(0, $code, $err);
+        self::assertSame("Restored. Live release: r_0002\n", $out);
+        self::assertFileExists($this->tmpPublic . '/releases/r_0002/index.html');
+        self::assertStringContainsString("Draft revision: 4\n", $this->cms('status')[1]);
+
+        [$code, $out, $err] = $this->cms('restore', $zip, '--replace');
+        self::assertSame(0, $code, $err);
+        self::assertSame("Restored. Live release: r_0002\n", $out);
+
+        self::assertSame(2, $this->cms('restore')[0]);
+        self::assertSame(2, $this->cms('restore', $zip, '--force')[0]);
+        self::assertSame(2, $this->cms('backup', 'x')[0]);
+    }
+
     public function test_render_failure_lists_payload_lines(): void
     {
         $this->cms('init');

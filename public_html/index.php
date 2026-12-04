@@ -8,9 +8,10 @@ ini_set('log_errors', '1');
 
 // Public front controller: every request it receives goes through the Router: the MCP endpoint and its
 // protected-resource metadata, the one-time upload links (/upload), the first setup (/setup), and (with a
-// 'signin' section in config.php) the OAuth server, the browser sign-in and the draft preview. Anything else is
-// 404. Until the site is installed every path but /setup answers 503 "not installed". (Static site files are
-// served by the web server from releases/current/ and media/, see .htaccess.)
+// 'signin' section in config.php) the OAuth server, the browser sign-in, the draft preview and the backup
+// downloads (/export). Anything else is 404. Until the site is installed every path but /setup answers 503
+// "not installed". (Static site files are served by the web server from releases/current/ and media/, see
+// .htaccess.)
 // app/ is looked for next to this folder first, then inside it; data/ sits next to app/ (see Paths::fromPublic).
 
 use ChatCms\App;
@@ -24,6 +25,7 @@ use ChatCms\Media\MediaLimits;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Ops\CanonicalHost;
+use ChatCms\Ops\Export\ExportController;
 use ChatCms\Ops\Health\ProbeController;
 use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupController;
@@ -88,7 +90,10 @@ try {
     if ($installed) {
         // Without a signin section no OAuth key is ever needed: the sign-in routes simply do not exist (404).
         if ($config->signin !== null) {
-            AuthApp::boot($app, $devAuth)->routes($router);
+            $auth = AuthApp::boot($app, $devAuth);
+            $auth->routes($router);
+            // Backup downloads need the browser session of the publisher who asked (HEAD never uses the link up).
+            $router->add('GET', '/export', static fn ($request) => (new ExportController($app->exporter(), $auth->sessions, $config))->download($request));
         }
         // Upload links work without sign-in (the ticket is the credential), so these routes always exist.
         $upload = static fn (): UploadController => new UploadController(

@@ -18,6 +18,8 @@ use ChatCms\Mcp\Tools\MediaTools;
 use ChatCms\Mcp\Tools\OpsTools;
 use ChatCms\Ops\Health\HealthCheck;
 use ChatCms\Ops\Health\HttpProbes;
+use ChatCms\Ops\Export\SiteExporter;
+use ChatCms\Auth\AuthStore;
 use ChatCms\Render\FixedRoutes;
 use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
@@ -33,11 +35,15 @@ final class McpHarness
     /** The HTTP transport behind site_health: a healthy site by default, replaceable per test; no test opens a socket. */
     public \Closure $transport;
 
+    /** Whether ext-zip counts as loaded for export_site and describe_site; the real check by default. */
+    public \Closure $zipAvailable;
+
     /** @var array<string, ToolDefinition> */
     private array $tools = [];
 
     private function __construct(public App $app, public TempSite $site, private ToolRunner $runner)
     {
+        $this->zipAvailable = static fn (): bool => class_exists(\ZipArchive::class);
         $csp = FixedRoutes::csp([]);
         $this->transport = static fn (string $method, string $url, array $headers): array => match (parse_url($url, PHP_URL_PATH)) {
             '/.well-known/oauth-protected-resource' => ['status' => 200, 'headers' => [], 'body' => '{"resource":"http://localhost:8080/mcp"}'],
@@ -70,14 +76,19 @@ final class McpHarness
     public function definitions(): array
     {
         return [
-            ...(new SiteTools($this->app))->definitions(),
+            ...(new SiteTools($this->app, $this->exporter()))->definitions(),
             ...(new EntryTools($this->app))->definitions(),
             ...(new DraftTools($this->app))->definitions(),
             ...(new MediaTools($this->app))->definitions(),
             ...(new ReleaseTools($this->app))->definitions(),
             ...(new AdminTools($this->app))->definitions(),
-            ...(new OpsTools($this->app, new HealthCheck($this->app->localChecks(), new HttpProbes($this->app->config, fn (string $m, string $u, array $h): array => ($this->transport)($m, $u, $h), 'http://probe.invalid', fn (): ?string => $this->app->live->liveId()))))->definitions(),
+            ...(new OpsTools($this->app, new HealthCheck($this->app->localChecks(), new HttpProbes($this->app->config, fn (string $m, string $u, array $h): array => ($this->transport)($m, $u, $h), 'http://probe.invalid', fn (): ?string => $this->app->live->liveId())), $this->exporter()))->definitions(),
         ];
+    }
+
+    private function exporter(): SiteExporter
+    {
+        return new SiteExporter($this->app, new AuthStore($this->app->paths, $this->app->clock), $this->app->clock, fn (): bool => ($this->zipAvailable)());
     }
 
     /** @param array<string,mixed> $args @return array{is_error:bool, structured:array<mixed>, text:string} */

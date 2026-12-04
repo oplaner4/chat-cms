@@ -17,7 +17,10 @@ use ChatCms\Auth\OAuthTokenValidator;
 use ChatCms\Mcp\Auth\CompositeTokenValidator;
 use ChatCms\Mcp\Auth\DevTokenValidator;
 use ChatCms\Mcp\McpEndpoint;
+use ChatCms\Auth\AuthStore;
 use ChatCms\Ops\Cleanup;
+use ChatCms\Ops\Export\SiteExporter;
+use ChatCms\Ops\Export\SiteRestorer;
 use ChatCms\Ops\Health\HealthCheck;
 use ChatCms\Ops\Health\HttpProbes;
 use ChatCms\Ops\Health\LocalChecks;
@@ -90,6 +93,18 @@ final class App
     public function cleanup(): Cleanup
     {
         return $this->cleanup ??= new Cleanup($this, $this->clock);
+    }
+
+    /** Backups: export_site, GET /export and cms backup. */
+    public function exporter(): SiteExporter
+    {
+        return new SiteExporter($this, new AuthStore($this->paths, $this->clock), $this->clock);
+    }
+
+    /** cms restore. */
+    public function restorer(): SiteRestorer
+    {
+        return new SiteRestorer($this->paths);
     }
 
     /** The local checks plus the HTTP self-probes (the site requests itself at base_url or CHATCMS_PROBE_BASE). */

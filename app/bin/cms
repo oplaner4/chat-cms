@@ -19,6 +19,7 @@ use ChatCms\Error\DraftHasChanges;
 use ChatCms\Error\RenderFailed;
 use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
+use ChatCms\Mcp\Tools\OpsTools;
 use ChatCms\Ops\Health\HealthCheck;
 use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupFailed;
@@ -38,6 +39,9 @@ const USAGE = <<<'TXT'
       status   Show the live release, pointer mode, draft state and code changes
       check    Run the local health checks (exit 1 when one fails)
       gc       Run the clean-up now (expired sign-in records, old releases, abandoned media, old exports)
+      backup   Write a backup zip to data/exports/ (content, release history, media up to the size limit)
+      restore <zip> [--replace]
+               Restore a backup, then re-render the live release; --replace is needed on an installed site
 
     TXT;
 
@@ -65,7 +69,11 @@ if (in_array($command, ['help', '-h', '--help'], true)) {
     fwrite(STDOUT, USAGE);
     exit(0);
 }
-if (!in_array($command, ['init', 'render', 'status', 'check', 'gc'], true) || count($argv) > 2) {
+// restore takes the zip and an optional --replace; every other command takes nothing.
+$valid = $command === 'restore'
+    ? (count($argv) === 3 || (count($argv) === 4 && $argv[3] === '--replace')) && !str_starts_with($argv[2], '-')
+    : in_array($command, ['init', 'render', 'status', 'check', 'gc', 'backup'], true) && count($argv) === 2;
+if (!$valid) {
     fwrite(STDERR, USAGE);
     exit(2);
 }
@@ -98,6 +106,21 @@ try {
             if ($failed) {
                 exit(1);
             }
+            break;
+        case 'backup':
+            $exporter = $app->exporter();
+            if (!$exporter->available()) {
+                throw new \RuntimeException(OpsTools::NO_ZIP);
+            }
+            $built = $exporter->build();
+            echo 'Backup: ' . $exporter->dir() . '/' . $built['file'] . " ({$built['bytes']} bytes, "
+                . ($built['media_included'] ? 'media included' : "media left out: {$built['media_bytes']} bytes is above export_max_media_bytes; copy public_html/media/ by FTP") . ")\n";
+            break;
+        case 'restore':
+            $app->restorer()->restore($argv[2], ($argv[3] ?? null) === '--replace');
+            // The rendered folders went with the replaced data: render the restored live release again.
+            $release = $app->releases->rerender(new Actor('system', 'CLI', Role::Publisher, 'cli'));
+            echo "Restored. Live release: {$release->id}\n";
             break;
         case 'status':
             echo 'Live release: ' . ($app->live->liveId() ?? 'none') . "\n";
