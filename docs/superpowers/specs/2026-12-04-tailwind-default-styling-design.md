@@ -58,7 +58,7 @@ The project's `tailwind-design-system` skill (Tailwind v4, CSS-first) is the sty
 2. **Source and output.**
    - Source: `app/styles/site.css`, containing `@import "tailwindcss"`, `@plugin "@tailwindcss/typography"`, `@source` pointing at `app/templates`, and the `@theme` tokens.
    - Output: minified `app/templates/site.css`, committed.
-   - `layout.html.twig` inlines it with `<style>{{ source('site.css') }}</style>`. `CodeHash` already fingerprints `app/templates/**`, so a rebuilt stylesheet makes the site re-render.
+   - `layout.html.twig` inlines it with `<style>{{ inline_css('site.css') }}</style>` (a Twig function that also refuses content containing `</style`). `CodeHash` already fingerprints `app/templates/**`, so a rebuilt stylesheet makes the site re-render.
 3. **The `./css` script.**
    - `./css` builds the stylesheet once; `./css --watch` rebuilds while templates are being edited.
    - It uses Docker when it's available. Otherwise it uses a `tailwindcss` executable on the host, or one named by `TAILWINDCSS`, but only if `--help` reports the pinned version. Otherwise it fails with a message naming the version to install.

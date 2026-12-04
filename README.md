@@ -173,12 +173,17 @@ defaults (`prose dark:prose-invert`) with colours mapped to the tokens; dark mod
 ./css --fingerprint # print the hash of the built stylesheet
 ```
 
-`./css` uses Docker when it is available. Otherwise it uses a host `tailwindcss` executable (or `$TAILWINDCSS`) at
-the version in `app/styles/tailwind.lock`. Run `./css` (without `--watch`) before you commit or upload, and upload
-`app/templates/site.css` together with the templates. `cms check` reports `styles_built`, and `./t`
+`./css` uses Docker when it is available, unless `TAILWINDCSS=/path/to/tailwindcss` is set: then that executable is
+used and Docker is skipped. Without Docker it uses a host `tailwindcss` executable. Either way its version must match
+`app/styles/tailwind.lock`. After pulling a change to `app/styles/tailwind.lock`, run `docker compose build dev`
+(the dev image holds the pinned Tailwind). Run `./css` (without `--watch`) before you commit or upload, and upload
+`app/styles/` and `app/templates/` together (the server's check fingerprints both). `cms check` reports `styles_built`, and `./t`
 (`ShippedStylesTest`) and `./release` fail on a stale stylesheet.
 
-To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used".
+To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used" and
+`ShippedStylesTest` skips itself. Also remove the Tailwind-specific assertions in
+`tests/Integration/ShippedThemeTest.php` (`chat-cms-styles` and `.prose` in
+`test_layout_has_no_external_requests_or_scripts`, and the `prefers-color-scheme` one if your CSS has none).
 Agents that style templates should use the `tailwind-design-system` skill in `.agents/skills`
 (linked from `.claude/skills`).
 
@@ -349,7 +354,7 @@ Everything runs in Docker. You need neither PHP nor Node on your computer.
 ```bash
 ./t                 # the test suite (PHPUnit in the dev container)
 ./t-http            # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
-./css               # build the stylesheet (see Styling)
+./css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
 ./release [version] # dist/chat-cms-<version>.zip from the committed HEAD
 ```
 

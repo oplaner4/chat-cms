@@ -187,7 +187,7 @@ final class LocalChecksTest extends TestCase
         $this->site->writeTemplate('blocks/edited.html.twig', '<div class="p-4"></div>');
         $r = self::byId($this->checks())['styles_built'];
         self::assertSame('fail', $r->status);
-        self::assertSame('app/templates/site.css is out of date or was built by ./css --watch: run ./css and upload app/templates/site.css', $r->message);
+        self::assertSame('app/templates/site.css is out of date or was built by ./css --watch: run ./css and upload app/styles/ and app/templates/', $r->message);
     }
 
     public function test_styles_built_fails_without_banner(): void

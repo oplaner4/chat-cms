@@ -5,7 +5,7 @@
 #        ./css --fingerprint [dir]  print the fingerprint of the sources (dir = the app folder, default app/)
 #
 # On a machine with Docker this re-runs itself in the dev image, which has the pinned Tailwind (no Node).
-# TAILWINDCSS=/path/to/tailwindcss uses your own executable instead; its version must match
+# TAILWINDCSS=/path/to/tailwindcss uses your own executable instead (Docker is then skipped); its version must match
 # app/styles/tailwind.lock.
 set -eu
 
@@ -36,7 +36,7 @@ if [ "${1:-}" = "--fingerprint" ]; then
     exit 0
 fi
 
-if [ -z "${CHATCMS_IN_DOCKER:-}" ] && command -v docker >/dev/null 2>&1; then
+if [ -z "${CHATCMS_IN_DOCKER:-}" ] && [ -z "${TAILWINDCSS:-}" ] && command -v docker >/dev/null 2>&1; then
     # compose.yaml runs the dev container as this user, so the files it writes stay ours (bash has UID already).
     : "${UID:=$(id -u)}"
     GID="$(id -g)"
@@ -57,7 +57,11 @@ pinned="$(sed -n 's/^version //p' app/styles/tailwind.lock)"
 tw="${TAILWINDCSS:-tailwindcss}"
 found="$("$tw" --help 2>/dev/null | sed -n '1s/^.*tailwindcss v\([0-9][0-9.]*\).*$/\1/p' || true)"
 if [ "$found" != "$pinned" ]; then
-    echo "css: Tailwind CSS v$pinned is required (found: ${found:-none}); install it or set TAILWINDCSS" >&2
+    if [ -n "${CHATCMS_IN_DOCKER:-}" ]; then
+        echo "css: the dev image has Tailwind CSS ${found:-none}, v$pinned is required; rebuild it: docker compose build dev" >&2
+    else
+        echo "css: Tailwind CSS v$pinned is required (found: ${found:-none}); install it or set TAILWINDCSS" >&2
+    fi
     exit 1
 fi
 

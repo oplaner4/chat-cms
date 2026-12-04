@@ -23,6 +23,7 @@
 - Every command runs through `docker compose run --rm dev …`. Tests: `./t` (PHPUnit). HTTP tests: `./t-http`.
 - The live CSP in `FixedRoutes::csp()` stays unchanged.
 - Today's look carries over one-to-one, light and dark. The only exception is OKLCH rounding, which must not be visible.
+  (Note: the user relaxed this on 2026-12-04; see the styling spec.)
 - Templates use semantic tokens only: no palette colours (`bg-blue-500`) and no arbitrary values (`max-w-[70ch]`). Missing values are added to `@theme`.
 - Dark mode is driven by `@media (prefers-color-scheme: dark)`. There is no `.dark` class and no JavaScript.
 - **Fingerprint banner, exact first line of `app/templates/site.css`:** `/*! chat-cms-styles <64 lower-case hex> */`
