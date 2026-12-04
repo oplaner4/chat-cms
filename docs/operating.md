@@ -1,0 +1,96 @@
+# Operating
+
+[chat-cms](../README.md) › Operating
+
+## Operations
+
+Every operation works with FTP and the chat alone. The `php app/bin/cms …` commands do the same for those who have a
+shell (`php app/bin/cms help` lists them; see [Reference](reference.md#the-php-appbincms-commands)).
+
+| Task | From the chat (publisher) | By FTP / shell |
+|---|---|---|
+| First setup | — | `allow_setup` → `/setup` → Install → `allow_setup` off; or `cms init` |
+| Health check | `site_health` | `cms check` (the local checks only) |
+| Re-render after a code or template change | `rerender` | `cms render` |
+| Backup | `export_site` | `cms backup`, or copy `data/` and `public_html/media/` by FTP |
+| Restore | — | upload by FTP, then `rerender`; or `cms restore` |
+| Clean-up | automatic | `cms gc` |
+| Remove a user | — | edit `users` in `app/config.php`; `cms revoke-user provider:id` |
+| Status | `describe_site`, `list_releases` | `cms status` |
+
+### Health check
+
+`site_health` returns a list of checks, each `ok`, `warn` or `fail` with a message. It checks the PHP version,
+extensions and `memory_limit`, writable folders and file locks, the live release, the sign-in setup, whether
+`allow_setup` or dev sign-in are still on, and whether the code or schema changed since the last render. It also
+requests the site over HTTP: whether the site is reachable, the live page and its security headers, that `app/`,
+`data/` and `releases/` are not served, the media folder, the `Authorization` header and the sign-in provider.
+`cms check` runs only the local checks (there is no HTTP request from a shell).
+
+The `live_page` check fails when the home page is not served from the live release with its own headers. This
+happens on hosts that do not apply the rewrite rules in `.htaccess`. See [Known limitations](reference.md#known-limitations).
+
+### Backup
+
+A publisher asks the agent for a backup (`export_site`) or runs `php app/bin/cms backup` on the server. The zip holds
+`data/` without sign-in keys, sessions, locks, caches and the `data/logs/` folder. The audit log
+(`data/audit-YYYY.log`: user ids, actions and refused sign-ins, no secrets or IP addresses) and `data/setup.log` are
+included. It also holds `public_html/media/` while that is at most `export_max_media_bytes` (default 200 MB). Above
+that, copy `public_html/media/` by FTP. The download link works once, for 15 minutes, and only in a browser where the
+publisher who asked is signed in to the site. Exports are kept in `data/exports/` for 24 hours, at most the three
+newest. Without PHP's `zip` extension, copy `data/` and `public_html/media/` by FTP instead.
+
+### Restore by FTP
+
+Unzip the backup on your computer. Upload its `data/` contents into the site's `data/` folder and its `media/`
+contents into `public_html/media/`. Then ask the agent to `rerender` (or run `php app/bin/cms render`).
+
+When the site's history differs from the backup's (for example after a re-install), first delete the
+`public_html/releases/r_*` folders. **Replace** `data/entries/` and `data/releases/` rather than merging into them:
+delete the old folders, then upload the backup's.
+
+### Restore with a shell
+
+`php app/bin/cms restore backup.zip` checks every file in the zip first, restores it and renders the live release
+again. On an installed site add `--replace`, which overwrites the site's content.
+
+- The site is offline from the restore until the re-render succeeds. If the render fails, the command says so. Fix
+  the cause and run `php app/bin/cms render`.
+- If moving the old data back fails after a failed restore, the old data stays in `data/restore-old.tmp.<hex>/`.
+  The error says so. Deal with it (move back what you need), then delete that folder by hand.
+- Media files are written before the data is swapped and are not rolled back when the swap fails. Only extra files
+  can remain in `public_html/media/`.
+
+### Clean-up
+
+Clean-up runs by itself at most once an hour, at the end of a normal request. It removes expired sign-in records,
+release folders beyond `retention`, uploads that no page has ever used after 7 days, and exports older than 24
+hours. No cron
+is needed. Failures go to `data/logs/cleanup.log`. `php app/bin/cms gc` runs it now.
+
+### Remove a user
+
+Take them out of `users` in `app/config.php`. That cuts off their chat and preview access at once. With a shell,
+`php app/bin/cms revoke-user provider:id` (for example `github:1234567`) also ends their tokens and browser sessions
+early.
+
+### Upgrading an existing site
+
+How to upgrade depends on how you got the site.
+
+- **Zip:** upload the new `app/` and `public_html/` files (`public_html/index.php`, `public_html/.htaccess` and
+  `public_html/media/.htaccess`). First keep a copy of `app/config.php`, `app/schema.php`, `app/templates/` and
+  `app/styles/` if you customized them, and put them back afterwards. Then run `rerender` once.
+- **Fork:** merge upstream into your fork, then rebuild the zip or upload the changed files. Then run `rerender` once.
+
+Releases rendered by older code keep broken redirects on Apache until they are re-rendered, and `site_health`'s
+`live_page` check fails until then, because only the re-rendered release carries the Content-Security-Policy. The
+first static page requested after the new `public_html/.htaccess` is uploaded may answer 404 once: that request
+writes the `releases/.live` marker the new rules look for, and the next one is served. The `releases/.htaccess`
+pointer (used on hosts without symlinks) is brought up to date by the next request to PHP.
+
+### Releases folder
+
+`public_html/releases/` holds the rendered releases. Only the live one is served, through the rewrite rules. Direct
+`/releases/…` URLs answer 404 on purpose, because an old release would keep unpublished pages reachable. The
+retained releases exist for `rollback`.

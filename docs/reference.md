@@ -1,0 +1,51 @@
+# Reference
+
+[chat-cms](../README.md) › Reference
+
+## Security notes
+
+- **Uploaded media are public before publish.** Anyone with the direct link can fetch them.
+- **Dev sign-in and dev tokens are for your own computer only.** Never set `CHATCMS_DEV_AUTH=1` on a public host.
+  `site_health` fails while dev sign-in is enabled on a public `base_url`.
+- **The `Authorization` header must reach PHP.** The shipped `.htaccess` sets `CGIPassAuth On` (Apache 2.4.13+) and
+  has a rewrite fallback. If `site_health` reports that the host strips the header, ask the host to enable
+  `CGIPassAuth` or to pass `Authorization` to PHP.
+- **Secrets stay on the server.** `app/config.php`, `data/auth/` (signing keys, sessions) and the logs are never
+  served. Backups leave out `app/config.php`, `data/auth/` and `data/logs/`; they include the audit log and
+  `data/setup.log`, which hold user ids but no secrets, so keep backups private. Keep `app/` and `data/` outside
+  the web root where you can.
+- **Headers.** The live pages carry a strict Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff` and a
+  referrer policy. On HTTPS they also carry HSTS. Add outside origins with `csp_origins`.
+
+## Known limitations
+
+- **One sign-in flow per browser at a time.** Starting a second sign-in in the same browser cancels the first.
+- **Scale:** made for sites of up to a few hundred pages. Every publish renders the whole site in one request, so a
+  host's PHP time limit sets the ceiling.
+- **Web servers:** the `.htaccess` set is verified on Apache with mod_php and with PHP-FPM. **LiteSpeed is
+  unverified.** Its handling of the HSTS `expr=` line, of `[R=404]` and of the `REDIRECT_STATUS` condition is
+  untested. Where `REDIRECT_STATUS` is never set, only URLs whose path contains `releases`, a `%` or `/.` answer
+  404, not the whole site. `site_health`'s `live_page` check reports a host where the live pages are not served
+  correctly. nginx does not read `.htaccess` files.
+- **Reverse proxies that rewrite `Host`:** the dynamic routes (`/mcp`, `/oauth/…`, `/signin`, …) answer 421 unless
+  the request's host and port match `base_url`. `trusted_proxies` does not change this; the proxy must pass the
+  original `Host` on.
+- **Your own files in the web root are not served.** Only the live release, `public_html/media/` and certificate
+  challenge files in `public_html/.well-known/acme-challenge/` and `.well-known/pki-validation/` are. Other files
+  uploaded there (for example a search-console verification file) answer 404.
+
+## The `php app/bin/cms` commands
+
+`php app/bin/cms help` lists them. They need a shell on the server; everything here can also be done from the chat or
+by FTP, see [Operations](operating.md#operations).
+
+| Command | What it does |
+|---|---|
+| `cms init` | Seeds the demo content and publishes the first release (no `allow_setup` needed) |
+| `cms render` | Re-renders the live release, after changing templates or the schema |
+| `cms status` | Shows the live release, pointer mode, draft state and code changes |
+| `cms check` | Runs the local health checks (exit 1 when one fails) |
+| `cms gc` | Runs the clean-up now: expired sign-in records, old releases, abandoned media, old exports |
+| `cms backup` | Writes a backup zip to `data/exports/`: content, release history, media up to the size limit |
+| `cms revoke-user <provider:id>` | Revokes every sign-in of one person (e.g. `github:1234`): tokens and browser sessions |
+| `cms restore <zip> [--replace]` | Restores a backup, then re-renders the live release; `--replace` is needed on an installed site |
