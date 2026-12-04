@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Error;
+
+/**
+ * An uploaded file was refused. The message is written for a person.
+ * reason ∈ too_large, empty, unsupported_type, type_mismatch, too_many_pixels, corrupt.
+ */
+final class MediaRejected extends DomainError
+{
+    public function __construct(public readonly string $reason, string $message)
+    {
+        parent::__construct($message);
+    }
+}

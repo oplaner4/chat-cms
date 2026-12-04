@@ -1,0 +1,225 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Media;
+
+use ChatCms\Config;
+use ChatCms\Error\MediaRejected;
+use ChatCms\Media\MediaLimits;
+use ChatCms\Media\MediaProcessor;
+use ChatCms\Tests\Support\ImageFixtures;
+use PHPUnit\Framework\TestCase;
+
+final class MediaProcessorTest extends TestCase
+{
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        $this->dir = sys_get_temp_dir() . '/chatcms-media-' . bin2hex(random_bytes(6));
+        mkdir($this->dir);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->dir . '/*') ?: [] as $f) {
+            unlink($f);
+        }
+        rmdir($this->dir);
+    }
+
+    /** @param array<string,string> $ini */
+    private function proc(array $media = [], array $ini = [], bool $webp = true, bool $exif = true): MediaProcessor
+    {
+        $c = new Config('https://example.com', false, 20, [], [], null, $media + Config::MEDIA_DEFAULTS);
+        return new MediaProcessor(new MediaLimits(
+            $c,
+            static fn (string $n): string => $ini[$n] ?? '-1',
+            static fn (): array => ['webp' => $webp, 'exif' => $exif],
+        ));
+    }
+
+    private function reason(MediaProcessor $proc, string $bytes): MediaRejected
+    {
+        try {
+            $proc->process($bytes, $this->dir);
+        } catch (MediaRejected $e) {
+            self::assertSame(['.', '..'], scandir($this->dir), 'nothing may be written for a rejected file');
+            return $e;
+        }
+        self::fail('expected MediaRejected');
+    }
+
+    /** @return array{int,int,int,int} r, g, b, alpha */
+    private static function rgba(\GdImage $im, int $x, int $y): array
+    {
+        $c = imagecolorsforindex($im, imagecolorat($im, $x, $y));
+        return [$c['red'], $c['green'], $c['blue'], $c['alpha']];
+    }
+
+    public function test_jpeg_is_reencoded_with_variants(): void
+    {
+        $bytes = ImageFixtures::jpeg(2000, 1000);
+        $p = $this->proc()->process($bytes, $this->dir);
+        self::assertSame(['image/jpeg', 'jpg', 2000, 1000], [$p->mime, $p->ext, $p->width, $p->height]);
+        self::assertSame([800 => 'w800.webp', 1600 => 'w1600.webp'], $p->variants);
+        self::assertSame([800, 400, IMAGETYPE_WEBP], array_slice(getimagesize("$this->dir/w800.webp"), 0, 3));
+        self::assertSame([1600, 800], array_slice(getimagesize("$this->dir/w1600.webp"), 0, 2));
+        self::assertSame(hash('sha256', $bytes), $p->sha256);
+        self::assertFileExists("$this->dir/original.jpg");
+        self::assertSame(filesize("$this->dir/original.jpg"), $p->bytes);
+        self::assertNotSame($bytes, file_get_contents("$this->dir/original.jpg"));
+        self::assertSame([], $p->warnings);
+    }
+
+    public function test_no_variant_at_or_above_original_width(): void
+    {
+        $p = $this->proc()->process(ImageFixtures::jpeg(800, 600), $this->dir);
+        self::assertSame([], $p->variants);
+        self::assertSame(['original.jpg'], array_values(array_diff(scandir($this->dir), ['.', '..'])));
+        $this->tearDown();
+        $this->setUp();
+        $p = $this->proc()->process(ImageFixtures::png(801, 10), $this->dir);
+        self::assertSame([800 => 'w800.webp'], $p->variants);
+    }
+
+    public function test_png_alpha_survives(): void
+    {
+        $p = $this->proc()->process(ImageFixtures::png(1000, 10, true), $this->dir);
+        self::assertSame(['image/png', 'png'], [$p->mime, $p->ext]);
+        self::assertSame([800 => 'w800.webp'], $p->variants);
+        self::assertSame(127, self::rgba(imagecreatefrompng("$this->dir/original.png"), 100, 0)[3]);
+        self::assertSame(0, self::rgba(imagecreatefrompng("$this->dir/original.png"), 100, 9)[3]);
+        self::assertSame(127, self::rgba(imagecreatefromwebp("$this->dir/w800.webp"), 100, 0)[3]);
+    }
+
+    public function test_webp_is_reencoded(): void
+    {
+        $p = $this->proc()->process(ImageFixtures::webp(1000, 500), $this->dir);
+        self::assertSame(['image/webp', 'webp', 1000, 500, [800 => 'w800.webp']], [$p->mime, $p->ext, $p->width, $p->height, $p->variants]);
+        self::assertFileExists("$this->dir/original.webp");
+    }
+
+    public function test_exif_orientation_is_applied_and_stripped(): void
+    {
+        if (!function_exists('exif_read_data')) {
+            self::markTestSkipped('exif extension not loaded');
+        }
+        $in = ImageFixtures::jpegWithOrientation(40, 20, 6);
+        self::assertSame(6, @exif_read_data('data://image/jpeg;base64,' . base64_encode($in))['Orientation'] ?? null, 'fixture carries the tag');
+        $p = $this->proc()->process($in, $this->dir);
+        self::assertSame([20, 40], [$p->width, $p->height]);
+        self::assertSame([], $p->warnings);
+        self::assertFalse(@exif_read_data("$this->dir/original.jpg")['Orientation'] ?? false);
+        // orientation 6 = rotate 90° clockwise: the red left half ends up on top
+        $im = imagecreatefromjpeg("$this->dir/original.jpg");
+        [$r, , $b] = self::rgba($im, 10, 5);
+        self::assertGreaterThan($b, $r, 'top is red');
+        [$r, , $b] = self::rgba($im, 10, 35);
+        self::assertGreaterThan($r, $b, 'bottom is blue');
+    }
+
+    public function test_without_exif_it_warns(): void
+    {
+        $p = $this->proc(exif: false)->process(ImageFixtures::jpegWithOrientation(40, 20, 6), $this->dir);
+        self::assertSame(['orientation_not_checked'], $p->warnings);
+        self::assertSame([40, 20], [$p->width, $p->height]);
+    }
+
+    public function test_polyglot_jpeg_loses_payload(): void
+    {
+        $bytes = ImageFixtures::jpeg(50, 50);
+        $bytes = substr($bytes, 0, 2) . "\xFF\xFE\x00\x14<?php echo 1; ?>  " . substr($bytes, 2);
+        self::assertStringContainsString('<?php', $bytes);
+        $this->proc()->process($bytes, $this->dir);
+        self::assertStringNotContainsString('<?php', (string) file_get_contents("$this->dir/original.jpg"));
+    }
+
+    public function test_rejects_svg_html_and_mismatched_type(): void
+    {
+        $proc = $this->proc();
+        self::assertSame('unsupported_type', $this->reason($proc, '<svg xmlns="http://www.w3.org/2000/svg"/>')->reason);
+        self::assertSame('unsupported_type', $this->reason($proc, '<html><body>x')->reason);
+        self::assertSame('unsupported_type', $this->reason($proc, "\x00\x01binary junk")->reason);
+        self::assertContains($this->reason($proc, 'GIF89a' . pack('vv', 10, 10) . str_repeat("\xAB", 64))->reason, ['corrupt', 'type_mismatch']);
+        // finfo says JPEG, but the header parser sees a PNG
+        $png = ImageFixtures::png(10, 10);
+        self::assertContains($this->reason($proc, "\xFF\xD8\xFF\xE0" . $png)->reason, ['corrupt', 'type_mismatch']);
+        // the header is fine, the pixel data is missing
+        self::assertSame('corrupt', $this->reason($proc, ImageFixtures::pngHeaderClaiming(50, 50) . str_repeat("\x00", 40))->reason);
+        self::assertSame('corrupt', $this->reason($proc, substr(ImageFixtures::jpeg(50, 50), 0, 200))->reason);
+    }
+
+    public function test_pixel_limit_checked_before_decoding(): void
+    {
+        $e = $this->reason($this->proc(), ImageFixtures::pngHeaderClaiming(20000, 20000));
+        self::assertSame('too_many_pixels', $e->reason);
+        self::assertSame('This image is 20000 × 20000 pixels; the limit is 25 megapixels. Please upload a smaller image.', $e->getMessage());
+    }
+
+    public function test_pixel_limit_zero_blames_server_memory(): void
+    {
+        $e = $this->reason($this->proc(ini: ['memory_limit' => '32M']), ImageFixtures::png(10, 10));
+        self::assertSame('too_many_pixels', $e->reason);
+        self::assertStringContainsString('does not have enough memory', $e->getMessage());
+        self::assertStringNotContainsString('smaller image', $e->getMessage());
+    }
+
+    public function test_byte_limit_and_empty(): void
+    {
+        $proc = $this->proc(['max_bytes' => 1000]);
+        $e = $this->reason($proc, str_repeat('a', 1001));
+        self::assertSame('too_large', $e->reason);
+        self::assertStringContainsString('1000', $e->getMessage());
+        self::assertSame('empty', $this->reason($proc, '')->reason);
+    }
+
+    public function test_animated_gif_kept_as_is(): void
+    {
+        $b = ImageFixtures::animatedGif(2000, 30);
+        $p = $this->proc()->process($b, $this->dir);
+        self::assertSame($b, file_get_contents("$this->dir/original.gif"));
+        self::assertSame(['image/gif', 'gif', 2000, 30, []], [$p->mime, $p->ext, $p->width, $p->height, $p->variants]);
+        self::assertSame(strlen($b), $p->bytes);
+    }
+
+    public function test_animated_gif_with_broken_first_frame_is_corrupt(): void
+    {
+        $b = ImageFixtures::animatedGif(30, 30, 3);
+        // cut inside the image data of the first frame and append a second, valid-looking descriptor
+        $broken = substr($b, 0, 60) . str_repeat("\x00", 20);
+        self::assertSame('corrupt', $this->reason($this->proc(), $broken)->reason);
+    }
+
+    public function test_static_gif_is_reencoded(): void
+    {
+        $b = ImageFixtures::gif(1000, 20);
+        $p = $this->proc()->process($b, $this->dir);
+        $out = (string) file_get_contents("$this->dir/original.gif");
+        self::assertNotSame($b, $out);
+        self::assertSame([1000, 20, IMAGETYPE_GIF], array_slice(getimagesizefromstring($out), 0, 3));
+        self::assertSame([800 => 'w800.webp'], $p->variants);
+    }
+
+    public function test_pdf_stored_as_is(): void
+    {
+        $b = ImageFixtures::pdf();
+        $p = $this->proc()->process($b, $this->dir);
+        self::assertSame(['application/pdf', 'pdf', null, null, []], [$p->mime, $p->ext, $p->width, $p->height, $p->variants]);
+        self::assertSame($b, file_get_contents("$this->dir/original.pdf"));
+        self::assertSame([], $p->warnings);
+    }
+
+    public function test_falls_back_to_original_format_without_webp(): void
+    {
+        $p = $this->proc(webp: false)->process(ImageFixtures::jpeg(2000, 1000), $this->dir);
+        self::assertSame([800 => 'w800.jpg', 1600 => 'w1600.jpg'], $p->variants);
+        self::assertSame(IMAGETYPE_JPEG, getimagesize("$this->dir/w800.jpg")[2]);
+        $this->tearDown();
+        $this->setUp();
+        $p = $this->proc(webp: false)->process(ImageFixtures::gif(1000, 20), $this->dir);
+        self::assertSame([800 => 'w800.png'], $p->variants);
+        self::assertSame(IMAGETYPE_PNG, getimagesize("$this->dir/w800.png")[2]);
+    }
+}
