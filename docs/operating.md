@@ -83,7 +83,8 @@ How to upgrade depends on how you got the site.
   `app/styles/` if you customized them, and put them back afterwards. Then run `rerender` once.
 - **Fork:** merge upstream into your fork, then rebuild the zip or upload the changed files. Then run `rerender` once.
 - **With SSH:** see [Upgrade with rsync](#upgrade-with-rsync) below. It removes files the new version no longer has,
-  which an FTP upload can't do.
+  which an FTP upload can't do. A fork can do all of it with one command, from your computer or from GitHub Actions:
+  [Deploy from a fork](#deploy-from-a-fork).
 
 Releases rendered by older code keep broken redirects on Apache until they are re-rendered, and `site_health`'s
 `live_page` check fails until then, because only the re-rendered release carries the Content-Security-Policy. The
@@ -128,6 +129,59 @@ ssh user@host 'php app/bin/cms render'
 - **`-rlt`, not `-a`:** it copies the files and their times but not your computer's permissions or owner, so the
   files get the host's defaults, which its PHP can read.
 - Trailing slashes matter: `./app/` → `user@host:app/` syncs the folder's contents into `app/`.
+
+### Deploy from a fork
+
+`scripts/deploy` does the rsync upgrade above in one command, for the committed state of your fork. It
+builds the release zip (`scripts/release`, so Docker is needed), shows what will change and what will be deleted,
+asks, syncs `app/` and the web root, re-renders the live release (`cms render`) and checks the site. The same script
+runs in GitHub Actions (`.github/workflows/deploy.yml`). It needs SSH; FTP-only hosts keep the steps above. Scripts
+are not in the release zip: this is for forks.
+
+It never touches `app/config.php`, `data/`, or the web root's `releases/` and `media/`. It doesn't install a new
+site: on a site that isn't installed yet it syncs the files and prints the install steps instead of rendering.
+
+**Settings.** Copy `deploy.env.example` to `deploy.env` (gitignored) and fill it in. A variable already set in the
+environment wins.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DEPLOY_TARGET` | (required) | `user@host` of the server |
+| `DEPLOY_PORT` | ssh's default | SSH port |
+| `DEPLOY_APP` | `app` | `app/` on the server, relative to the SSH home folder or absolute |
+| `DEPLOY_PUBLIC` | `public_html` | the web root on the server, same rules |
+| `DEPLOY_DATA` | next to `app/` | `data/`, only when it isn't next to `app/` |
+| `DEPLOY_PHP` | `php` | the PHP 8.3+ command on the server; many hosts' plain `php` on the command line is older than the site's (e.g. `php8.3`) |
+| `DEPLOY_URL` | (none) | the site's `https://` address; when set, the deploy checks that it answers 200 |
+
+**Once, on your computer:**
+
+1. `rsync` and `ssh`. On Windows, Git Bash has ssh but not rsync: add it (e.g. from MSYS2), or use WSL.
+2. A key pair (`ssh-keygen -t ed25519`) whose public key is in the hosting account's authorized SSH keys. A key with
+   a passphrase goes into `ssh-agent`, or every connection asks.
+3. The server's host key in `~/.ssh/known_hosts`: connect once with `ssh user@host exit` and accept it only after
+   checking the fingerprint against the one your host publishes.
+4. `scripts/deploy --dry-run` shows what a deploy would change and changes nothing: the first test of the settings.
+
+Then `scripts/deploy` deploys after you answer `y`. `--yes` skips the question.
+
+After the sync, `cms check` runs on the server and its result is shown. A FAIL there is only a warning: it tests the
+command-line PHP as the SSH user, which may differ from the PHP serving the site. Ask the agent for `site_health` to
+check the site itself. The deploy fails when the render fails (the previous release then stays live) or when
+`DEPLOY_URL` doesn't answer 200.
+
+**From GitHub Actions.** In the fork's Settings → Environments, create **`Production`** with:
+
+- the variables of the table above (at least `DEPLOY_TARGET`);
+- the secret `DEPLOY_SSH_KEY`: the private key of a pair made only for the deploy (no passphrase), whose public key
+  is in the hosting account. Not your personal key;
+- `DEPLOY_KNOWN_HOSTS`: the server's line(s) from your `~/.ssh/known_hosts` (`ssh-keygen -F host`), after you
+  checked the fingerprint. It is public, so it may be a variable or a secret. The workflow never accepts an unknown
+  host key.
+
+Then Actions → **Deploy** → **Run workflow**. To deploy every push to `main`, uncomment the `push` trigger at the top
+of `.github/workflows/deploy.yml`. Without `DEPLOY_TARGET` the workflow ends green without deploying, so it does
+nothing until it is set up. One deploy runs at a time.
 
 ### Releases folder
 

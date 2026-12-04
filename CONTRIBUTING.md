@@ -15,6 +15,7 @@ scripts/test-http         # the .htaccess set and the end-to-end chat flow on re
 scripts/css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
 scripts/lint              # complexity check (phpcs.xml): fails at cyclomatic complexity 20, warns from 15
 scripts/release [version] # dist/chat-cms-<version>.zip from the committed HEAD
+scripts/deploy [--dry-run] [--yes] # the committed HEAD to an SSH host (docs/operating.md, Deploy from a fork)
 ```
 
 `scripts/css` and `scripts/release` are described in [Customizing](docs/customizing.md#styling) and

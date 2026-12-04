@@ -188,6 +188,16 @@ final class DeployScriptTest extends TestCase
         self::assertFileExists("$this->home/public_html/releases/r_0002/index.html");
     }
 
+    public function test_an_empty_environment_variable_does_not_hide_deploy_env(): void
+    {
+        // GitHub sets every listed variable, unset ones as empty strings.
+        $this->server();
+        $file = "$this->root/deploy.env";
+        file_put_contents($file, "DEPLOY_TARGET=test@server\n");
+        [$code, , $err] = $this->deploy(['DEPLOY_TARGET' => '', 'DEPLOY_ENV_FILE' => $file], '--dry-run');
+        self::assertSame(0, $code, $err);
+    }
+
     /**
      * Builds the fake server under HOME (an installed site) and the source folder to deploy.
      * Layouts: next-to (~/app, ~/public_html), inside (~/public_html/app), www (~/app, ~/www), spaces (~/my site/…).
@@ -261,7 +271,13 @@ final class DeployScriptTest extends TestCase
             'DEPLOY_PUBLIC' => $this->public,
         ], $env);
         $vars = array_filter($vars, static fn (?string $v): bool => $v !== null);
-        $cmd = array_merge([realpath(self::REPO . '/scripts/deploy') ?: self::REPO . '/scripts/deploy'], $args);
+        // proc_open leaves out variables whose value is empty: those go through env(1) instead.
+        $empty = array_keys(array_filter($vars, static fn (string $v): bool => $v === ''));
+        $cmd = array_merge(
+            $empty === [] ? [] : ['env', ...array_map(static fn (string $k): string => "$k=", $empty)],
+            [realpath(self::REPO . '/scripts/deploy') ?: self::REPO . '/scripts/deploy'],
+            $args,
+        );
         $p = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->root, $vars);
         self::assertIsResource($p);
         fclose($pipes[0]);

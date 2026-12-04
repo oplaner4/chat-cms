@@ -7,3 +7,4 @@
 /app/vendor/
 /.phpunit.result.cache
 /dist/
+/deploy.env

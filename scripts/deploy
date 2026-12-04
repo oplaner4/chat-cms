@@ -56,7 +56,7 @@ read_env_file() {
         if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then
             value="${BASH_REMATCH[1]}"
         fi
-        [ -n "${!key+x}" ] || export "$key=$value"
+        [ -n "${!key:-}" ] || export "$key=$value"
     done < "$file"
 }
 

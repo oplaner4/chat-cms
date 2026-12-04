@@ -31,7 +31,8 @@ final class ReleaseBundleTest extends TestCase
             'public_html/index.php', 'public_html/.htaccess', 'public_html/media/.htaccess', 'public_html/media/m_1.jpg',
             'public_html/releases/r_0001/index.html', 'data/entries/page/home/v1.json', 'tests/SomeTest.php', 'docs/superpowers/plans/plan.md',
             'docs/getting-started.md', 'docs/superpowers/specs/x.md', 'CONTRIBUTING.md',
-            'scripts/release', 'README.md', 'LICENSE', '.gitignore', '.agents/skills/x/SKILL.md', 'composer.json',
+            'scripts/release', 'scripts/deploy', 'deploy.env.example', '.github/workflows/deploy.yml',
+            'README.md', 'LICENSE', '.gitignore', '.agents/skills/x/SKILL.md', 'composer.json',
         ] as $rel) {
             $this->put($rel);
         }
