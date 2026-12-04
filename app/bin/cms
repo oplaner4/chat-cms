@@ -4,8 +4,9 @@
 declare(strict_types=1);
 
 // chat-cms command line. Works from any directory.
-// Paths: app/ is the parent of this script's folder; data/ and public_html/ sit next to app/
-// unless CHATCMS_DATA / CHATCMS_PUBLIC say otherwise. Config: app/config.php.
+// Paths: app/ is the parent of this script's folder. The web root is public_html/ next to app/ or, when there is
+// none, the folder app/ sits in (everything under the web root); data/ sits next to app/. CHATCMS_DATA /
+// CHATCMS_PUBLIC override both (see Paths::fromPublic). Config: app/config.php.
 // Errors exit 1 with 'Error: <message>'; CHATCMS_DEBUG=1 adds the stack trace.
 
 use ChatCms\Actor;
@@ -18,6 +19,8 @@ use ChatCms\Error\DraftHasChanges;
 use ChatCms\Error\RenderFailed;
 use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
+use ChatCms\Ops\Setup;
+use ChatCms\Ops\SetupFailed;
 use ChatCms\Paths;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
@@ -65,13 +68,14 @@ if (!in_array($command, ['init', 'render', 'status', 'gc'], true) || count($argv
     exit(2);
 }
 
-$paths = Paths::fromRoot(dirname($appDir));
+$paths = Paths::fromPublic(is_dir(dirname($appDir) . '/public_html') ? dirname($appDir) . '/public_html' : dirname($appDir));
 
 try {
     $app = App::boot($paths, Config::fromFile("$appDir/config.php"));
     switch ($command) {
         case 'init':
-            $release = $app->installer->install();
+            // The setup gate without allow_setup (a shell user can install anyway); refuses when installed.
+            $release = (new Setup($app, $app->clock))->run(fromShell: true);
             echo "Installed. Live release: {$release->id}\n";
             break;
         case 'render':
@@ -92,6 +96,10 @@ try {
             break;
     }
 } catch (\Throwable $e) {
+    // A failed init is also in data/setup.log; the shell gets the cause itself.
+    if ($e instanceof SetupFailed) {
+        $e = $e->getPrevious() ?? $e;
+    }
     // DomainError is expected; anything else is reported the same way.
     $lines = ['Error: ' . $e->getMessage()];
     if ($e instanceof DomainError) {

@@ -62,10 +62,28 @@ final class LiveSwitch
         }
         $this->requireFolder($id);
         if ($this->liveId() === $id) {
+            $this->ensureMarker();
             return false;
         }
         $this->switchPointer($id);
         return true;
+    }
+
+    /**
+     * Writes releases/.live when a release is live and the marker is missing (a site installed before the marker
+     * existed). Only the marker: safe without the publish lock.
+     */
+    public function ensureMarker(): void
+    {
+        if (!is_file($this->marker()) && $this->m->currentId() !== null && $this->liveId() !== null) {
+            $this->writeAtomic($this->marker(), "1\n");
+        }
+    }
+
+    /** releases/.live: while it is missing, .htaccess sends every request to index.php (a fresh upload shows "not installed"). */
+    private function marker(): string
+    {
+        return $this->releasesDir() . '/.live';
     }
 
     private function releasesDir(): string
@@ -92,6 +110,9 @@ final class LiveSwitch
             if (is_link($current)) {
                 @unlink($current);
             }
+        }
+        if (!is_file($this->marker())) {
+            $this->writeAtomic($this->marker(), "1\n");
         }
     }
 

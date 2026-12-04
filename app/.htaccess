@@ -1,0 +1,8 @@
+# chat-cms: nothing in this folder is ever served (it may sit under the web root on some hosting).
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

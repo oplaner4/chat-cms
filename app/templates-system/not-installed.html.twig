@@ -1,0 +1,7 @@
+{% extends 'base.html.twig' %}
+{% block title %}Not installed{% endblock %}
+{% block body %}
+<h1>Not installed</h1>
+<p>This site is not installed yet.</p>
+{% if setup %}<p><a href="/setup">Set up the site</a></p>{% endif %}
+{% endblock %}

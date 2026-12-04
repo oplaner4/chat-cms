@@ -31,7 +31,7 @@ final class IdsTest extends TestCase
 
     public static function badSlugs(): array
     {
-        return [['/about'], ['about/'], ['About'], ['a//b'], ['../x'], ['a b'], ['mcp'], ['media/x'], ['_preview'], ['.well-known/x'], ["a\n"]];
+        return [['/about'], ['about/'], ['About'], ['a//b'], ['../x'], ['a b'], ['mcp'], ['media/x'], ['_preview'], ['.well-known/x'], ['setup'], ['export/x'], ['_health'], ["a\n"]];
     }
 
     public function test_entry_id_rules(): void

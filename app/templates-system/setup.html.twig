@@ -1,0 +1,10 @@
+{% extends 'base.html.twig' %}
+{% block title %}Install the site{% endblock %}
+{% block body %}
+<h1>Install the site</h1>
+<p>This creates the starter content and publishes it as the first version of the site.</p>
+<form method="post" action="/setup">
+<p><button type="submit">Install</button></p>
+</form>
+<p class="muted">Afterwards, set <code>allow_setup</code> back to <code>false</code> in the site's configuration.</p>
+{% endblock %}

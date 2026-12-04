@@ -53,6 +53,36 @@ final class LiveSwitchTest extends TestCase
         self::assertSame([], glob($p->public . '/releases/.current.tmp.*', GLOB_NOSORT));
     }
 
+    public function test_live_marker_is_written_on_point_and_repair(): void
+    {
+        $marker = $this->p->public . '/releases/.live';
+        $this->fakeRendered('r_0001');
+        $sw = new LiveSwitch($this->p, $this->ms);
+        $sw->ensureMarker();
+        self::assertFileDoesNotExist($marker, 'nothing is live yet');
+
+        $sw->point('r_0001');
+        self::assertFileExists($marker);
+
+        // A site live before the marker existed: repair writes it without switching anything.
+        unlink($marker);
+        self::assertFalse($sw->repair());
+        self::assertFileExists($marker);
+
+        // The front controller's upgrade path: the marker only, no pointer change.
+        unlink($marker);
+        $sw->ensureMarker();
+        self::assertFileExists($marker);
+        self::assertSame('r_0001', $sw->liveId());
+
+        // htaccess mode too.
+        $this->fakeRendered('r_0002');
+        unlink($marker);
+        (new LiveSwitch($this->p, $this->ms, static fn (): bool => false))->point('r_0002');
+        self::assertSame('htaccess', $sw->mode());
+        self::assertFileExists($marker);
+    }
+
     public function test_refuses_missing_folder_and_bad_id(): void
     {
         try {

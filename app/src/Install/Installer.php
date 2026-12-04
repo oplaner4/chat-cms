@@ -17,6 +17,19 @@ use ChatCms\Store\ManifestStore;
 /** First-run setup: seeds the content, publishes it as the first release and marks the site installed. */
 final class Installer
 {
+    /** Valid under Apache 2.4 and 2.2 (mod_php or PHP-FPM) and LiteSpeed. */
+    public const DENY_ALL = <<<'HTACCESS'
+        # chat-cms: nothing in this folder is ever served.
+        <IfModule mod_authz_core.c>
+            Require all denied
+        </IfModule>
+        <IfModule !mod_authz_core.c>
+            Order allow,deny
+            Deny from all
+        </IfModule>
+
+        HTACCESS;
+
     public function __construct(
         private DraftService $draft,
         private ReleaseService $releases,
@@ -51,6 +64,12 @@ final class Installer
             }
         }
 
+        // data/ may sit under the web root (hosting without a folder above it): never serve it.
+        $deny = $this->p->data . '/.htaccess';
+        if (file_put_contents($deny, self::DENY_ALL) !== strlen(self::DENY_ALL)) {
+            throw new \RuntimeException("Cannot write $deny");
+        }
+
         $system = self::actor();
         foreach (SeedContent::entries() as $e) {
             // Base on the current version so a retry after a failed first publish works.
@@ -66,7 +85,8 @@ final class Installer
         return $release;
     }
 
-    private function hasReadyRelease(): bool
+    /** A release that went live once ('failed' and 'rendering' ones do not count, see install()). */
+    public function hasReadyRelease(): bool
     {
         foreach ($this->manifests->releases() as $release) {
             if ($release->status === 'ready') {

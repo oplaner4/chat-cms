@@ -179,8 +179,15 @@ final class SmokeTest extends TestCase
         ]);
     }
 
+    /** Installs the site as `cms init` would (dynamic routes answer 503 until then). */
+    private function install(): void
+    {
+        App::boot($this->site->paths, Config::fromFile($this->site->root() . '/app/config.php'))->installer->install();
+    }
+
     public function test_smoke_over_real_http(): void
     {
+        $this->install();
         // Handshake era: initialize.
         $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => [
             'protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => ['name' => 'smoke', 'version' => '1'],
@@ -220,6 +227,7 @@ final class SmokeTest extends TestCase
     public function test_browser_signin_and_preview_over_real_http(): void
     {
         $base = 'http://localhost:' . $this->port;
+        $this->install();
 
         $r = $this->request('GET', '/.well-known/oauth-authorization-server');
         self::assertSame(200, $r['status'], $r['body']);
@@ -230,8 +238,7 @@ final class SmokeTest extends TestCase
         self::assertSame(302, $r['status'], $r['body']);
         self::assertSame('/signin?return=%2F_preview%2F', $r['headers']['location'] ?? null);
 
-        // Install the site (as `cms init` would), then render the draft preview through MCP.
-        App::boot($this->site->paths, Config::fromFile($this->site->root() . '/app/config.php'))->installer->install();
+        // Render the draft preview through MCP.
         $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'preview', 'arguments' => new \stdClass()]]);
         self::assertSame(200, $r['status'], $r['body']);
         self::assertSame($base . '/_preview/', json_decode($r['body'], true)['result']['structuredContent']['url'] ?? null, $r['body']);
@@ -273,6 +280,7 @@ final class SmokeTest extends TestCase
         $config = require $file;
         unset($config['signin']);
         file_put_contents($file, '<?php return ' . var_export($config, true) . ';');
+        $this->install();
 
         foreach (['/signin', '/signin/dev?state=x', '/_preview/', '/oauth/authorize', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'] as $path) {
             $r = $this->request('GET', $path);
@@ -291,6 +299,7 @@ final class SmokeTest extends TestCase
 
     public function test_upload_endpoint_end_to_end(): void
     {
+        $this->install();
         $tickets = new UploadTickets(new AuthStore($this->site->paths, new SystemClock()), new SystemClock());
         $issued = $tickets->issue(['provider' => 'github', 'uid' => '7', 'client' => 'smoke'], 'A red and blue square', 'smoke test');
         $path = '/upload?t=' . $issued['url_token'];
@@ -314,6 +323,46 @@ final class SmokeTest extends TestCase
         // used up
         self::assertSame(410, $this->request('POST', $path, ImageFixtures::png(8, 8), ['Content-Type' => 'image/png'])['status']);
         self::assertSame(410, $this->request('GET', $path)['status']);
+    }
+
+    public function test_not_installed_is_503(): void
+    {
+        // Empty data/ and allow_setup off (the default): every dynamic route says "not installed", without a setup link.
+        foreach ([['POST', '/mcp'], ['GET', '/oauth/authorize'], ['GET', '/upload'], ['GET', '/signin']] as [$method, $path]) {
+            $r = $this->request($method, $path);
+            self::assertSame(503, $r['status'], "$method $path");
+            self::assertSame('3600', $r['headers']['retry-after'] ?? null, $path);
+            self::assertStringStartsWith('text/html', $r['headers']['content-type'] ?? '');
+            self::assertStringContainsString('This site is not installed yet.', $r['body']);
+            self::assertStringNotContainsString('/setup', $r['body']);
+        }
+        self::assertSame(404, $this->request('GET', '/setup')['status']);
+        // No clean-up and no install on an empty site.
+        self::assertFileDoesNotExist($this->site->root() . '/data/cleanup-last');
+        self::assertFileDoesNotExist($this->site->root() . '/data/installed');
+    }
+
+    public function test_setup_over_real_http(): void
+    {
+        $file = $this->site->root() . '/app/config.php';
+        file_put_contents($file, '<?php return ' . var_export(['allow_setup' => true] + require $file, true) . ';');
+
+        $r = $this->request('GET', '/mcp');
+        self::assertSame(503, $r['status']);
+        self::assertStringContainsString('<a href="/setup">', $r['body']);
+
+        $r = $this->request('GET', '/setup');
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertStringContainsString('action="/setup"', $r['body']);
+
+        $r = $this->request('POST', '/setup', '', ['Content-Type' => 'application/x-www-form-urlencoded']);
+        self::assertSame(200, $r['status'], $r['body']);
+        self::assertStringContainsString('Installed', $r['body']);
+        self::assertFileExists($this->site->root() . '/public_html/releases/.live');
+
+        // Installed: /setup is gone and the dynamic routes answer again.
+        self::assertSame(404, $this->request('GET', '/setup')['status']);
+        self::assertSame(200, $this->request('GET', '/.well-known/oauth-protected-resource/mcp')['status']);
     }
 
     public function test_server_error_is_generic_and_logged(): void

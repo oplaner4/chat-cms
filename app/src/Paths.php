@@ -11,13 +11,16 @@ final readonly class Paths
     }
 
     /**
-     * app/ is "$root/app"; data/ and public_html/ sit next to it unless CHATCMS_DATA / CHATCMS_PUBLIC
-     * say otherwise (empty values are ignored).
+     * From the web root (the folder of index.php): app/ is the folder next to it when that exists, else the one
+     * inside it (hosting where everything must sit under the web root); data/ sits next to that app/.
+     * CHATCMS_DATA / CHATCMS_PUBLIC override data/ and the web root (empty values are ignored).
      */
-    public static function fromRoot(string $root): self
+    public static function fromPublic(string $publicDir): self
     {
+        $publicDir = rtrim($publicDir, '/');
+        $app = is_dir(dirname($publicDir) . '/app') ? dirname($publicDir) . '/app' : $publicDir . '/app';
         $env = static fn (string $name, string $default): string => (($v = getenv($name)) !== false && $v !== '') ? rtrim($v, '/') : $default;
-        return new self("$root/app", $env('CHATCMS_DATA', "$root/data"), $env('CHATCMS_PUBLIC', "$root/public_html"));
+        return new self($app, $env('CHATCMS_DATA', dirname($app) . '/data'), $env('CHATCMS_PUBLIC', $publicDir));
     }
 
     public function entries(): string { return $this->data . '/entries'; }
