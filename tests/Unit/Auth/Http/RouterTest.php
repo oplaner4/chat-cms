@@ -49,11 +49,6 @@ final class RouterTest extends TestCase
         self::assertSame('GET, POST', $res->getHeaderLine('Allow'));
     }
 
-    public function test_head_is_not_mapped_to_get(): void
-    {
-        self::assertSame(405, $this->body('HEAD', '/oauth/token')[0]);
-    }
-
     public function test_preview_prefix(): void
     {
         self::assertSame(200, $this->body('GET', '/_preview/')[0]);
@@ -61,5 +56,16 @@ final class RouterTest extends TestCase
         self::assertSame(404, $this->body('GET', '/_preview')[0]);
         self::assertSame(404, $this->body('GET', '/_previewx')[0]);
         self::assertSame(405, $this->body('POST', '/_preview/x')[0]);
+    }
+
+    public function test_head_uses_get_handler_without_body(): void
+    {
+        [$status, $body, $res] = $this->body('HEAD', '/oauth/token');
+        self::assertSame(200, $status);
+        self::assertSame('', $body);
+        self::assertSame('3', $res->getHeaderLine('Content-Length'));
+        [$status, , $res] = $this->body('HEAD', '/_preview/x');
+        self::assertSame([200, '7'], [$status, $res->getHeaderLine('Content-Length')]);
+        self::assertSame(404, $this->body('HEAD', '/nope')[0]);
     }
 }

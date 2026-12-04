@@ -216,4 +216,51 @@ final class ConfigTest extends TestCase
         yield 'unknown provider' => [['provider' => 'facebook', 'client_id' => 'id', 'client_secret' => 'TOPSECRET'], 'provider'];
         yield 'bad verified flag' => [['provider' => 'oidc', 'discovery_url' => 'https://i.example/x', 'client_id' => 'id', 'client_secret' => 'TOPSECRET', 'require_verified_email' => 'yes'], 'require_verified_email'];
     }
+
+    public function test_csp_origins_validation(): void
+    {
+        self::assertSame([], Config::fromFile($this->cfg(['base_url' => 'https://example.com']))->cspOrigins);
+        $ok = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'csp_origins' => ['https://cdn.example', 'https://a.b-c.example:8443']]));
+        self::assertSame(['https://cdn.example', 'https://a.b-c.example:8443'], $ok->cspOrigins);
+        foreach (['http://x', 'https://x/path', 'https://CDN.example', 'https://x/', 'cdn.example', 5] as $bad) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'csp_origins' => [$bad]]));
+                self::fail('accepted ' . var_export($bad, true));
+            } catch (SchemaError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+        $this->expectException(SchemaError::class);
+        Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'csp_origins' => 'https://cdn.example']));
+    }
+
+    public function test_trusted_proxies_validation(): void
+    {
+        $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com']));
+        self::assertSame([], $c->trustedProxies);
+        $ok = ['10.0.0.1', '10.0.0.0/8', '::1', '2001:db8::/32', '192.168.0.0/0', '1.2.3.4/32'];
+        self::assertSame($ok, Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'trusted_proxies' => $ok]))->trustedProxies);
+        foreach (['example.com', '10.0.0.0/33', '::1/129', '10.0.0.0/', '10.0.0.0/-1', '10.0.0.0/8/8', '999.1.1.1', '', 5] as $bad) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'trusted_proxies' => [$bad]]));
+                self::fail('accepted ' . var_export($bad, true));
+            } catch (SchemaError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function test_export_max_media_bytes(): void
+    {
+        self::assertSame(200_000_000, Config::fromFile($this->cfg(['base_url' => 'https://example.com']))->exportMaxMediaBytes);
+        self::assertSame(5, Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'export_max_media_bytes' => 5]))->exportMaxMediaBytes);
+        foreach ([0, -1, '5', 1.5] as $bad) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'export_max_media_bytes' => $bad]));
+                self::fail('accepted ' . var_export($bad, true));
+            } catch (SchemaError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
 }

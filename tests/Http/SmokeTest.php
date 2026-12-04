@@ -343,6 +343,53 @@ final class SmokeTest extends TestCase
         self::assertFileDoesNotExist($this->site->root() . '/data/installed');
     }
 
+    public function test_foreign_host_is_421_on_every_dynamic_route(): void
+    {
+        // Before the install (setup pages included) and after it, whatever the route or method.
+        for ($round = 0; $round < 2; $round++) {
+            foreach ([
+                ['POST', '/mcp'], ['GET', '/.well-known/oauth-authorization-server'], ['GET', '/oauth/authorize'], ['GET', '/signin'],
+                ['GET', '/signout'], ['GET', '/_preview/'], ['GET', '/upload?t=x'], ['POST', '/upload?t=x'], ['GET', '/setup'],
+                ['POST', '/setup'], ['GET', '/export?t=x'], ['GET', '/_health/auth'], ['GET', '/anything'],
+            ] as [$method, $path]) {
+                $r = $this->request($method, $path, $method === 'POST' ? '' : null, ['Host' => 'evil.example']);
+                self::assertSame(421, $r['status'], "$method $path round $round");
+                self::assertSame('Misdirected request', $r['body'], $path);
+            }
+            // The right host is not refused with a 421.
+            self::assertNotSame(421, $this->request('GET', '/signin')['status']);
+            if ($round === 0) {
+                $this->install();
+            }
+        }
+        // The port counts too.
+        self::assertSame(421, $this->request('GET', '/signin', null, ['Host' => 'localhost'])['status']);
+    }
+
+    public function test_mcp_cors_preflight(): void
+    {
+        $this->install();
+        $r = $this->request('OPTIONS', '/mcp', null, ['Origin' => 'https://app.example', 'Access-Control-Request-Method' => 'POST']);
+        self::assertSame(204, $r['status']);
+        self::assertSame('*', $r['headers']['access-control-allow-origin'] ?? null);
+        self::assertSame('Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version', $r['headers']['access-control-allow-headers'] ?? null);
+        self::assertStringContainsString('POST', $r['headers']['access-control-allow-methods'] ?? '');
+        self::assertSame('WWW-Authenticate, Mcp-Session-Id', $r['headers']['access-control-expose-headers'] ?? null);
+        self::assertArrayNotHasKey('access-control-allow-credentials', $r['headers']);
+
+        $r = $this->mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], false, ['Origin' => 'https://app.example']);
+        self::assertSame(401, $r['status']);
+        self::assertStringContainsString('WWW-Authenticate', $r['headers']['access-control-expose-headers'] ?? '');
+        self::assertSame('*', $r['headers']['access-control-allow-origin'] ?? null);
+
+        $r = $this->request('OPTIONS', '/.well-known/oauth-protected-resource/mcp', null, ['Origin' => 'https://app.example', 'Access-Control-Request-Method' => 'GET']);
+        self::assertSame(204, $r['status']);
+        self::assertSame('*', $r['headers']['access-control-allow-origin'] ?? null);
+        $r = $this->request('GET', '/.well-known/oauth-protected-resource/mcp', null, ['Origin' => 'https://app.example']);
+        self::assertSame(200, $r['status']);
+        self::assertSame('*', $r['headers']['access-control-allow-origin'] ?? null);
+    }
+
     public function test_setup_over_real_http(): void
     {
         $file = $this->site->root() . '/app/config.php';
@@ -375,7 +422,9 @@ final class SmokeTest extends TestCase
         copy($this->site->root() . '/public_html/index.php', "$www/index.php");
         $run = static function () use ($www): string {
             $env = ['PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin'];
-            $proc = proc_open([PHP_BINARY, "$www/index.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $www, $env);
+            // The command line has no Host header: give the request the configured one.
+            file_put_contents("$www/host.php", "<?php \$_SERVER['HTTP_HOST'] = 'localhost:8080';");
+            $proc = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$www/host.php", "$www/index.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $www, $env);
             $out = (string) stream_get_contents($pipes[1]);
             stream_get_contents($pipes[2]);
             proc_close($proc);

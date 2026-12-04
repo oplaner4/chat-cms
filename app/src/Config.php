@@ -10,11 +10,15 @@ final readonly class Config
 {
     public const MEDIA_DEFAULTS = ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false];
 
+    public const EXPORT_MAX_MEDIA_BYTES = 200_000_000;
+
     /**
      * @param list<array{provider:string,id:string|int,name:string,role:string}> $users
      * @param array<string, array{provider:string, id:string|int, client:string}> $devTokens token => identity
      * @param array{provider:string, client_id?:string, client_secret?:string, discovery_url?:string, require_verified_email?:bool}|null $signin
      * @param array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool} $media
+     * @param list<string> $cspOrigins extra https origins for the live site's Content-Security-Policy
+     * @param list<string> $trustedProxies IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-*
      */
     public function __construct(
         public string $baseUrl,
@@ -24,6 +28,9 @@ final readonly class Config
         public array $devTokens = [],
         public ?array $signin = null,
         public array $media = self::MEDIA_DEFAULTS,
+        public array $cspOrigins = [],
+        public array $trustedProxies = [],
+        public int $exportMaxMediaBytes = self::EXPORT_MAX_MEDIA_BYTES,
     ) {
     }
 
@@ -53,7 +60,7 @@ final readonly class Config
         if (!is_array($users)) {
             throw new SchemaError('Config: users must be a list');
         }
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), self::media($raw['media'] ?? []));
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), self::media($raw['media'] ?? []), self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES));
     }
 
     /**
@@ -122,6 +129,50 @@ final readonly class Config
             $out[$token] = ['provider' => $provider, 'id' => $id, 'client' => $client];
         }
         return $out;
+    }
+
+    /** @return list<string> */
+    private static function cspOrigins(mixed $raw): array
+    {
+        if (!is_array($raw) || !array_is_list($raw)) {
+            throw new SchemaError('Config: csp_origins must be a list of https://host origins');
+        }
+        foreach ($raw as $i => $origin) {
+            if (!is_string($origin) || preg_match('#^https://[a-z0-9.-]+(:[0-9]+)?$#D', $origin) !== 1) {
+                throw new SchemaError("Config: csp_origins[$i] must be https://host[:port] in lower case, with no path");
+            }
+        }
+        return $raw;
+    }
+
+    /** @return list<string> */
+    private static function trustedProxies(mixed $raw): array
+    {
+        if (!is_array($raw) || !array_is_list($raw)) {
+            throw new SchemaError('Config: trusted_proxies must be a list of IP addresses or CIDR ranges');
+        }
+        foreach ($raw as $i => $entry) {
+            $ok = false;
+            if (is_string($entry)) {
+                [$ip, $prefix] = array_pad(explode('/', $entry, 2), 2, null);
+                $v4 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
+                $v6 = !$v4 && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+                $ok = ($v4 || $v6) && ($prefix === null
+                    || (preg_match('/^(0|[1-9][0-9]{0,2})$/D', $prefix) === 1 && (int) $prefix <= ($v4 ? 32 : 128)));
+            }
+            if (!$ok) {
+                throw new SchemaError("Config: trusted_proxies[$i] must be an IPv4 or IPv6 address or a CIDR range");
+            }
+        }
+        return $raw;
+    }
+
+    private static function exportMaxMediaBytes(mixed $raw): int
+    {
+        if (!is_int($raw) || $raw < 1) {
+            throw new SchemaError('Config: export_max_media_bytes must be a positive integer');
+        }
+        return $raw;
     }
 
     /** @return array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool} */

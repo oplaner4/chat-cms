@@ -13,10 +13,12 @@ use ChatCms\Mcp\Tools\EntryTools;
 use ChatCms\Mcp\Tools\MediaTools;
 use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
+use ChatCms\Ops\CanonicalHost;
 use ChatCms\SystemClock;
 use Mcp\Server\Server;
 use Mcp\Server\Capability\Discovery\SchemaValidator;
 use Mcp\Server\Transport\Http\Middleware\AuthorizationMiddleware;
+use Mcp\Server\Transport\Http\Middleware\CorsMiddleware;
 use Mcp\Server\Transport\Http\Middleware\DnsRebindingProtectionMiddleware;
 use Mcp\Server\Transport\Http\Middleware\ProtectedResourceMetadataMiddleware;
 use Mcp\Server\Transport\Http\OAuth\ProtectedResourceMetadata;
@@ -44,7 +46,7 @@ final class McpEndpoint
         $base = $this->app->config->baseUrl;
 
         // The SDK's DNS-rebinding check compares the host name only; the port must match too.
-        if (!$this->hostMatches($request->getHeaderLine('Host'))) {
+        if (!CanonicalHost::matches($this->app->config, $request->getHeaderLine('Host'))) {
             return $factory->createResponse(421)
                 ->withHeader('Content-Type', 'text/plain')
                 ->withBody($factory->createStream('Misdirected request: invalid Host header.'));
@@ -76,7 +78,15 @@ final class McpEndpoint
             $factory,
             $factory,
             middleware: [
-                new DnsRebindingProtectionMiddleware(allowedHosts: [(string) parse_url($base, PHP_URL_HOST)], responseFactory: $factory, streamFactory: $factory),
+                // The Host is checked (and the port, above); any Origin may call, as only a bearer token works here.
+                // Outermost, so 401s and preflights carry the headers too. No cookie is ever accepted here: '*' is safe.
+                new CorsMiddleware(
+                    allowedOrigins: ['*'],
+                    allowedMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+                    allowedHeaders: ['Authorization', 'Content-Type', 'Mcp-Session-Id', 'Mcp-Protocol-Version'],
+                    exposedHeaders: ['WWW-Authenticate', 'Mcp-Session-Id'],
+                ),
+                new DnsRebindingProtectionMiddleware(allowedHosts: [(string) parse_url($base, PHP_URL_HOST)], allowedOrigins: ['*'], responseFactory: $factory, streamFactory: $factory),
                 new ProtectedResourceMetadataMiddleware($metadata, $factory, $factory),
                 // Safeguard: every request needs the scope site. Our validators already refuse a token without
                 // it (401), so the policy's 403 insufficient_scope is not expected in practice.
@@ -97,17 +107,6 @@ final class McpEndpoint
             ...(new ReleaseTools($this->app))->definitions(),
             ...(new AdminTools($this->app))->definitions(),
         ];
-    }
-
-    /** Host[:port] exactly as in base_url; an explicit default port is the same authority. */
-    private function hostMatches(string $host): bool
-    {
-        $parts = parse_url($this->app->config->baseUrl);
-        $expected = strtolower($parts['host'] ?? '');
-        $default = ($parts['scheme'] ?? '') === 'https' ? 443 : 80;
-        $port = $parts['port'] ?? $default;
-        $host = strtolower($host);
-        return $host === $expected . ':' . $port || ($port === $default && $host === $expected);
     }
 
     private function siteName(): ?string

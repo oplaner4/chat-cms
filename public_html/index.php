@@ -23,6 +23,7 @@ use ChatCms\Mcp\ActorResolver;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
+use ChatCms\Ops\CanonicalHost;
 use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupController;
 use ChatCms\Paths;
@@ -66,6 +67,11 @@ try {
     }
 
     $config = Config::fromFile($paths->app . '/config.php');
+    // Every dynamic route belongs to the canonical host only; this runs before anything else, setup pages included.
+    if (!CanonicalHost::matches($config, (string) ($_SERVER['HTTP_HOST'] ?? ''))) {
+        $plain(421, 'Misdirected request');
+        return;
+    }
     $devAuth = getenv('CHATCMS_DEV_AUTH') === '1';
     $app = App::boot($paths, $config);
 

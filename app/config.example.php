@@ -44,4 +44,14 @@ return [
     //     'variant_widths' => [800, 1600],  // 1 to 4 distinct widths, 100 to 4000
     //     'allow_http_import' => false,     // allow import_media_from_url over plain http://
     // ],
+
+    // Extra origins the live site may load images, styles and other resources from (Content-Security-Policy).
+    // https://host[:port] in lower case, no path. Default: none.
+    // 'csp_origins' => ['https://cdn.example.com'],
+
+    // Reverse proxies (IP addresses or CIDR ranges) whose X-Forwarded-* headers are trusted. Default: none.
+    // 'trusted_proxies' => ['10.0.0.0/8'],
+
+    // A backup export includes public_html/media/ only while it is smaller than this many bytes.
+    // 'export_max_media_bytes' => 200000000,
 ];

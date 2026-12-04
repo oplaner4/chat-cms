@@ -1,11 +1,20 @@
-# Minimal rules for local use; Plan 5 hardens this file.
 Options -Indexes
 DirectoryIndex index.html
+
+# Headers for every response of the site; the live release's own .htaccess adds the Content-Security-Policy and
+# the framing headers for the static pages. HSTS only on HTTPS (Apache 2.4 expression syntax).
+<IfModule mod_headers.c>
+Header always set X-Content-Type-Options "nosniff"
+Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+</IfModule>
 
 # Apache >= 2.4.13: hand the Authorization header to PHP (mod_php and FPM alike).
 CGIPassAuth On
 
 RewriteEngine On
+
+# Dotfiles and dot-folders are never served, except .well-known/.
+RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
 
 # Fallback for older setups: expose the header as an environment variable.
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

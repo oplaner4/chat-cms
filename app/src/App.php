@@ -68,7 +68,7 @@ final class App
         $publishLock = new PublishLock($p);
         $audit = new AuditLog($p, $clock);
         $draft = new DraftService($schema, $validator, $entries, $manifests, $writeLock, $audit, $clock);
-        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes()], $c->baseUrl);
+        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes($c->cspOrigins)], $c->baseUrl);
         $live = new LiveSwitch($p, $manifests);
         $retention = new Retention($p, $manifests, $live);
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);

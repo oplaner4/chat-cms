@@ -467,4 +467,29 @@ final class RendererTest extends TestCase
         $d->entries['media/' . self::MEDIA] = $v;
         $this->manifests->saveDraft($d);
     }
+
+    public function test_release_htaccess_has_live_headers(): void
+    {
+        $p = $this->site->paths;
+        $schema = SchemaRegistry::fromFile($p->schemaFile());
+        $validator = new ContentValidator($schema);
+        $renderer = new Renderer($p, $schema, $validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes(['https://cdn.example'])], 'https://example.com');
+        $m = $this->manifest();
+        $m->redirects = ['old' => 'about'];
+        $renderer->render($m, $out = $p->rendered('r_0002'), RenderMode::Live);
+        $ht = file_get_contents("$out/.htaccess");
+        self::assertStringContainsString('<IfModule mod_headers.c>', $ht);
+        self::assertStringContainsString("default-src 'self' https://cdn.example; img-src 'self' data: https://cdn.example; style-src 'self' 'unsafe-inline' https://cdn.example; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", $ht);
+        self::assertStringContainsString('Header always set X-Content-Type-Options "nosniff"', $ht);
+        self::assertStringContainsString('Header always set Referrer-Policy "strict-origin-when-cross-origin"', $ht);
+        self::assertStringContainsString('Header always set X-Frame-Options "DENY"', $ht);
+        self::assertStringContainsString('ErrorDocument 404 /404.html', $ht);
+        self::assertStringContainsString('RedirectMatch 301 ^/old/?$ /about/', $ht);
+        self::assertStringNotContainsString('Strict-Transport-Security', $ht);
+
+        // Without configured origins the policy is the plain one.
+        $renderer = new Renderer($p, $schema, $validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes()], 'https://example.com');
+        $renderer->render($m, $out2 = $p->rendered('r_0003'), RenderMode::Live);
+        self::assertStringContainsString("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors", file_get_contents("$out2/.htaccess"));
+    }
 }
