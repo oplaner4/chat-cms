@@ -193,12 +193,14 @@ final class LiveSwitch
     /**
      * The pointer as a rewrite line. A RewriteEngine of its own replaces the root .htaccess rules below releases/,
      * so the root's rules for releases/ are repeated: a request from the client itself (no REDIRECT_STATUS yet, it
-     * was not rewritten here by the root .htaccess) is 404, and so are dotfiles, as with the symlink.
+     * was not rewritten here by the root .htaccess) is 404, and so are dotfiles, as with the symlink. The request
+     * line condition keeps that 404 to requests that could address releases/ where REDIRECT_STATUS is never set.
      */
     private static function pointerFile(string $id): string
     {
         return "RewriteEngine On\n"
             . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\n"
+            . "RewriteCond %{THE_REQUEST} ^\\S+\\s[^?\\s]*(releases|%|/\\.) [NC]\n"
             . "RewriteRule ^ - [R=404,L]\n"
             . "RewriteRule (^|/)\\. - [R=404,L]\n"
             . "RewriteRule ^current/(.*)\$ $id/\$1 [L]\n";

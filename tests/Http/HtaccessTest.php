@@ -220,6 +220,22 @@ final class HtaccessTest extends TestCase
         self::assertSame(404, $this->request('GET', '/.well-known/acme-challenge/.hidden')['status']);
     }
 
+    public function test_page_whose_path_contains_releases_is_served(): void
+    {
+        // The /releases gate narrows on the raw request line (THE_REQUEST); on Apache REDIRECT_STATUS still decides,
+        // so a live page such as /press-releases/ works.
+        $releases = glob($this->siteDir() . '/releases/r_*', GLOB_ONLYDIR) ?: [];
+        self::assertNotEmpty($releases);
+        foreach ($releases as $dir) {
+            $this->write("$dir/press-releases", null);
+            $this->write("$dir/press-releases/index.html", '<!doctype html><html><body>press</body></html>');
+        }
+        $r = $this->request('GET', '/press-releases/');
+        self::assertSame(200, $r['status']);
+        self::assertStringContainsString('press', $r['body']);
+        $this->assertLiveHeaders($r, 'GET /press-releases/');
+    }
+
     public function test_no_500_anywhere(): void
     {
         foreach (self::URLS as $path) {

@@ -179,6 +179,7 @@ final class LiveSwitchTest extends TestCase
         // requests to release folders and for dotfiles.
         return "RewriteEngine On\n"
             . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\n"
+            . "RewriteCond %{THE_REQUEST} ^\\S+\\s[^?\\s]*(releases|%|/\\.) [NC]\n"
             . "RewriteRule ^ - [R=404,L]\n"
             . "RewriteRule (^|/)\\. - [R=404,L]\n"
             . "RewriteRule ^current/(.*)\$ $id/\$1 [L]\n";
@@ -201,6 +202,22 @@ final class LiveSwitchTest extends TestCase
         self::assertFalse($sw->repair());
         self::assertSame(self::pointerFile('r_0001'), file_get_contents($file));
         self::assertSame('r_0001', $sw->liveId());
+    }
+
+    public function test_upgrade_rewrites_a_pointer_file_without_the_request_line_condition(): void
+    {
+        // The format written before THE_REQUEST narrowed the 404 gate: upgrade() rolls the new one out.
+        $file = $this->oldPointer('r_0001');
+        file_put_contents($file, "RewriteEngine On\n"
+            . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\n"
+            . "RewriteRule ^ - [R=404,L]\n"
+            . "RewriteRule (^|/)\\. - [R=404,L]\n"
+            . "RewriteRule ^current/(.*)\$ r_0001/\$1 [L]\n");
+        $sw = new LiveSwitch($this->p, $this->ms);
+        self::assertTrue($sw->pointerFileOutdated());
+        $sw->upgrade();
+        self::assertSame(self::pointerFile('r_0001'), file_get_contents($file));
+        self::assertStringContainsString('THE_REQUEST', (string) file_get_contents($file));
     }
 
     public function test_upgrade_rewrites_an_outdated_pointer_file_under_the_publish_lock(): void
