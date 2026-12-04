@@ -13,6 +13,11 @@ CGIPassAuth On
 
 RewriteEngine On
 
+# Certificate challenge files (Let's Encrypt HTTP-01, AutoSSL/DCV) that the host drops into the web root are served
+# as they are, before any other rule (the not-installed rule and the live-release catch-all would hide them).
+# Dotfiles below them still answer 404.
+RewriteRule ^\.well-known/(acme-challenge|pki-validation)/[^.][^/]*$ - [L]
+
 # Dotfiles and dot-folders are never served, except .well-known/: 404, as if they did not exist (this also keeps
 # media/.staging/ a 404; media/.htaccess has no rewrite rules of its own, so these apply there).
 RewriteRule (^|/)\.(?!well-known(/|$)) - [R=404,L]

@@ -203,6 +203,23 @@ final class HtaccessTest extends TestCase
         }
     }
 
+    public function test_certificate_challenge_files_are_served(): void
+    {
+        // HTTP-01 (Let's Encrypt) and AutoSSL/DCV checks fetch a file the host drops into the web root; neither the
+        // not-installed rule nor the live-release catch-all may take it away.
+        $root = $this->siteDir();
+        $this->write("$root/.well-known", null);
+        foreach (['acme-challenge', 'pki-validation'] as $dir) {
+            $this->write("$root/.well-known/$dir", null);
+            $this->write("$root/.well-known/$dir/token-123", "challenge $dir");
+            $r = $this->request('GET', "/.well-known/$dir/token-123");
+            self::assertSame(200, $r['status'], $dir);
+            self::assertSame("challenge $dir", $r['body'], $dir);
+        }
+        // Other dotfiles there stay hidden.
+        self::assertSame(404, $this->request('GET', '/.well-known/acme-challenge/.hidden')['status']);
+    }
+
     public function test_no_500_anywhere(): void
     {
         foreach (self::URLS as $path) {
