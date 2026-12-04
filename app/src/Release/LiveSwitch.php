@@ -102,7 +102,7 @@ final class LiveSwitch
     }
 
     /** In htaccess mode, the live release's pointer file differs from what point() writes today. */
-    private function pointerFileOutdated(): bool
+    public function pointerFileOutdated(): bool
     {
         if ($this->mode() !== 'htaccess') {
             return false;

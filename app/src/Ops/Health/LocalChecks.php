@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace ChatCms\Ops\Health;
 
+use ChatCms\Actor;
 use ChatCms\App;
+use ChatCms\Error\Busy;
 use ChatCms\Error\ContentInvalid;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Render\ContentSnapshot;
+use ChatCms\Role;
 use ChatCms\Schema\ContentValidator;
 use ChatCms\Store\LockFile;
+use ChatCms\Store\PublishLock;
 
 /** The checks that need no HTTP request. Messages use logical names (data/auth/), never filesystem paths. */
 final class LocalChecks
@@ -155,16 +159,26 @@ final class LocalChecks
         }
         $marker = $this->app->paths->public . '/releases/.live';
         $hadMarker = is_file($marker);
+        $outdated = $live->pointerFileOutdated();
         try {
-            $repaired = $live->repair();
-            if (!$hadMarker) {
-                $live->ensureMarker();
-            }
+            // Repairing writes the pointer: only under the publish lock, and never while a publish runs.
+            $repaired = (new PublishLock($this->app->paths))->run(function () use ($live): bool {
+                $repaired = $live->repair();
+                if ($repaired) {
+                    $this->app->audit->append(new Actor('system', 'Health check', Role::Publisher, 'health'), 'release.repair', ['release' => $this->app->manifests->currentId()]);
+                }
+                return $repaired;
+            });
+        } catch (Busy) {
+            return new CheckResult('pointer', 'ok', 'A publish is running; the pointer was not checked');
         } catch (\Throwable) {
             return new CheckResult('pointer', 'fail', "The live release cannot be switched on ($mode mode); publish or roll back to repair it");
         }
         if ($repaired) {
             return new CheckResult('pointer', 'warn', "The live pointer did not match the current release and was repaired ($mode mode)");
+        }
+        if ($outdated) {
+            return new CheckResult('pointer', 'warn', "The live pointer file was outdated and was refreshed ($mode mode)");
         }
         if (!$hadMarker && is_file($marker)) {
             return new CheckResult('pointer', 'warn', "The live marker was missing and was restored ($mode mode)");
@@ -262,8 +276,11 @@ final class LocalChecks
             return new CheckResult('content_valid', 'ok', 'Draft and live content match the schema');
         }
         $parts = [];
-        foreach ($bad as $key => $msg) {
+        foreach (array_slice($bad, 0, 10, true) as $key => $msg) {
             $parts[] = "$key: $msg";
+        }
+        if (count($bad) > 10) {
+            $parts[] = 'and ' . (count($bad) - 10) . ' more';
         }
         return new CheckResult('content_valid', 'fail', 'Content does not match the schema: ' . implode('; ', $parts));
     }

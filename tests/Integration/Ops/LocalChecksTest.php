@@ -9,6 +9,9 @@ use ChatCms\Config;
 use ChatCms\Ops\Health\CheckResult;
 use ChatCms\Ops\Health\LocalChecks;
 use ChatCms\Ops\Setup;
+use ChatCms\Store\AuditLog;
+use ChatCms\Store\LockFile;
+use ChatCms\Tests\Support\Actors;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
@@ -86,7 +89,7 @@ final class LocalChecksTest extends TestCase
         self::assertSame('warn', $by['ext_exif']->status);
         self::assertSame('ok', $by['ext_required']->status);
         self::assertSame('warn', $by['memory_limit']->status);
-        self::assertStringContainsString('7', $by['memory_limit']->message);
+        self::assertStringContainsString('about 7 megapixels', $by['memory_limit']->message);
 
         $by = self::byId($this->checks(ext: static fn (string $n): bool => $n !== 'gd' && $n !== 'curl'));
         self::assertSame('fail', $by['ext_required']->status);
@@ -100,6 +103,7 @@ final class LocalChecksTest extends TestCase
         self::assertSame('fail', self::byId($this->checks(['devTokens' => [['token' => 'x', 'user' => 'a']]]))['dev_auth']->status);
         self::assertSame('fail', self::byId($this->checks(['signin' => ['provider' => 'dev']]))['dev_auth']->status);
         self::assertSame('ok', self::byId($this->checks(['baseUrl' => 'http://localhost:8080'], env: $on))['dev_auth']->status);
+        self::assertSame('ok', self::byId($this->checks(['baseUrl' => 'http://localhost:8080', 'signin' => ['provider' => 'dev']]))['dev_auth']->status);
         self::assertSame('ok', self::byId($this->checks())['dev_auth']->status);
     }
 
@@ -165,11 +169,68 @@ final class LocalChecksTest extends TestCase
         self::assertSame('warn', $r->status);
         self::assertSame('r_0001', basename((string) readlink($link)));
         self::assertSame('ok', self::byId($this->checks())['pointer']->status);
+        $audit = array_map(static fn (array $e): string => (string) $e['action'], (new AuditLog($p, new FixedClock('2026-12-04T10:00:00Z')))->read());
+        self::assertContains('release.repair', $audit);
 
         unlink($p->public . '/releases/.live');
         $r = self::byId($this->checks())['pointer'];
         self::assertSame('warn', $r->status);
         self::assertFileExists($p->public . '/releases/.live');
+    }
+
+    public function test_pointer_not_touched_while_a_publish_runs(): void
+    {
+        $this->checks();
+        $p = $this->site->paths;
+        mkdir($p->rendered('r_0000'));
+        $link = $p->public . '/releases/current';
+        unlink($link);
+        symlink('r_0000', $link);
+        $h = LockFile::open($p->locks() . '/publish.lock');
+        self::assertTrue(flock($h, LOCK_EX | LOCK_NB));
+        try {
+            $r = self::byId($this->checks())['pointer'];
+        } finally {
+            fclose($h);
+        }
+        self::assertSame('ok', $r->status);
+        self::assertStringContainsString('publish is running', $r->message);
+        self::assertSame('r_0000', basename((string) readlink($link)), 'no mutation');
+    }
+
+    public function test_outdated_htaccess_pointer_file_is_refreshed_and_reported(): void
+    {
+        $this->checks();
+        $p = $this->site->paths;
+        file_put_contents($p->data . '/live-mode', "htaccess\n");
+        unlink($p->public . '/releases/current');
+        $file = $p->public . '/releases/.htaccess';
+        file_put_contents($file, "RewriteEngine On\nRewriteRule ^current/(.*)\$ r_0001/\$1 [L]\n");
+
+        $r = self::byId($this->checks())['pointer'];
+        self::assertSame('warn', $r->status);
+        self::assertStringContainsString('REDIRECT_STATUS', (string) file_get_contents($file));
+        self::assertSame('ok', self::byId($this->checks())['pointer']->status);
+    }
+
+    public function test_content_valid_lists_at_most_ten_entries(): void
+    {
+        $clock = new FixedClock('2026-12-04T10:00:00Z');
+        $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, []), $clock);
+        (new Setup($app, $clock))->run(fromShell: true);
+        for ($i = 1; $i <= 12; $i++) {
+            $id = sprintf('p%02d', $i);
+            $app->draft->save(Actors::publisher(), 'page', $id, ['slug' => $id, 'title' => 'T', 'description' => 'D', 'blocks' => []], null);
+        }
+        $schema = (string) file_get_contents($this->site->paths->schemaFile());
+        $schema = str_replace("'required' => ['title', 'description', 'blocks'],", "'required' => ['title', 'description', 'blocks', 'subtitle'],", $schema);
+        $schema = str_replace("'description' => ['type' => 'string', 'maxLength' => 160],", "'description' => ['type' => 'string', 'maxLength' => 160], 'subtitle' => ['type' => 'string'],", $schema);
+        file_put_contents($this->site->paths->schemaFile(), $schema);
+
+        $r = self::byId($this->checks())['content_valid'];
+        self::assertSame('fail', $r->status);
+        self::assertSame(10, substr_count($r->message, 'page/'));
+        self::assertMatchesRegularExpression('/and \d+ more/', $r->message);
     }
 
     public function test_no_live_release_fails_pointer(): void
