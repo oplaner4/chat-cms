@@ -2,19 +2,23 @@
 
 declare(strict_types=1);
 
-// Copy to app/config.php and edit. app/config.php is not committed.
+// Copy to app/config.php and edit. app/config.php is not committed. Every key but base_url is optional; README.md
+// ("Configuration") explains each one.
 return [
     // Public origin of the site: https://host (no path, no trailing slash).
     // http://localhost[:port] is allowed for local development.
     'base_url' => 'https://example.com',
 
-    // Enables the first-run setup flow. Keep false in production.
+    // Enables the first-run setup at {base_url}/setup (only while nothing is installed). Set it back to false after
+    // installing.
     'allow_setup' => false,
 
-    // How many rendered release folders to keep.
+    // How many rendered release folders to keep (older ones are removed by the clean-up; the history in data/ stays).
     'retention' => 20,
 
-    // People allowed to use the chat. Roles: 'editor' or 'publisher'.
+    // People allowed to use the chat and the preview (the allow-list). Removing someone here cuts their access at once.
+    // provider: 'github' (numeric account id) or 'oidc' (the sub claim). Roles: 'editor' edits the draft;
+    // 'publisher' also publishes, rolls back, purges media, makes backups and runs site_health.
     'users' => [
         // ['provider' => 'github', 'id' => 1234567, 'name' => 'alice', 'role' => 'publisher'],
     ],
@@ -49,9 +53,10 @@ return [
     // https://host[:port] in lower case, no path. Default: none.
     // 'csp_origins' => ['https://cdn.example.com'],
 
-    // Reverse proxies (IP addresses or CIDR ranges) whose X-Forwarded-* headers are trusted. Default: none.
+    // Reverse proxies (IP addresses or CIDR ranges) whose X-Forwarded-For header gives the client IP for rate limits.
+    // Default: none.
     // 'trusted_proxies' => ['10.0.0.0/8'],
 
-    // A backup export includes public_html/media/ only while it is smaller than this many bytes.
+    // A backup (export_site, cms backup) includes public_html/media/ only while it is at most this many bytes.
     // 'export_max_media_bytes' => 200000000,
 ];
