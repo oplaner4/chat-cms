@@ -132,6 +132,68 @@ final class SiteRestorerTest extends TestCase
         }
     }
 
+    /** Characterization: the exact message, and which check wins when an entry breaks several. */
+    public function test_validation_messages_and_order(): void
+    {
+        $site = TempSite::createFromShipped();
+        $this->cleanup[] = $site;
+        $before = self::listing($site->root());
+        $restorer = new SiteRestorer($site->paths);
+        $valid = ['data/installed' => "x\n"];
+        $long = 'other/' . str_repeat('a', 300);
+        $cases = [
+            'empty' => [['/' => ''], 'The backup has an entry with an unsafe name: /'],
+            'empty segment' => [['data//x' => 'x'], 'The backup has an entry with an unsafe name: data//x'],
+            'unsafe before outside' => [['other/../x' => 'x'], 'The backup has an entry with an unsafe name: other/../x'],
+            'manifest folder' => [['manifest.json/' => null], 'The backup has an entry outside data/ and media/: manifest.json/'],
+            'nested manifest' => [['x/manifest.json' => 'x'], 'The backup has an entry outside data/ and media/: x/manifest.json'],
+            'long name' => [[$long => 'x'], 'The backup has an entry outside data/ and media/: ' . substr($long, 0, 200) . '…'],
+            'outside before link' => [['other/x' => ['x', 0120777]], 'The backup has an entry outside data/ and media/: other/x'],
+            'excluded folder' => [['data/locks/' => null], 'The backup has an entry a backup never holds: data/locks/'],
+            'data temp' => [['data/entries/a.tmp.json' => 'x'], 'The backup has an entry a backup never holds: data/entries/a.tmp.json'],
+            'media temp' => [['media/m_000000000001/a.tmp.png' => 'x'], 'The backup has an entry a backup never holds: media/m_000000000001/a.tmp.png'],
+            'media nested dot' => [['media/m_000000000001/.git/x' => 'x'], 'The backup has an entry a backup never holds: media/m_000000000001/.git/x'],
+            'never holds before link' => [['data/auth/x' => ['x', 0120777]], 'The backup has an entry a backup never holds: data/auth/x'],
+            'symlink' => [['media/m_000000000001/l.png' => ['x', 0120777]], 'The backup has a link or special file: media/m_000000000001/l.png'],
+            'fifo' => [['media/m_000000000001/f.png' => ['x', 0010644]], 'The backup has a link or special file: media/m_000000000001/f.png'],
+            'folder marked as file' => [['media/m_000000000002/' => [null, 0100644]], 'The backup has a link or special file: media/m_000000000002/'],
+            'file marked as folder' => [['media/m_000000000003/a.png' => ['x', 0040755]], 'The backup has a link or special file: media/m_000000000003/a.png'],
+            'link before clash' => [['media/m_000000000001' => 'x', 'media/m_000000000001/a.png' => ['x', 0120777]], 'The backup has a link or special file: media/m_000000000001/a.png'],
+            'folder entry clash' => [['media/m_000000000001' => 'x', 'media/m_000000000001/' => null], 'The backup has a path that is both a file and a folder: media/m_000000000001'],
+        ];
+        foreach ($cases as $label => [$bad, $message]) {
+            $e = self::refusal(fn () => $restorer->restore($this->rawZip($valid + $bad)), $label);
+            self::assertSame($message, $e->getMessage(), $label);
+            self::assertSame($before, self::listing($site->root()), "$label: something was written");
+        }
+        $e = self::refusal(fn () => $restorer->restore($this->rawZip(['media/m_000000000001' => 'x', 'media/m_000000000001/a.png' => 'y'], manifest: false)), 'clash before manifest');
+        self::assertSame('The backup has a path that is both a file and a folder: media/m_000000000001', $e->getMessage());
+        $e = self::refusal(fn () => $restorer->restore($this->rawZip(['data/' => null, 'media/' => null, 'data' => 'x'], manifest: false)), 'no manifest');
+        self::assertSame('The file is not a chat-cms backup (no manifest.json).', $e->getMessage());
+    }
+
+    /** @param array<string, string|null|array{?string, int}> $entries null content: a folder entry */
+    private function rawZip(array $entries, bool $manifest = true): string
+    {
+        $file = $this->tmp . '/' . bin2hex(random_bytes(4)) . '.zip';
+        $z = new \ZipArchive();
+        self::assertTrue($z->open($file, \ZipArchive::CREATE));
+        if ($manifest) {
+            $z->addFromString('manifest.json', '{}');
+        }
+        foreach ($entries as $name => $content) {
+            [$data, $mode] = is_array($content) ? $content : [$content, null];
+            $name = (string) $name;
+            self::assertTrue($data === null ? $z->addEmptyDir(rtrim($name, '/')) : $z->addFromString($name, $data), $name);
+            $stored = $data === null ? rtrim($name, '/') . '/' : $name;
+            if ($mode !== null) {
+                self::assertTrue($z->setExternalAttributesName($stored, \ZipArchive::OPSYS_UNIX, $mode << 16));
+            }
+        }
+        self::assertTrue($z->close());
+        return $file;
+    }
+
     public function test_not_a_zip_is_refused(): void
     {
         $site = TempSite::createFromShipped();

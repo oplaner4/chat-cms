@@ -66,6 +66,10 @@ final class SiteRestorer
     }
 
     /**
+     * Each entry is checked in this order; the first failing check gives the message: readable name, safe name,
+     * allowed place, regular file or folder. Then no path may be both a file and a folder, and manifest.json must
+     * be there.
+     *
      * @return array<string, int> entry name => index, files only
      * @throws \RuntimeException
      */
@@ -82,37 +86,14 @@ final class SiteRestorer
             $shown = self::shown($name);
             $isDir = str_ends_with($name, '/');
             $path = $isDir ? substr($name, 0, -1) : $name;
-            if ($path === '' || $path[0] === '/' || str_contains($path, '\\') || preg_match('/[\x00-\x1f\x7f]|^[A-Za-z]:/', $path) === 1) {
-                throw new \RuntimeException("The backup has an entry with an unsafe name: $shown");
-            }
-            $segments = explode('/', $path);
-            foreach ($segments as $s) {
-                if ($s === '' || $s === '.' || $s === '..') {
-                    throw new \RuntimeException("The backup has an entry with an unsafe name: $shown");
-                }
-            }
-            $top = $segments[0];
-            if ($path === 'manifest.json' && !$isDir) {
+            $segments = self::safeSegments($path, $shown);
+            if (self::checkPlace($segments, $path, $isDir, $shown)) {
                 $hasManifest = true;
-            } elseif ($top === 'data' || $top === 'media') {
-                $sub = $segments[1] ?? null;
-                if ($sub !== null && (str_contains($path, '.tmp.')
-                    || ($top === 'data' && (in_array($sub, self::EXCLUDED, true) || !self::dataPathAllowed(array_slice($segments, 1), !$isDir)))
-                    || ($top === 'media' && array_filter(array_slice($segments, 1), static fn (string $s): bool => $s[0] === '.') !== []))) {
-                    throw new \RuntimeException("The backup has an entry a backup never holds: $shown");
-                }
-                for ($n = 2; $n < count($segments) + ($isDir ? 1 : 0); $n++) {
-                    $folders[implode('/', array_slice($segments, 0, $n))] = $shown;
-                }
-            } else {
-                throw new \RuntimeException("The backup has an entry outside data/ and media/: $shown");
             }
-            if ($zip->getExternalAttributesIndex($i, $opsys, $attr) && $opsys === \ZipArchive::OPSYS_UNIX) {
-                $type = ($attr >> 16) & self::S_IFMT;
-                if ($type !== 0 && $type !== ($isDir ? self::S_IFDIR : self::S_IFREG)) {
-                    throw new \RuntimeException("The backup has a link or special file: $shown");
-                }
+            foreach (self::parentFolders($segments, $isDir) as $folder) {
+                $folders[$folder] = $shown;
             }
+            self::checkFileType($zip, $i, $isDir, $shown);
             if (!$isDir && isset($segments[1])) {
                 $files[$path] = $i;
             }
@@ -126,6 +107,88 @@ final class SiteRestorer
             throw new \RuntimeException('The file is not a chat-cms backup (no manifest.json).');
         }
         return $files;
+    }
+
+    /**
+     * @return non-empty-list<string> the path's segments, each neither empty, '.' nor '..'
+     * @throws \RuntimeException
+     */
+    private static function safeSegments(string $path, string $shown): array
+    {
+        if ($path === '' || $path[0] === '/' || str_contains($path, '\\') || preg_match('/[\x00-\x1f\x7f]|^[A-Za-z]:/', $path) === 1) {
+            throw new \RuntimeException("The backup has an entry with an unsafe name: $shown");
+        }
+        $segments = explode('/', $path);
+        foreach ($segments as $s) {
+            if ($s === '' || $s === '.' || $s === '..') {
+                throw new \RuntimeException("The backup has an entry with an unsafe name: $shown");
+            }
+        }
+        return $segments;
+    }
+
+    /**
+     * Refuses an entry outside manifest.json, data/ and media/, or one a backup never holds.
+     *
+     * @param non-empty-list<string> $segments
+     * @return bool whether the entry is the manifest
+     * @throws \RuntimeException
+     */
+    private static function checkPlace(array $segments, string $path, bool $isDir, string $shown): bool
+    {
+        if ($path === 'manifest.json' && !$isDir) {
+            return true;
+        }
+        if ($segments[0] !== 'data' && $segments[0] !== 'media') {
+            throw new \RuntimeException("The backup has an entry outside data/ and media/: $shown");
+        }
+        if (self::neverHeld($segments, $path, $isDir)) {
+            throw new \RuntimeException("The backup has an entry a backup never holds: $shown");
+        }
+        return false;
+    }
+
+    /** @param non-empty-list<string> $segments a path under data/ or media/ */
+    private static function neverHeld(array $segments, string $path, bool $isDir): bool
+    {
+        $sub = $segments[1] ?? null;
+        if ($sub === null) {
+            return false;
+        }
+        if (str_contains($path, '.tmp.')) {
+            return true;
+        }
+        $below = array_slice($segments, 1);
+        if ($segments[0] === 'data') {
+            return in_array($sub, self::EXCLUDED, true) || !self::dataPathAllowed($below, !$isDir);
+        }
+        return array_filter($below, static fn (string $s): bool => $s[0] === '.') !== [];
+    }
+
+    /**
+     * The folders below data/ or media/ that the entry needs (itself included when it is a folder).
+     *
+     * @param non-empty-list<string> $segments
+     * @return list<string>
+     */
+    private static function parentFolders(array $segments, bool $isDir): array
+    {
+        $out = [];
+        for ($n = 2; $n < count($segments) + ($isDir ? 1 : 0); $n++) {
+            $out[] = implode('/', array_slice($segments, 0, $n));
+        }
+        return $out;
+    }
+
+    /** Refuses a symlink or special file; a Unix type of 0 (not recorded) passes. */
+    private static function checkFileType(\ZipArchive $zip, int $i, bool $isDir, string $shown): void
+    {
+        if ($zip->getExternalAttributesIndex($i, $opsys, $attr) && $opsys === \ZipArchive::OPSYS_UNIX) {
+            $type = ($attr >> 16) & self::S_IFMT;
+            if ($type !== 0 && $type !== ($isDir ? self::S_IFDIR : self::S_IFREG)) {
+                throw new \RuntimeException("The backup has a link or special file: $shown");
+            }
+        }
     }
 
     /** Caller holds the publish and the write lock. @param array<string, int> $files */
