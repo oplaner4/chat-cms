@@ -1,1 +1,1 @@
-<p class="block block-cta"><a class="button" href="{{ url(block.href) }}">{{ block.label }}</a></p>
+<p class="block block-cta my-8">{% include 'components/button.html.twig' with {href: url(block.href), label: block.label} only %}</p>

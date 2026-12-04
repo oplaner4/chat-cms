@@ -6,6 +6,7 @@ namespace ChatCms\Render;
 
 use ChatCms\Paths;
 use Twig\Environment;
+use Twig\Error\RuntimeError;
 use Twig\TwigFilter;
 use Twig\TwigFunction;
 
@@ -28,9 +29,31 @@ final class TwigFactory
         $twig->addFilter(new TwigFilter('markdown', static fn (string $md): string => $markdown->toHtml($md), ['is_safe' => ['html']]));
         $twig->addFunction(new TwigFunction('url', static fn (mixed $path): string => is_string($path) && Links::isAllowed($path) ? Links::withPrefix($path, $prefix) : '#'));
         $twig->addFunction(new TwigFunction('media', static fn (mixed $id): ?array => is_string($id) ? $c->media($id) : null));
+        $templates = $this->paths->templates();
+        $twig->addFunction(new TwigFunction('inline_css', static fn (string $name): string => self::inlineCss($templates, $name), ['is_safe' => ['html']]));
         $twig->addGlobal('settings', $c->singleton('settings') ?? []);
         $twig->addGlobal('preview', $mode === RenderMode::Preview);
         $twig->addGlobal('release', $c->releaseId);
         return $twig;
+    }
+
+    /** A stylesheet from the templates folder, for a <style> element: '' when it doesn't exist (e.g. a forker removed Tailwind). */
+    private static function inlineCss(string $templates, string $name): string
+    {
+        if (preg_match('/^[a-z0-9-]+\.css$/D', $name) !== 1) {
+            throw new RuntimeError("inline_css: '$name' is not a stylesheet name like site.css");
+        }
+        $file = "$templates/$name";
+        if (!is_file($file)) {
+            return '';
+        }
+        $css = file_get_contents($file);
+        if ($css === false) {
+            throw new RuntimeError("inline_css: $name can't be read");
+        }
+        if (stripos($css, '</style') !== false) {
+            throw new RuntimeError("inline_css: $name contains '</style', which would end the <style> element");
+        }
+        return $css;
     }
 }
