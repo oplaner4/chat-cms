@@ -147,10 +147,34 @@ final class SafeFetcher
     }
 
     /**
+     * The checks run in this order; the first one that fails gives the reason.
+     *
      * @return array{url: string, host: string, port: int, ip: string}
      * @throws FetchRefused
      */
     private function validate(string $url, bool $allowHttp): array
+    {
+        $p = self::parse($url);
+        $scheme = self::scheme($p, $allowHttp);
+        if (isset($p['user']) || isset($p['pass'])) {
+            throw new FetchRefused('credentials');
+        }
+        [$host, $port] = self::hostAndPort($p, $scheme);
+        $ips = $this->addresses($host);
+        $pinned = self::pin($ips);
+
+        $path = ($p['path'] ?? '') === '' ? '/' : $p['path'];
+        $rebuilt = $scheme . '://' . $host . (isset($p['port']) ? ':' . $port : '') . $path
+            . (isset($p['query']) ? '?' . $p['query'] : '');
+
+        return ['url' => $rebuilt, 'host' => $host, 'port' => $port, 'ip' => $pinned];
+    }
+
+    /**
+     * @return array<string, int|string> parse_url() parts, always with a scheme
+     * @throws FetchRefused
+     */
+    private static function parse(string $url): array
     {
         // Printable ASCII only, no backslash: keeps parse_url and curl agreeing on the host.
         if ($url === '' || preg_match('/[^\x21-\x7e]|\\\\/', $url) === 1) {
@@ -160,51 +184,82 @@ final class SafeFetcher
         if ($p === false || !isset($p['scheme'])) {
             throw new FetchRefused('invalid url');
         }
+        return $p;
+    }
+
+    /**
+     * @param array<string, int|string> $p
+     * @throws FetchRefused
+     */
+    private static function scheme(array $p, bool $allowHttp): string
+    {
         $scheme = strtolower($p['scheme']);
         if ($scheme !== 'https' && !($scheme === 'http' && $allowHttp)) {
             throw new FetchRefused('only https');
         }
-        if (isset($p['user']) || isset($p['pass'])) {
-            throw new FetchRefused('credentials');
-        }
+        return $scheme;
+    }
+
+    /**
+     * @param array<string, int|string> $p
+     * @return array{0: string, 1: int}
+     * @throws FetchRefused
+     */
+    private static function hostAndPort(array $p, string $scheme): array
+    {
         $host = strtolower($p['host'] ?? '');
         $port = $p['port'] ?? ($scheme === 'https' ? 443 : 80);
         if ($host === '' || $port < 1 || $port > 65535) {
             throw new FetchRefused('invalid url');
         }
+        return [$host, $port];
+    }
 
+    /**
+     * The addresses $host stands for: an IP literal itself, a DNS name resolved once.
+     *
+     * @return list<string>
+     * @throws FetchRefused
+     */
+    private function addresses(string $host): array
+    {
         if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
             $literal = substr($host, 1, -1);
             if (filter_var($literal, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
                 throw new FetchRefused('invalid url');
             }
-            $ips = [$literal];
-        } elseif (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-            $ips = [$host];
-        } elseif (preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $host) === 1) {
+            return [$literal];
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            return [$host];
+        }
+        if (preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $host) === 1) {
             // DNS name whose last label starts with a letter: rules out numeric forms
             // such as 2130706433, 0x7f.1 or 127.1 that curl would treat as an address.
             $ips = array_values(array_filter(($this->resolver)($host), 'is_string'));
             if ($ips === []) {
                 throw new FetchRefused('could not resolve host');
             }
-        } else {
-            throw new FetchRefused('invalid url');
+            return $ips;
         }
+        throw new FetchRefused('invalid url');
+    }
 
+    /**
+     * Refuses unless every address is public; the address to connect to (IPv4 preferred).
+     *
+     * @param non-empty-list<string> $ips
+     * @throws FetchRefused
+     */
+    private static function pin(array $ips): string
+    {
         foreach ($ips as $ip) {
             if (!self::isPublicAddress($ip)) {
                 throw new FetchRefused('private address');
             }
         }
         $v4 = array_values(array_filter($ips, static fn (string $ip): bool => !str_contains($ip, ':')));
-        $pinned = $v4[0] ?? $ips[0];
-
-        $path = ($p['path'] ?? '') === '' ? '/' : $p['path'];
-        $rebuilt = $scheme . '://' . $host . (isset($p['port']) ? ':' . $port : '') . $path
-            . (isset($p['query']) ? '?' . $p['query'] : '');
-
-        return ['url' => $rebuilt, 'host' => $host, 'port' => $port, 'ip' => $pinned];
+        return $v4[0] ?? $ips[0];
     }
 
     /** RFC 3986 section 5.2 reference resolution against an already validated absolute URL. */

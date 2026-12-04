@@ -212,4 +212,59 @@ final class SafeFetcherTest extends TestCase
         self::refusedWith('response too large', fn () => $f->get('https://example.com/', 10, 10));
         self::refusedWith('private address', fn () => $f->get('https://127.0.0.1/', 1000, 5));
     }
+
+    /** Characterization: which check refuses first when several would, and edge cases of each check. */
+    public function test_refusal_order_and_edge_cases(): void
+    {
+        $dns = ['example.com' => ['93.184.216.34'], 'internal.test' => ['10.0.0.1'], 'junk.test' => [123, null], 'mixed.test' => ['::1', '93.184.216.34'], 'word.test' => ['93.184.216.34', 'localhost']];
+        foreach ([
+            '' => 'invalid url',
+            'https://exa mple.com/' => 'invalid url',
+            "https://example.com/\u{e9}" => 'invalid url',
+            '//example.com/' => 'invalid url',
+            'http://user:pw@example.com:0/' => 'only https',
+            'HTTP://example.com/' => 'only https',
+            'https://user@example.com:0/' => 'credentials',
+            'https://user@internal.test/' => 'credentials',
+            'https://:443/' => 'invalid url',
+            'https://example.com:99999/' => 'invalid url',
+            'https://[not-ip]/' => 'invalid url',
+            'https://[127.0.0.1]/' => 'invalid url',
+            'https://[fe80::1]/' => 'private address',
+            'https://10.1.2.3/' => 'private address',
+            'https://-bad.example/' => 'invalid url',
+            'https://example.1/' => 'invalid url',
+            'https://under_score.example/' => 'invalid url',
+            'https://junk.test/' => 'could not resolve host',
+            'https://mixed.test/' => 'private address',
+            'https://word.test/' => 'private address',
+        ] as $url => $reason) {
+            self::refusedWith($reason, fn () => $this->fetcher($dns)->get($url, 1000, 2));
+        }
+        self::assertSame([], $this->calls);
+    }
+
+    /** Characterization: the URL that is fetched is rebuilt from the checked parts. */
+    public function test_rebuilt_url_and_pin(): void
+    {
+        $dns = ['example.com' => ['93.184.216.34'], 'v6.example' => ['2606:4700::1111', '2606:4700::2222'], 'mixed.example' => ['2606:4700::1111', 7, '93.184.216.35', '93.184.216.36']];
+        $cases = [
+            ['HTTPS://EXAMPLE.COM', false, 'https://example.com/', '93.184.216.34', 443, 'example.com'],
+            ['https://example.com:443?x=1&y#f', false, 'https://example.com:443/?x=1&y', '93.184.216.34', 443, 'example.com'],
+            ['https://example.com/a?', false, 'https://example.com/a?', '93.184.216.34', 443, 'example.com'],
+            ['http://example.com:8080/p', true, 'http://example.com:8080/p', '93.184.216.34', 8080, 'example.com'],
+            ['https://v6.example/', false, 'https://v6.example/', '2606:4700::1111', 443, 'v6.example'],
+            ['https://mixed.example/', false, 'https://mixed.example/', '93.184.216.35', 443, 'mixed.example'],
+            ['https://[2606:4700::1111]:444/x', false, 'https://[2606:4700::1111]:444/x', '2606:4700::1111', 444, '[2606:4700::1111]'],
+            ['https://93.184.216.34/', false, 'https://93.184.216.34/', '93.184.216.34', 443, '93.184.216.34'],
+        ];
+        foreach ($cases as [$url, $allowHttp, $fetched, $ip, $port, $host]) {
+            $this->calls = [];
+            $this->fetcher($dns, [new FetchResult(200, [], 'ok')])->get($url, 1000, 2, $allowHttp);
+            self::assertSame($fetched, $this->calls[0]['url'], $url);
+            self::assertSame($ip, $this->calls[0]['ip'], $url);
+            self::assertSame($port, $this->calls[0]['port'], $url);
+            self::assertSame($host, $this->calls[0]['options']['host'], $url);
+        }
+    }
 }
