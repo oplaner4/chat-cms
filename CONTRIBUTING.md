@@ -33,7 +33,7 @@ becomes a pre-release.
 
 ## Commit messages
 
-Commit messages follow Conventional Commits; see `.claude/skills/commit-messages/SKILL.md`.
+Commit messages follow Conventional Commits; see `.agents/skills/commit-messages/SKILL.md` (linked from `.claude/skills`).
 
 ## Specs and plans
 
