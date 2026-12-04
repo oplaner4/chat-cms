@@ -99,14 +99,14 @@ final class TokenController
         return self::noStore($this->http->createResponse(200));
     }
 
-    /** A refresh token is league's encrypted payload (CryptTrait with a password key): its refresh_token_id. */
+    /** A refresh token is league's encrypted payload (CryptTrait with a Key object): its refresh_token_id. */
     private function refreshTokenId(string $token): ?string
     {
         if (preg_match('/^[0-9a-f]+$/D', $token) !== 1) {
             return null;
         }
         try {
-            $payload = json_decode(Crypto::decryptWithPassword($token, $this->keys->encryptionKey()), true, 8, JSON_THROW_ON_ERROR);
+            $payload = json_decode(Crypto::decrypt($token, $this->keys->encryptionKey()), true, 8, JSON_THROW_ON_ERROR);
         } catch (\Throwable) {
             return null;
         }

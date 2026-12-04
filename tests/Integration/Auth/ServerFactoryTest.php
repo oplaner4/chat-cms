@@ -301,7 +301,7 @@ final class ServerFactoryTest extends TestCase
     private function refreshId(string $refreshToken): string
     {
         $key = (new Keys($this->site->paths))->encryptionKey();
-        $payload = json_decode(\Defuse\Crypto\Crypto::decryptWithPassword($refreshToken, $key), true, 512, JSON_THROW_ON_ERROR);
+        $payload = json_decode(\Defuse\Crypto\Crypto::decrypt($refreshToken, $key), true, 512, JSON_THROW_ON_ERROR);
         return $payload['refresh_token_id'];
     }
 }

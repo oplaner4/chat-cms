@@ -6,6 +6,8 @@ namespace ChatCms\Auth;
 
 use ChatCms\Paths;
 use ChatCms\Store\LockFile;
+use Defuse\Crypto\Encoding;
+use Defuse\Crypto\Key;
 
 /** Signing key pair and encryption key under {data}/auth/keys, generated on first use. */
 final class Keys
@@ -26,15 +28,20 @@ final class Keys
         return $this->dir() . '/public.pem';
     }
 
-    /** base64 of 32 random bytes */
-    public function encryptionKey(): string
+    /**
+     * The encryption key for auth codes and refresh tokens, from the stored 32 random bytes (base64 in
+     * encryption.key). A Key object, not a password string: with a string, defuse/php-encryption would stretch it
+     * with 100 000 PBKDF2 rounds on every encrypt and decrypt, which costs CPU and adds nothing to a random key.
+     */
+    public function encryptionKey(): Key
     {
         $this->ensure();
-        $key = @file_get_contents($this->dir() . '/encryption.key');
-        if ($key === false || $key === '') {
+        $stored = @file_get_contents($this->dir() . '/encryption.key');
+        $raw = $stored === false ? false : base64_decode(trim($stored), true);
+        if ($raw === false || strlen($raw) !== Key::KEY_BYTE_SIZE) {
             throw new \RuntimeException('Cannot read encryption key');
         }
-        return trim($key);
+        return Key::loadFromAsciiSafeString(Encoding::saveBytesToChecksummedAsciiSafeString(Key::KEY_CURRENT_VERSION, $raw));
     }
 
     private function dir(): string
