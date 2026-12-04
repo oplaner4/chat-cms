@@ -6,6 +6,7 @@ namespace ChatCms\Tests\Integration\Ops;
 
 use ChatCms\Config;
 use ChatCms\Ops\Health\HttpProbes;
+use ChatCms\Render\FixedRoutes;
 use ChatCms\Ops\Health\ProbeController;
 use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
@@ -14,7 +15,7 @@ final class HttpProbesTest extends TestCase
 {
     private const BASE = 'https://cms.example';
     private const IDS = ['reachable', 'live_page', 'https', 'private_dirs', 'media_folder', 'live_headers', 'authorization_header', 'upstream'];
-    private const HEADERS = ['Content-Type' => 'text/html', 'Content-Security-Policy' => "default-src 'self'", 'X-Content-Type-Options' => 'nosniff',
+    private const HEADERS = ['Content-Type' => 'text/html', 'Content-Security-Policy' => "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", 'X-Content-Type-Options' => 'nosniff',
         'X-Frame-Options' => 'DENY', 'Strict-Transport-Security' => 'max-age=1'];
 
     /** @var list<array{string,string,array<string,string>}> */
@@ -46,11 +47,12 @@ final class HttpProbesTest extends TestCase
     }
 
     /** @return array<string,array{status:string,message:string}> by id */
-    private function probe(array $override = [], array $config = [], ?string $probeBase = null): array
+    private function probe(array $override = [], array $config = [], ?string $probeBase = null, ?string $liveId = 'r_0001'): array
     {
         $c = new Config(...($config + ['baseUrl' => self::BASE, 'allowSetup' => false, 'retention' => 5, 'users' => []]));
+        // Always an explicit probe base: the environment's CHATCMS_PROBE_BASE must not leak into a test.
         $out = [];
-        foreach ((new HttpProbes($c, $this->http($override), $probeBase))->run() as $r) {
+        foreach ((new HttpProbes($c, $this->http($override), $probeBase ?? $c->baseUrl, static fn (): ?string => $liveId))->run() as $r) {
             $out[$r->id] = ['status' => $r->status, 'message' => $r->message];
         }
         return $out;
@@ -72,17 +74,34 @@ final class HttpProbesTest extends TestCase
         self::assertSame('fail', $this->probe(['/media/m_000000000000/probe.txt' => $this->r(500)])['media_folder']['status']);
 
         $noCsp = $this->probe(['/' => $this->r(200, ['Content-Type' => 'text/html', 'X-Content-Type-Options' => 'nosniff', 'X-Frame-Options' => 'DENY', 'Strict-Transport-Security' => 'x'])]);
-        self::assertSame('warn', $noCsp['live_headers']['status']);
-        self::assertStringContainsString('Content-Security-Policy', $noCsp['live_headers']['message']);
         self::assertSame('fail', $noCsp['live_page']['status']);
         self::assertStringContainsString('not served from the release', $noCsp['live_page']['message']);
+        // live_headers does not grade a page the release did not serve.
+        self::assertSame('warn', $noCsp['live_headers']['status']);
+        self::assertStringContainsString('not checked', $noCsp['live_headers']['message']);
+
+        // HSTS is expected only where the probe itself went over https.
+        $plainProbe = $this->probe(['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"https://cms.example/mcp"}'), '/' => $this->r(200, array_diff_key(self::HEADERS, ['Strict-Transport-Security' => 1]))], [], 'http://localhost');
+        self::assertSame('ok', $plainProbe['live_headers']['status'], $plainProbe['live_headers']['message']);
 
         $noHsts = $this->probe(['/' => $this->r(200, array_diff_key(self::HEADERS, ['Strict-Transport-Security' => 1]))]);
         self::assertStringContainsString('Strict-Transport-Security', $noHsts['live_headers']['message']);
 
+        // A page PHP answered itself (its own CSP) is not the release.
+        $php = $this->probe(['/' => $this->r(200, ['Content-Type' => 'text/html', 'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'"] + self::HEADERS)]);
+        self::assertSame('fail', $php['live_page']['status']);
+        // Extra origins from config.php are part of the expected policy.
+        $origins = ['/' => $this->r(200, ['Content-Security-Policy' => FixedRoutes::csp(['https://cdn.example'])] + self::HEADERS)];
+        self::assertSame('ok', $this->probe($origins, ['cspOrigins' => ['https://cdn.example']])['live_page']['status']);
+        self::assertSame('fail', $this->probe($origins)['live_page']['status']);
+
         $notHtml = $this->probe(['/' => $this->r(200, ['Content-Type' => 'text/plain'] + self::HEADERS)]);
         self::assertSame('fail', $notHtml['live_page']['status']);
-        self::assertSame('warn', $this->probe(['/' => $this->r(503)])['live_page']['status']);
+        // No live release (decided from the site's state, not from the answer): a warning, not a failure.
+        $none = $this->probe(['/' => $this->r(404)], liveId: null);
+        self::assertSame('warn', $none['live_page']['status']);
+        self::assertSame('warn', $none['live_headers']['status']);
+        self::assertSame('fail', $this->probe(['/' => $this->r(503)])['live_page']['status']);
 
         $stripped = $this->probe(['/_health/auth' => $this->r(200, [], '{"authorization_seen":false}')]);
         self::assertSame('fail', $stripped['authorization_header']['status']);
@@ -131,6 +150,15 @@ final class HttpProbesTest extends TestCase
         $this->probe();
         foreach ($this->calls as [, , $headers]) {
             self::assertArrayNotHasKey('Host', $headers);
+        }
+    }
+
+    public function test_probe_base_keeps_the_canonical_host_with_a_port(): void
+    {
+        $this->probe(['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"http://localhost:8080/mcp"}')], ['baseUrl' => 'http://localhost:8080'], 'http://127.0.0.1:9');
+        self::assertNotSame([], $this->calls);
+        foreach ($this->calls as [, $url, $headers]) {
+            self::assertSame('localhost:8080', $headers['Host'] ?? null, $url);
         }
     }
 

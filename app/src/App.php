@@ -95,7 +95,7 @@ final class App
     /** The local checks plus the HTTP self-probes (the site requests itself at base_url or CHATCMS_PROBE_BASE). */
     public function healthCheck(): HealthCheck
     {
-        return new HealthCheck($this->localChecks(), new HttpProbes($this->config));
+        return new HealthCheck($this->localChecks(), new HttpProbes($this->config, null, null, fn (): ?string => $this->live->liveId()));
     }
 
     /** The local health checks with the real PHP environment. */

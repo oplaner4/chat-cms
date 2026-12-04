@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Ops\Health;
 
 use ChatCms\Config;
+use ChatCms\Render\FixedRoutes;
 
 /**
  * The health checks that need the site to answer over HTTP: it requests itself at base_url (or CHATCMS_PROBE_BASE,
@@ -18,13 +19,16 @@ final class HttpProbes
 
     private \Closure $http;
     private string $probeBase;
+    private ?\Closure $liveId;
 
     /**
      * @param ?\Closure(string $method, string $url, array<string,string> $headers): array{status:int, headers:array<string,string>, body:string} $http default curl, 5 s timeout, no redirects, TLS verified
      * @param ?string $probeBase default CHATCMS_PROBE_BASE, else the config's base_url
+     * @param ?\Closure(): ?string $liveId the live release id, null when none; without it the answer alone decides
      */
-    public function __construct(private Config $c, ?\Closure $http = null, ?string $probeBase = null)
+    public function __construct(private Config $c, ?\Closure $http = null, ?string $probeBase = null, ?\Closure $liveId = null)
     {
+        $this->liveId = $liveId;
         $this->http = $http ?? self::curl(...);
         $env = getenv('CHATCMS_PROBE_BASE');
         $this->probeBase = rtrim($probeBase ?? (is_string($env) && $env !== '' ? $env : $c->baseUrl), '/');
@@ -39,13 +43,14 @@ final class HttpProbes
             return [$reachable, ...array_map(static fn (string $id): CheckResult => new CheckResult($id, 'warn', self::SKIPPED), $ids)];
         }
         $home = $this->fetch('GET', '/');
+        $live = $this->livePage($home);
         return [
             $reachable,
-            $this->livePage($home),
+            $live,
             $this->https(),
             $this->privateDirs(),
             $this->mediaFolder(),
-            $this->liveHeaders($home),
+            $this->liveHeaders($home, $live),
             $this->authorizationHeader(),
             $this->upstream(),
         ];
@@ -68,12 +73,13 @@ final class HttpProbes
     /** @param ?array{status:int, headers:array<string,string>, body:string} $home */
     private function livePage(?array $home): CheckResult
     {
-        if ($home !== null && $home['status'] === 503) {
+        if ($this->liveId !== null && ($this->liveId)() === null) {
             return new CheckResult('live_page', 'warn', 'No release is live yet, so the live site was not checked');
         }
+        // The release's own policy: PHP's pages (setup, sign-in, errors) send a different one.
         if ($home === null || $home['status'] !== 200
             || !str_starts_with(strtolower($home['headers']['content-type'] ?? ''), 'text/html')
-            || ($home['headers']['content-security-policy'] ?? '') === '') {
+            || ($home['headers']['content-security-policy'] ?? '') !== FixedRoutes::csp($this->c->cspOrigins)) {
             return new CheckResult('live_page', 'fail', self::NOT_SERVED);
         }
         return new CheckResult('live_page', 'ok', 'The home page is served from the live release');
@@ -121,10 +127,13 @@ final class HttpProbes
     }
 
     /** @param ?array{status:int, headers:array<string,string>, body:string} $home */
-    private function liveHeaders(?array $home): CheckResult
+    private function liveHeaders(?array $home, CheckResult $live): CheckResult
     {
+        if ($live->status !== 'ok') {
+            return new CheckResult('live_headers', 'warn', 'not checked: the live site is not served');
+        }
         $need = ['content-security-policy' => 'Content-Security-Policy', 'x-content-type-options' => 'X-Content-Type-Options', 'x-frame-options' => 'X-Frame-Options'];
-        if (str_starts_with($this->c->baseUrl, 'https://')) {
+        if (str_starts_with($this->probeBase, 'https://')) {
             $need['strict-transport-security'] = 'Strict-Transport-Security';
         }
         $missing = [];

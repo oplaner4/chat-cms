@@ -38,12 +38,18 @@ final class FixedRoutes implements RouteProvider
         return $xml . "</urlset>\n";
     }
 
+    /** The live site's Content-Security-Policy (also what the health check expects). @param list<string> $cspOrigins */
+    public static function csp(array $cspOrigins): string
+    {
+        $extra = $cspOrigins === [] ? '' : ' ' . implode(' ', $cspOrigins);
+        return "default-src 'self'$extra; img-src 'self' data:$extra; style-src 'self' 'unsafe-inline'$extra; "
+            . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    }
+
     /** @param list<string> $cspOrigins */
     private static function htaccess(ContentSnapshot $c, array $cspOrigins): string
     {
-        $extra = $cspOrigins === [] ? '' : ' ' . implode(' ', $cspOrigins);
-        $csp = "default-src 'self'$extra; img-src 'self' data:$extra; style-src 'self' 'unsafe-inline'$extra; "
-            . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+        $csp = self::csp($cspOrigins);
         $out = "ErrorDocument 404 /404.html\n\n"
             . "<IfModule mod_headers.c>\n"
             . "Header always set Content-Security-Policy \"$csp\"\n"
