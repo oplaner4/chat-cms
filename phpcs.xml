@@ -9,6 +9,7 @@
   <file>app/src</file>
   <file>app/bin/cms</file>
   <file>app/schema.php</file>
+  <file>tools</file>
   <arg name="extensions" value="php"/>
   <arg value="sp"/>
   <arg name="colors"/>

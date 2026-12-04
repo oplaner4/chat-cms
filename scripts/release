@@ -63,42 +63,8 @@ if [ "$status" -ne 0 ]; then
     exit 1
 fi
 
-# 3. Only what goes onto the server.
-out="$build/out"
-cp -R "$build/src/app" "$out/app"
-rm -f "$out/app/config.php"
-mkdir -p "$out/public_html/media"
-cp "$build/src/public_html/index.php" "$build/src/public_html/.htaccess" "$out/public_html/"
-cp "$build/src/public_html/media/.htaccess" "$out/public_html/media/"
-cp "$build/src/README.md" "$build/src/LICENSE" "$out/"
-# Dotfiles and dot-folders (package metadata such as .github/ in vendor), except the .htaccess files.
-find "$out" -name '.*' ! -name '.htaccess' -prune -exec rm -rf {} +
-
-# 4. The zip, written by PHP's zip extension in the dev image (no zip tool needed here), entries in sorted order.
-docker compose run --rm -T --no-deps dev php -r '
-    [$dir, $file] = [$argv[1], $argv[2]];
-    $files = [];
-    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
-    foreach ($it as $f) {
-        $files[substr($f->getPathname(), strlen($dir) + 1)] = $f;
-    }
-    ksort($files, SORT_STRING);
-    $zip = new ZipArchive();
-    if ($zip->open($file, ZipArchive::CREATE | ZipArchive::EXCL) !== true) {
-        fwrite(STDERR, "release: cannot create $file\n");
-        exit(1);
-    }
-    foreach ($files as $rel => $f) {
-        if ($f->isLink()) {
-            fwrite(STDERR, "release: symlink in the bundle: $rel\n");
-            exit(1);
-        }
-        $f->isDir() ? $zip->addEmptyDir($rel) : $zip->addFile($f->getPathname(), $rel);
-        // Unix permissions: app/bin/cms stays executable, everything else readable.
-        $mode = $f->isDir() ? 040755 : ($f->isExecutable() ? 0100755 : 0100644);
-        $zip->setExternalAttributesName($rel . ($f->isDir() ? "/" : ""), ZipArchive::OPSYS_UNIX, $mode << 16);
-    }
-    exit($zip->close() ? 0 : 1);
-' "$out" "$zip"
+# 3. Only what goes onto the server, zipped by PHP's zip extension in the dev image (tools/ReleaseBundle.php, tested
+#    by tests/Integration/Tools/ReleaseBundleTest.php).
+docker compose run --rm -T --no-deps dev php tools/release-bundle.php "$build/src" "$build/out" "$zip"
 
 echo "Built $zip"

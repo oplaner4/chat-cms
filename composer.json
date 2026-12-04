@@ -36,6 +36,6 @@
         "psr-4": { "ChatCms\\": "app/src/" }
     },
     "autoload-dev": {
-        "psr-4": { "ChatCms\\Tests\\": "tests/" }
+        "psr-4": { "ChatCms\\Tests\\": "tests/", "ChatCms\\Tools\\": "tools/" }
     }
 }
