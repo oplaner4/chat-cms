@@ -8,6 +8,10 @@ Website content managed from an AI chat over MCP.
 ./t
 ```
 
+`./t-http` checks the `.htaccess` files on real Apache, with mod_php and with PHP-FPM: it starts its own
+throw-away hosts on ports 18080 and 18081 (`CHATCMS_HTTP_PORT_PHP`, `CHATCMS_HTTP_PORT_FPM`) with a copy of the
+site, and never touches your `data/`, `app/config.php` or the `web` container.
+
 ## Try it with Claude Code
 
 ```bash
