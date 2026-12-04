@@ -1,8 +1,9 @@
 {% set image = (block.image ?? null) ? media(block.image) : null %}
-<section class="block block-hero hero">
-<{{ heading }}>{{ block.title }}</{{ heading }}>
-{% if block.subtitle ?? '' %}<p class="hero-subtitle">{{ block.subtitle }}</p>
+{% set heading_size = heading == 'h1' ? 'text-4xl sm:text-5xl' : 'text-3xl' %}
+<section class="block block-hero mb-8 pt-10 pb-4">
+<{{ heading }} class="mb-2 {{ heading_size }} font-bold tracking-tight">{{ block.title }}</{{ heading }}>
+{% if block.subtitle ?? '' %}<p class="mb-4 text-xl text-muted-foreground">{{ block.subtitle }}</p>
 {% endif %}
-{% if image %}<img src="{{ image.url }}" alt="{{ image.alt }}"{% if image.width %} width="{{ image.width }}"{% endif %}{% if image.height %} height="{{ image.height }}"{% endif %}{% if image.variants %} srcset="{% for w, u in image.variants %}{{ u }} {{ w }}w{{ loop.last ? '' : ', ' }}{% endfor %}" sizes="(min-width: 70ch) 70ch, 100vw"{% endif %}>
+{% if image %}<img class="mt-6 rounded-md" src="{{ image.url }}" alt="{{ image.alt }}"{% if image.width %} width="{{ image.width }}"{% endif %}{% if image.height %} height="{{ image.height }}"{% endif %}{% if image.variants %} srcset="{% for w, u in image.variants %}{{ u }} {{ w }}w{{ loop.last ? '' : ', ' }}{% endfor %}" sizes="(min-width: 70ch) 70ch, 100vw"{% endif %}>
 {% endif %}
 </section>

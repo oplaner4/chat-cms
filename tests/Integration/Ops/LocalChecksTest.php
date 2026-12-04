@@ -9,6 +9,7 @@ use ChatCms\Config;
 use ChatCms\Ops\Health\CheckResult;
 use ChatCms\Ops\Health\LocalChecks;
 use ChatCms\Ops\Setup;
+use ChatCms\Render\StyleFingerprint;
 use ChatCms\Store\AuditLog;
 use ChatCms\Store\LockFile;
 use ChatCms\Tests\Support\Actors;
@@ -19,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 final class LocalChecksTest extends TestCase
 {
     private const IDS = ['php_version', 'ext_required', 'ext_zip', 'ext_exif', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
-        'pointer', 'keys', 'allow_setup', 'signin', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw'];
+        'pointer', 'keys', 'allow_setup', 'signin', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built'];
 
     private TempSite $site;
 
@@ -153,6 +154,48 @@ final class LocalChecksTest extends TestCase
 
         unlink($this->site->paths->templates() . '/blocks/bad.html.twig');
         self::assertSame('ok', self::byId($this->checks())['templates_raw']->status);
+    }
+
+    /** Tailwind in use: a styles/site.css, and templates/site.css built from the current sources (banner included). */
+    private function useTailwind(bool $banner = true): void
+    {
+        $p = $this->site->paths;
+        mkdir($p->styles(), 0777, true);
+        file_put_contents($p->styles() . '/site.css', '@import "tailwindcss";');
+        $hash = StyleFingerprint::current($p);
+        file_put_contents($p->templates() . '/site.css', ($banner ? "/*! chat-cms-styles $hash */\n" : '') . 'body{margin:0}');
+    }
+
+    public function test_styles_built_ok_when_not_used(): void
+    {
+        $r = self::byId($this->checks())['styles_built'];
+        self::assertSame('ok', $r->status);
+        self::assertSame('Tailwind is not used (no app/styles/site.css)', $r->message);
+    }
+
+    public function test_styles_built_ok_when_current(): void
+    {
+        $this->useTailwind();
+        $r = self::byId($this->checks())['styles_built'];
+        self::assertSame('ok', $r->status, $r->message);
+        self::assertSame('The stylesheet matches the templates', $r->message);
+    }
+
+    public function test_styles_built_fails_after_template_edit(): void
+    {
+        $this->useTailwind();
+        $this->site->writeTemplate('blocks/edited.html.twig', '<div class="p-4"></div>');
+        $r = self::byId($this->checks())['styles_built'];
+        self::assertSame('fail', $r->status);
+        self::assertSame('app/templates/site.css is out of date or was built by ./css --watch: run ./css and upload app/styles/ and app/templates/', $r->message);
+    }
+
+    public function test_styles_built_fails_without_banner(): void
+    {
+        $this->useTailwind(banner: false);
+        $r = self::byId($this->checks())['styles_built'];
+        self::assertSame('fail', $r->status);
+        self::assertStringContainsString('run ./css', $r->message);
     }
 
     public function test_pointer_repair_is_reported(): void

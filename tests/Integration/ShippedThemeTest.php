@@ -91,15 +91,18 @@ final class ShippedThemeTest extends TestCase
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
         $count = 0;
         foreach ($files as $f) {
-            $src = (string) file_get_contents((string) $f);
             $count++;
+            if (!str_ends_with((string) $f, '.twig')) {
+                continue;
+            }
+            $src = (string) file_get_contents((string) $f);
             preg_match_all('/\{\{[^}]*\|\s*raw[^}]*\}\}/', $src, $m);
             foreach ($m[0] as $expr) {
                 self::assertMatchesRegularExpression('/\|\s*markdown\s*\|\s*raw\s*\}\}$/', $expr, (string) $f);
             }
             self::assertStringNotContainsString('autoescape false', $src, (string) $f);
         }
-        self::assertSame(8, $count);
+        self::assertSame(10, $count, 'eight Twig templates, components/button.html.twig and site.css');
     }
 
     public function test_layout_has_no_external_requests_or_scripts(): void
@@ -113,7 +116,9 @@ final class ShippedThemeTest extends TestCase
         self::assertSame(1, substr_count($h, '<style'));
         self::assertStringContainsString('<main id="content"', $h);
         self::assertStringContainsString('href="#content"', $h);
-        self::assertStringContainsString('prefers-color-scheme: dark', $h);
+        self::assertMatchesRegularExpression('/prefers-color-scheme:\s*dark/', $h);
+        self::assertStringContainsString('chat-cms-styles', $h);
+        self::assertStringContainsString('.prose', $h);
     }
 
     public function test_preview_shows_the_preview_bar(): void
@@ -121,10 +126,10 @@ final class ShippedThemeTest extends TestCase
         $this->app->installer->install();
         $this->app->preview->render();
         $h = (string) file_get_contents($this->site->paths->preview() . '/index.html');
-        self::assertStringContainsString('class="preview-bar"', $h);
+        self::assertMatchesRegularExpression('/class="preview-bar[ "]/', $h);
         self::assertStringContainsString('noindex', $h);
         $live = (string) file_get_contents($this->site->paths->rendered('r_0001') . '/index.html');
-        self::assertStringNotContainsString('class="preview-bar"', $live);
+        self::assertStringNotContainsString('preview-bar', $live);
         self::assertSame(RenderMode::Preview->prefix(), '/_preview');
         self::assertStringContainsString('href="/_preview/about/"', $h);
     }

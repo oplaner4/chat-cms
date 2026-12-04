@@ -8,6 +8,7 @@ services:
     user: "${UID:-1000}:${GID:-1000}"
     environment:
       COMPOSER_HOME: /tmp/composer
+      CHATCMS_IN_DOCKER: "1"
   web:
     build:
       context: .

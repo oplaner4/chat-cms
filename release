@@ -44,6 +44,15 @@ git archive --format=tar HEAD | tar -C "$build/src" -xf -
 # 2. Production dependencies into app/vendor (composer.json sets vendor-dir), in the dev image.
 docker compose run --rm -T --no-deps dev sh -c "cd '$build/src' && composer install --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader --classmap-authoritative --quiet"
 
+# 2b. The committed stylesheet must match the templates (app/styles/ stays in the bundle: `cms check` uses it).
+if ! docker compose run --rm -T --no-deps dev php -r '
+    require $argv[1] . "/app/vendor/autoload.php";
+    exit(\ChatCms\Render\StyleFingerprint::isCurrent(\ChatCms\Paths::fromApp($argv[1] . "/app")) ? 0 : 1);
+' "$build/src"; then
+    echo "release: app/templates/site.css is out of date; run ./css and commit it" >&2
+    exit 1
+fi
+
 # 3. Only what goes onto the server.
 out="$build/out"
 cp -R "$build/src/app" "$out/app"

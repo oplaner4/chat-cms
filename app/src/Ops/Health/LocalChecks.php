@@ -10,6 +10,7 @@ use ChatCms\Error\Busy;
 use ChatCms\Error\ContentInvalid;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Render\ContentSnapshot;
+use ChatCms\Render\StyleFingerprint;
 use ChatCms\Role;
 use ChatCms\Schema\ContentValidator;
 use ChatCms\Store\LockFile;
@@ -58,6 +59,7 @@ final class LocalChecks
             $this->codeChanged(),
             $this->contentValid(),
             $this->templatesRaw(),
+            $this->stylesBuilt(),
         ];
     }
 
@@ -311,5 +313,19 @@ final class LocalChecks
         return $found === []
             ? new CheckResult('templates_raw', 'ok', 'No template uses |raw except after |markdown')
             : new CheckResult('templates_raw', 'warn', '|raw outside |markdown|raw (the content is not escaped) in: ' . implode(', ', $found));
+    }
+
+    private function stylesBuilt(): CheckResult
+    {
+        try {
+            if (StyleFingerprint::current($this->app->paths) === null) {
+                return new CheckResult('styles_built', 'ok', 'Tailwind is not used (no app/styles/site.css)');
+            }
+            return StyleFingerprint::isCurrent($this->app->paths)
+                ? new CheckResult('styles_built', 'ok', 'The stylesheet matches the templates')
+                : new CheckResult('styles_built', 'fail', 'app/templates/site.css is out of date or was built by ./css --watch: run ./css and upload app/styles/ and app/templates/');
+        } catch (\RuntimeException $e) {
+            return new CheckResult('styles_built', 'fail', $e->getMessage());
+        }
     }
 }
