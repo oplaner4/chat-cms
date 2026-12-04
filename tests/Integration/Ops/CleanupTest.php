@@ -176,12 +176,46 @@ final class CleanupTest extends TestCase
         self::assertIsArray($this->cleanup()->maybeRun(), 'free again');
     }
 
+    public function test_future_cleanup_last_counts_as_stale(): void
+    {
+        file_put_contents($this->site->paths->data . '/cleanup-last', (string) ($this->clock->now()->getTimestamp() + 5000));
+        self::assertIsArray($this->cleanup()->maybeRun());
+    }
+
+    public function test_release_steps_skip_while_a_publish_runs(): void
+    {
+        $p = $this->site->paths;
+        $big = $this->app(30);
+        $v = $this->savePage($big, 'T0');
+        for ($i = 1; $i <= 3; $i++) {
+            $v = $this->savePage($big, "T$i", null, $v);
+            $big->releases->publish(Actors::publisher(), "n$i", $big->manifests->draft()->revision);
+        }
+        $code = '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); echo "locked\\n"; fgets(STDIN);';
+        $proc = proc_open([PHP_BINARY, '-r', $code, $p->locks() . '/publish.lock'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($proc);
+        try {
+            self::assertSame("locked\n", fgets($pipes[1]));
+            $result = $this->cleanup(1)->run();
+            self::assertSame(0, $result['retention']);
+            self::assertSame(0, $result['stale_releases']);
+            self::assertCount(3, glob($p->public . '/releases/r_*', GLOB_ONLYDIR));
+            self::assertFileDoesNotExist($p->data . '/logs/cleanup.log');
+        } finally {
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($proc);
+        }
+        self::assertSame(2, $this->cleanup(1)->run()['retention']);
+    }
+
     public function test_stale_staging_is_counted_and_cleared(): void
     {
         $stale = $this->site->paths->mediaStaging() . '/x';
         mkdir($stale, 0775, true);
-        touch($stale, $this->clock->now()->getTimestamp() - 7200);
+        touch($stale, time() - 7200);
         $result = $this->cleanup()->run();
         self::assertSame(1, $result['staging']);
+        self::assertDirectoryDoesNotExist($stale);
     }
 }

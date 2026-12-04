@@ -7,8 +7,10 @@ namespace ChatCms\Ops;
 use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Clock;
+use ChatCms\Error\Busy;
 use ChatCms\Release\Retention;
 use ChatCms\Store\LockFile;
+use ChatCms\Store\PublishLock;
 
 /**
  * The hourly housekeeping that runs at the end of a normal request (shared hosting has no cron):
@@ -41,7 +43,7 @@ final class Cleanup
             try {
                 $now = $this->clock->now()->getTimestamp();
                 $last = @file_get_contents($p->data . '/cleanup-last');
-                if ($last !== false && preg_match('/^\d{1,12}$/D', trim($last)) === 1 && $now - (int) trim($last) < self::INTERVAL) {
+                if ($last !== false && preg_match('/^\d{1,12}$/D', trim($last)) === 1 && $now >= (int) trim($last) && $now - (int) trim($last) < self::INTERVAL) {
                     return null;
                 }
                 // Stamped before the steps: a crashing step must not make every request retry it.
@@ -68,17 +70,28 @@ final class Cleanup
         $stagingStale = 0;
         $result = [];
         $result['auth_records'] = $this->step('auth_records', fn (): int => (new AuthStore($app->paths, $this->clock))->purgeExpired());
-        $result['stale_releases'] = $this->step('stale_releases', fn (): int => $app->releases->sweepStale());
-        $result['retention'] = $this->step('retention', fn (): int => count(
+        // Both touch release folders, so they never run while a publish, rollback or re-render holds the publish lock.
+        $result['stale_releases'] = $this->step('stale_releases', fn (): int => $this->unlessPublishing(fn (): int => $app->releases->sweepStale()));
+        $result['retention'] = $this->step('retention', fn (): int => $this->unlessPublishing(fn (): int => count(
             (new Retention($app->paths, $app->manifests, $app->live))->prune($app->config->retention),
-        ));
+        )));
         $result['abandoned_media'] = $this->step('abandoned_media', function () use ($app, &$stagingStale): int {
             $stagingStale = $this->countStaleStaging();   // sweepAbandoned clears them right after
             return count($app->media->sweepAbandoned());
         });
-        $result['staging'] = $result['abandoned_media'] < 0 ? -1 : $stagingStale;
+        $result['staging'] = $result['abandoned_media'] < 0 ? -1 : max(0, $stagingStale - $this->countStaleStaging());
         $result['exports'] = $this->step('exports', fn (): int => $this->removeOldExports());
         return $result;
+    }
+
+    /** @param \Closure(): int $fn @return int 0 (skipped until the next run) while a publish is running */
+    private function unlessPublishing(\Closure $fn): int
+    {
+        try {
+            return (new PublishLock($this->app->paths))->run($fn);
+        } catch (Busy) {
+            return 0;
+        }
     }
 
     /** @param \Closure(): int $fn */
@@ -95,7 +108,7 @@ final class Cleanup
     private function countStaleStaging(): int
     {
         $staging = $this->app->paths->mediaStaging();
-        $old = $this->clock->now()->getTimestamp() - self::STAGING_MAX_AGE;
+        $old = time() - self::STAGING_MAX_AGE;   // real time, like sweepAbandoned()
         $n = 0;
         foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
             $path = "$staging/$name";

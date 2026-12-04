@@ -89,6 +89,11 @@ try {
     // Housekeeping after the response is out (once an hour, one run at a time); it never reaches the client.
     if (function_exists('fastcgi_finish_request')) {
         fastcgi_finish_request();
+    } else {
+        while (ob_get_level() > 0) {
+            @ob_end_flush();
+        }
+        flush();
     }
     try {
         $app->cleanup()->maybeRun();

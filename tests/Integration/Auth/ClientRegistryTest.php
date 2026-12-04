@@ -286,6 +286,21 @@ final class ClientRegistryTest extends TestCase
         self::assertSame(2, $calls);
     }
 
+    public function test_guard_refusals_are_not_cached(): void
+    {
+        foreach (['private address', 'invalid url', 'only https', 'credentials', 'could not resolve host'] as $reason) {
+            $calls = 0;
+            $r = $this->registry(function (string $url) use (&$calls, $reason): FetchResult {
+                $calls++;
+                throw new FetchRefused($reason);
+            });
+            self::assertNull($r->find(self::CIMD));
+            self::assertNull($r->find(self::CIMD));
+            self::assertSame(2, $calls, $reason);
+            self::assertNull($this->store->get('cimd_failed', self::CIMD), $reason);
+        }
+    }
+
     public function test_successful_cimd_leaves_no_negative_entry(): void
     {
         $r = $this->registry(static fn (string $url): FetchResult => new FetchResult(200, ['content-type' => 'application/json'], self::doc()));

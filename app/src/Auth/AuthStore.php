@@ -147,7 +147,8 @@ final class AuthStore
 
     /**
      * Removes expired records and stray temp files of interrupted writes (older than a minute), one kind at a
-     * time under that kind's lock so it never races an update() or take().
+     * time under that kind's lock, so it is serialised with update() and take(). put() takes no lock; that is
+     * why a young temp file is left alone.
      */
     public function purgeExpired(): int
     {
