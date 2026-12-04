@@ -80,7 +80,7 @@ With a shell on the server, `php app/bin/cms init` installs without `allow_setup
 | `media.allow_http_import` | `false` | Lets `import_media_from_url` use plain `http://` addresses. |
 | `csp_origins` | `[]` | Extra `https://host[:port]` origins the live pages may load images, styles and other resources from (added to the Content-Security-Policy). |
 | `trusted_proxies` | `[]` | IPs or CIDR ranges of your reverse proxies. Their `X-Forwarded-For` is used for the client IP in rate limits. |
-| `export_max_media_bytes` | `200000000` | A backup includes `public_html/media/` only while it is smaller than this. |
+| `export_max_media_bytes` | `200000000` | A backup includes `public_html/media/` only while it is at most this size. |
 
 ## Sign-in
 
@@ -230,11 +230,12 @@ happens on hosts that do not apply the rewrite rules in `.htaccess`. See "Known 
 ### Backup
 
 A publisher asks Claude for a backup (`export_site`) or runs `php app/bin/cms backup` on the server. The zip holds
-`data/` without sign-in keys, sessions, locks, caches and logs. It also holds `public_html/media/` while that is at
-most `export_max_media_bytes` (default 200 MB). Above that, copy `public_html/media/` by FTP. The download link works
-once, for 15 minutes, and only in a browser where the publisher who asked is signed in to the site. Exports are kept
-in `data/exports/` for 24 hours, at most the three newest. Without PHP's `zip` extension, copy `data/` and
-`public_html/media/` by FTP instead.
+`data/` without sign-in keys, sessions, locks, caches and the `data/logs/` folder. The audit log
+(`data/audit-YYYY.log`: user ids, actions and refused sign-ins, no secrets or IP addresses) and `data/setup.log` are
+included. It also holds `public_html/media/` while that is at most `export_max_media_bytes` (default 200 MB). Above
+that, copy `public_html/media/` by FTP. The download link works once, for 15 minutes, and only in a browser where the
+publisher who asked is signed in to the site. Exports are kept in `data/exports/` for 24 hours, at most the three
+newest. Without PHP's `zip` extension, copy `data/` and `public_html/media/` by FTP instead.
 
 ### Restore by FTP
 
@@ -274,8 +275,11 @@ early.
 
 Upload the new `app/` (keep your `app/config.php`, `schema.php` and templates, or merge your changes in), and the new
 `public_html/index.php`, `public_html/.htaccess` and `public_html/media/.htaccess`. Then run `rerender` once.
-Releases rendered by older code keep broken redirects on Apache until they are re-rendered. The `releases/.htaccess`
-pointer (used on hosts without symlinks) upgrades itself on the next request.
+Releases rendered by older code keep broken redirects on Apache until they are re-rendered, and `site_health`'s
+`live_page` check fails until then, because only the re-rendered release carries the Content-Security-Policy. The
+first static page requested after the new `public_html/.htaccess` is uploaded may answer 404 once: that request
+writes the `releases/.live` marker the new rules look for, and the next one is served. The `releases/.htaccess`
+pointer (used on hosts without symlinks) is brought up to date by the next request to PHP.
 
 ### Releases folder
 
@@ -292,7 +296,9 @@ retained releases exist for `rollback`.
   has a rewrite fallback. If `site_health` reports that the host strips the header, ask the host to enable
   `CGIPassAuth` or to pass `Authorization` to PHP.
 - **Secrets stay on the server.** `app/config.php`, `data/auth/` (signing keys, sessions) and the logs are never
-  served and are left out of backups. Keep `app/` and `data/` outside the web root where you can.
+  served. Backups leave out `app/config.php`, `data/auth/` and `data/logs/`; they include the audit log and
+  `data/setup.log`, which hold user ids but no secrets, so keep backups private. Keep `app/` and `data/` outside
+  the web root where you can.
 - **Headers.** The live pages carry a strict Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff` and a
   referrer policy. On HTTPS they also carry HSTS. Add outside origins with `csp_origins`.
 
@@ -303,8 +309,15 @@ retained releases exist for `rollback`.
   host's PHP time limit sets the ceiling.
 - **Web servers:** the `.htaccess` set is verified on Apache with mod_php and with PHP-FPM. **LiteSpeed is
   unverified.** Its handling of the HSTS `expr=` line, of `[R=404]` and of the `REDIRECT_STATUS` condition is
-  untested. `site_health`'s `live_page` check reports a host where the live pages are not served correctly. nginx
-  does not read `.htaccess` files.
+  untested. Where `REDIRECT_STATUS` is never set, only URLs whose path contains `releases`, a `%` or `/.` answer
+  404, not the whole site. `site_health`'s `live_page` check reports a host where the live pages are not served
+  correctly. nginx does not read `.htaccess` files.
+- **Reverse proxies that rewrite `Host`:** the dynamic routes (`/mcp`, `/oauth/…`, `/signin`, …) answer 421 unless
+  the request's host and port match `base_url`. `trusted_proxies` does not change this; the proxy must pass the
+  original `Host` on.
+- **Your own files in the web root are not served.** Only the live release, `public_html/media/` and certificate
+  challenge files in `public_html/.well-known/acme-challenge/` and `.well-known/pki-validation/` are. Other files
+  uploaded there (for example a search-console verification file) answer 404.
 
 ## Development
 
