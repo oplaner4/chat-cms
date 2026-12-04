@@ -18,6 +18,7 @@ use ChatCms\Mcp\Auth\CompositeTokenValidator;
 use ChatCms\Mcp\Auth\DevTokenValidator;
 use ChatCms\Mcp\McpEndpoint;
 use ChatCms\Ops\Cleanup;
+use ChatCms\Ops\Health\LocalChecks;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\PreviewService;
 use ChatCms\Release\ReleaseService;
@@ -87,6 +88,12 @@ final class App
     public function cleanup(): Cleanup
     {
         return $this->cleanup ??= new Cleanup($this, $this->clock);
+    }
+
+    /** The local health checks with the real PHP environment. */
+    public function localChecks(): LocalChecks
+    {
+        return new LocalChecks($this);
     }
 
     /**

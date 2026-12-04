@@ -19,6 +19,7 @@ use ChatCms\Error\DraftHasChanges;
 use ChatCms\Error\RenderFailed;
 use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
+use ChatCms\Ops\Health\HealthCheck;
 use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupFailed;
 use ChatCms\Paths;
@@ -35,6 +36,7 @@ const USAGE = <<<'TXT'
       init     Seed the demo content and publish the first release
       render   Re-render the live release (after changing templates or the schema)
       status   Show the live release, pointer mode, draft state and code changes
+      check    Run the local health checks (exit 1 when one fails)
       gc       Run the clean-up now (expired sign-in records, old releases, abandoned media, old exports)
 
     TXT;
@@ -63,7 +65,7 @@ if (in_array($command, ['help', '-h', '--help'], true)) {
     fwrite(STDOUT, USAGE);
     exit(0);
 }
-if (!in_array($command, ['init', 'render', 'status', 'gc'], true) || count($argv) > 2) {
+if (!in_array($command, ['init', 'render', 'status', 'check', 'gc'], true) || count($argv) > 2) {
     fwrite(STDERR, USAGE);
     exit(2);
 }
@@ -85,6 +87,16 @@ try {
         case 'gc':
             foreach ($app->cleanup()->run() as $step => $count) {
                 echo "$step: $count\n";
+            }
+            break;
+        case 'check':
+            $failed = false;
+            foreach ((new HealthCheck($app->localChecks()))->run() as $r) {
+                echo sprintf("%-4s %s: %s\n", strtoupper($r->status), $r->id, $r->message);
+                $failed = $failed || $r->status === 'fail';
+            }
+            if ($failed) {
+                exit(1);
             }
             break;
         case 'status':

@@ -1,0 +1,298 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Ops\Health;
+
+use ChatCms\App;
+use ChatCms\Error\ContentInvalid;
+use ChatCms\Media\MediaLimits;
+use ChatCms\Render\ContentSnapshot;
+use ChatCms\Schema\ContentValidator;
+use ChatCms\Store\LockFile;
+
+/** The checks that need no HTTP request. Messages use logical names (data/auth/), never filesystem paths. */
+final class LocalChecks
+{
+    private const REQUIRED_EXT = ['json', 'fileinfo', 'gd', 'mbstring', 'openssl', 'curl'];
+
+    private \Closure $extLoaded;
+    private \Closure $ini;
+    private \Closure $env;
+
+    /**
+     * @param ?\Closure(string $name): bool $extLoaded
+     * @param ?\Closure(string $ini): string $ini
+     * @param ?\Closure(string $name): (string|false) $env
+     */
+    public function __construct(private App $app, ?\Closure $extLoaded = null, ?\Closure $ini = null, ?\Closure $env = null)
+    {
+        $this->extLoaded = $extLoaded ?? static fn (string $n): bool => extension_loaded($n);
+        $this->ini = $ini ?? static fn (string $n): string => (string) ini_get($n);
+        $this->env = $env ?? static fn (string $n): string|false => getenv($n);
+    }
+
+    /** @return list<CheckResult> */
+    public function run(): array
+    {
+        $limits = new MediaLimits($this->app->config, $this->ini);
+        return [
+            $this->phpVersion(),
+            $this->extRequired(),
+            $this->optionalExt('ext_zip', 'zip', 'Backups (export_site) are disabled; copy data/ and public_html/media/ by FTP instead'),
+            $this->optionalExt('ext_exif', 'exif', 'Image orientation from the camera is not applied'),
+            $this->gdWebp($limits),
+            $this->memoryLimit($limits),
+            new CheckResult('upload_limits', 'ok', 'Uploads up to ' . round($limits->maxBytes() / 1048576, 1) . ' MB are accepted'),
+            $this->writable(),
+            $this->flock(),
+            $this->pointer(),
+            $this->keys(),
+            $this->allowSetup(),
+            $this->signin(),
+            $this->devAuth(),
+            $this->codeChanged(),
+            $this->contentValid(),
+            $this->templatesRaw(),
+        ];
+    }
+
+    private function phpVersion(): CheckResult
+    {
+        return version_compare(PHP_VERSION, '8.3.0', '>=')
+            ? new CheckResult('php_version', 'ok', 'PHP ' . PHP_VERSION)
+            : new CheckResult('php_version', 'fail', 'PHP 8.3 or newer is required, this is ' . PHP_VERSION);
+    }
+
+    private function extRequired(): CheckResult
+    {
+        $missing = array_values(array_filter(self::REQUIRED_EXT, fn (string $e): bool => !($this->extLoaded)($e)));
+        return $missing === []
+            ? new CheckResult('ext_required', 'ok', 'Required PHP extensions are loaded')
+            : new CheckResult('ext_required', 'fail', 'Missing PHP extensions: ' . implode(', ', $missing));
+    }
+
+    private function optionalExt(string $id, string $ext, string $consequence): CheckResult
+    {
+        return ($this->extLoaded)($ext)
+            ? new CheckResult($id, 'ok', "The $ext extension is loaded")
+            : new CheckResult($id, 'warn', "The $ext extension is missing. $consequence");
+    }
+
+    private function gdWebp(MediaLimits $limits): CheckResult
+    {
+        return $limits->webp()
+            ? new CheckResult('gd_webp', 'ok', 'GD can write WebP')
+            : new CheckResult('gd_webp', 'warn', 'GD cannot write WebP: image variants are made in the original format');
+    }
+
+    private function memoryLimit(MediaLimits $limits): CheckResult
+    {
+        $raw = ($this->ini)('memory_limit');
+        $mem = MediaLimits::iniBytes($raw);
+        $mp = round($limits->maxPixels() / 1_000_000, 1);
+        $mpText = rtrim(rtrim(number_format($mp, 1, '.', ''), '0'), '.');
+        if ($mem > 0 && $mem < 256 * 1048576) {
+            return new CheckResult('memory_limit', 'warn', "memory_limit is $raw (256M or more is recommended): images up to about $mpText megapixels can be processed");
+        }
+        return new CheckResult('memory_limit', 'ok', 'memory_limit is ' . ($mem > 0 ? $raw : 'unlimited') . ": images up to about $mpText megapixels can be processed");
+    }
+
+    private function writable(): CheckResult
+    {
+        $p = $this->app->paths;
+        $dirs = ['data/' => $p->data, 'data/auth/' => $p->data . '/auth', 'public_html/media/' => $p->media(), 'public_html/releases/' => $p->public . '/releases'];
+        $bad = [];
+        foreach ($dirs as $name => $dir) {
+            // a folder that does not exist yet is created on first use: its nearest existing parent must be writable
+            $probe = $dir;
+            while (!file_exists($probe) && dirname($probe) !== $probe) {
+                $probe = dirname($probe);
+            }
+            if (!is_dir($probe) || !is_writable($probe)) {
+                $bad[] = $name;
+            }
+        }
+        return $bad === []
+            ? new CheckResult('writable', 'ok', 'data/ and public_html/ folders are writable')
+            : new CheckResult('writable', 'fail', 'Not writable: ' . implode(', ', $bad));
+    }
+
+    private function flock(): CheckResult
+    {
+        $file = $this->app->paths->locks() . '/health.lock';
+        $a = $b = null;
+        try {
+            $a = LockFile::open($file);
+            $b = LockFile::open($file);
+            $first = flock($a, LOCK_EX | LOCK_NB);
+            $second = flock($b, LOCK_EX | LOCK_NB);
+            if ($first) {
+                flock($a, LOCK_UN);
+            }
+            $third = flock($b, LOCK_EX | LOCK_NB);
+            if ($first && !$second && $third) {
+                return new CheckResult('flock', 'ok', 'File locking works');
+            }
+            return new CheckResult('flock', 'fail', 'File locking does not work on this hosting: concurrent writes are not safe');
+        } catch (\Throwable) {
+            return new CheckResult('flock', 'fail', 'File locking cannot be tested: data/locks/ is not writable');
+        } finally {
+            foreach ([$a, $b] as $h) {
+                if (is_resource($h)) {
+                    fclose($h);
+                }
+            }
+        }
+    }
+
+    private function pointer(): CheckResult
+    {
+        $live = $this->app->live;
+        $mode = $live->mode();
+        if ($this->app->manifests->currentId() === null) {
+            return new CheckResult('pointer', 'fail', 'There is no live release');
+        }
+        $marker = $this->app->paths->public . '/releases/.live';
+        $hadMarker = is_file($marker);
+        try {
+            $repaired = $live->repair();
+            if (!$hadMarker) {
+                $live->ensureMarker();
+            }
+        } catch (\Throwable) {
+            return new CheckResult('pointer', 'fail', "The live release cannot be switched on ($mode mode); publish or roll back to repair it");
+        }
+        if ($repaired) {
+            return new CheckResult('pointer', 'warn', "The live pointer did not match the current release and was repaired ($mode mode)");
+        }
+        if (!$hadMarker && is_file($marker)) {
+            return new CheckResult('pointer', 'warn', "The live marker was missing and was restored ($mode mode)");
+        }
+        return new CheckResult('pointer', 'ok', "The live pointer matches the current release ($mode mode)");
+    }
+
+    private function keys(): CheckResult
+    {
+        $dir = $this->app->paths->data . '/auth/keys';
+        if (!is_dir($dir)) {
+            return new CheckResult('keys', 'ok', 'No sign-in keys have been created yet');
+        }
+        $bad = [];
+        if ((fileperms($dir) & 0077) !== 0) {
+            $bad[] = 'data/auth/keys/ (needs 0700)';
+        }
+        foreach (scandir($dir) ?: [] as $f) {
+            if ($f !== '.' && $f !== '..' && is_file("$dir/$f") && (fileperms("$dir/$f") & 0077) !== 0) {
+                $bad[] = "data/auth/keys/$f (needs 0600)";
+            }
+        }
+        return $bad === []
+            ? new CheckResult('keys', 'ok', 'Key files are private')
+            : new CheckResult('keys', 'fail', 'Key permissions are too wide: ' . implode(', ', $bad));
+    }
+
+    private function allowSetup(): CheckResult
+    {
+        return $this->app->config->allowSetup && $this->app->installer->isInstalled()
+            ? new CheckResult('allow_setup', 'warn', "allow_setup is still true in config.php although the site is installed; set it to false")
+            : new CheckResult('allow_setup', 'ok', 'Setup is closed');
+    }
+
+    private function signin(): CheckResult
+    {
+        return $this->app->config->signin === null
+            ? new CheckResult('signin', 'warn', 'No sign-in is configured: only dev tokens can sign in')
+            : new CheckResult('signin', 'ok', 'Sign-in is configured (' . $this->app->config->signin['provider'] . ')');
+    }
+
+    private function devAuth(): CheckResult
+    {
+        $c = $this->app->config;
+        if (preg_match('#^http://localhost([:/]|$)#', $c->baseUrl) === 1) {
+            return new CheckResult('dev_auth', 'ok', 'Development sign-in is only possible on localhost');
+        }
+        $on = [];
+        if (($this->env)('CHATCMS_DEV_AUTH') === '1') {
+            $on[] = 'CHATCMS_DEV_AUTH=1';
+        }
+        if ($c->devTokens !== []) {
+            $on[] = 'dev_tokens in config.php';
+        }
+        if (($c->signin['provider'] ?? null) === 'dev') {
+            $on[] = "signin.provider 'dev'";
+        }
+        return $on === []
+            ? new CheckResult('dev_auth', 'ok', 'No development sign-in is enabled')
+            : new CheckResult('dev_auth', 'fail', 'Development sign-in is enabled on a public base_url (' . implode(', ', $on) . '): anyone may be able to edit the site');
+    }
+
+    private function codeChanged(): CheckResult
+    {
+        return $this->app->releases->codeChanged()
+            ? new CheckResult('code_changed', 'warn', 'Templates or schema changed since the live release was rendered: run the rerender tool (or cms render)')
+            : new CheckResult('code_changed', 'ok', 'The live release matches the templates and schema');
+    }
+
+    private function contentValid(): CheckResult
+    {
+        $app = $this->app;
+        $validator = new ContentValidator($app->schema);
+        $liveId = $app->manifests->currentId();
+        $sets = ['draft' => $app->manifests->draft()];
+        if ($liveId !== null && ($live = $app->manifests->release($liveId)) !== null) {
+            $sets['live'] = $live;
+        }
+        $bad = [];
+        try {
+            foreach ($sets as $label => $manifest) {
+                try {
+                    ContentSnapshot::load($manifest, $app->entries, $app->schema, $validator);
+                } catch (ContentInvalid $e) {
+                    foreach ($e->byEntry as $key => $errors) {
+                        $first = $errors[0];
+                        $bad[(string) $key . " ($label)"] = trim(($first->path === '' ? '' : $first->path . ' ') . $first->message);
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            return new CheckResult('content_valid', 'fail', 'Content could not be read');
+        }
+        if ($bad === []) {
+            return new CheckResult('content_valid', 'ok', 'Draft and live content match the schema');
+        }
+        $parts = [];
+        foreach ($bad as $key => $msg) {
+            $parts[] = "$key: $msg";
+        }
+        return new CheckResult('content_valid', 'fail', 'Content does not match the schema: ' . implode('; ', $parts));
+    }
+
+    private function templatesRaw(): CheckResult
+    {
+        $root = $this->app->paths->templates();
+        $found = [];
+        if (is_dir($root)) {
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $file) {
+                if (!$file->isFile() || !str_ends_with($file->getFilename(), '.twig')) {
+                    continue;
+                }
+                $src = (string) file_get_contents($file->getPathname());
+                if (preg_match_all('/\|\s*raw\b/', $src, $m, PREG_OFFSET_CAPTURE) === 0) {
+                    continue;
+                }
+                foreach ($m[0] as [, $at]) {
+                    if (preg_match('/\|\s*markdown\s*$/', substr($src, 0, (int) $at)) !== 1) {
+                        $found[] = substr($file->getPathname(), strlen($root) + 1);
+                        break;
+                    }
+                }
+            }
+        }
+        sort($found);
+        return $found === []
+            ? new CheckResult('templates_raw', 'ok', 'No template uses |raw except after |markdown')
+            : new CheckResult('templates_raw', 'warn', '|raw outside |markdown|raw (the content is not escaped) in: ' . implode(', ', $found));
+    }
+}

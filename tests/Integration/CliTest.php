@@ -60,6 +60,19 @@ final class CliTest extends TestCase
         self::assertStringContainsString('Live release: r_0002', $this->cms('status')[1]);
     }
 
+    public function test_check_prints_results_and_exits_1_on_fail(): void
+    {
+        [$code, $out] = $this->cms('check');
+        self::assertSame(1, $code, 'no live release before install');
+        self::assertStringContainsString('FAIL pointer: There is no live release', $out);
+
+        $this->cms('init');
+        [$code, $out, $err] = $this->cms('check');
+        self::assertSame(0, $code, $out . $err);
+        self::assertStringContainsString('OK   php_version:', $out);
+        self::assertStringContainsString('OK   pointer:', $out);
+    }
+
     public function test_gc_prints_the_counts(): void
     {
         $this->cms('init');
