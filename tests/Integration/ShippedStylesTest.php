@@ -18,6 +18,6 @@ final class ShippedStylesTest extends TestCase
         }
         $paths = Paths::fromApp($app);
         self::assertNotNull(StyleFingerprint::current($paths), 'app/styles/site.css is missing');
-        self::assertTrue(StyleFingerprint::isCurrent($paths), 'app/templates/site.css is stale: run ./css and commit it');
+        self::assertTrue(StyleFingerprint::isCurrent($paths), 'app/templates/site.css is stale: run scripts/css and commit it');
     }
 }

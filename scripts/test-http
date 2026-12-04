@@ -7,7 +7,7 @@
 # Ports: CHATCMS_HTTP_PORT_PHP (default 18080) and CHATCMS_HTTP_PORT_FPM (default 18081), bound to 127.0.0.1.
 set -euo pipefail
 
-repo="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 
 export UID

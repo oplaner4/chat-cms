@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  * The whole chat flow on a real host, over HTTP only, as a client like claude.ai would drive it: dynamic client
  * registration, OAuth with PKCE through consent and the dev provider's sign-in, MCP with the issued token, an image
  * upload through the one-time link, a page edit, preview, publish, the live page, refresh-token rotation and
- * revocation. Run by ./t-http once per host, after HtaccessTest, against its seeded disposable site with
+ * revocation. Run by scripts/test-http once per host, after HtaccessTest, against its seeded disposable site with
  * 'signin' => ['provider' => 'dev'] and CHATCMS_DEV_AUTH=1 (never anywhere else). Skipped unless CHATCMS_HTTP_BASE
  * (http://localhost:<port>, the site's base_url) is set. Every run works from the site's current state, so the
  * second host may run on a site the first has already changed.
@@ -31,7 +31,7 @@ final class EndToEndTest extends TestCase
     {
         $base = getenv('CHATCMS_HTTP_BASE');
         if ($base === false || $base === '') {
-            self::markTestSkipped('CHATCMS_HTTP_BASE is not set (run ./t-http)');
+            self::markTestSkipped('CHATCMS_HTTP_BASE is not set (run scripts/test-http)');
         }
         $this->base = rtrim($base, '/');
     }

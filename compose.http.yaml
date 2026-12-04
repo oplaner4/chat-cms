@@ -1,7 +1,7 @@
-# Disposable hosts for ./t-http (compose project "chatcms-http"): the same site copy behind Apache with mod_php
+# Disposable hosts for scripts/test-http (compose project "chatcms-http"): the same site copy behind Apache with mod_php
 # and behind Apache with PHP-FPM, plus a runner on the host network that seeds the site and runs HtaccessTest and
 # EndToEndTest.
-# Never used for the developer's own site (compose.yaml); ./t-http sets the variables below and tears it down.
+# Never used for the developer's own site (compose.yaml); scripts/test-http sets the variables below and tears it down.
 services:
   web-php:
     build:

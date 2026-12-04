@@ -7,7 +7,7 @@ namespace ChatCms\Tests\Http;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The shipped .htaccess set on a real Apache host (mod_php or PHP-FPM), over raw HTTP. Run by ./t-http once per
+ * The shipped .htaccess set on a real Apache host (mod_php or PHP-FPM), over raw HTTP. Run by scripts/test-http once per
  * host; skipped unless CHATCMS_HTTP_BASE (http://localhost:<port>, the site's base_url) is set. The media test
  * also needs CHATCMS_HTTP_SITE, the host's web root on a shared volume, to place files there.
  * The site is seeded with `cms init` and one published slug change (/about/ -> /about-us/).
@@ -48,7 +48,7 @@ final class HtaccessTest extends TestCase
     {
         $base = getenv('CHATCMS_HTTP_BASE');
         if ($base === false || $base === '') {
-            self::markTestSkipped('CHATCMS_HTTP_BASE is not set (run ./t-http)');
+            self::markTestSkipped('CHATCMS_HTTP_BASE is not set (run scripts/test-http)');
         }
         $parts = parse_url($base);
         $this->host = (string) ($parts['host'] ?? 'localhost');

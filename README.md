@@ -22,7 +22,7 @@ rollback is just as quick.
 ## Deploy on FTP-only hosting
 
 1. **Get the release zip.** Download `chat-cms-<version>.zip` from the project's releases, or build it yourself with
-   `./release` (needs Docker; see "Development"). The zip holds `app/`, `public_html/`, `README.md` and `LICENSE`.
+   `scripts/release` (needs Docker; see "Development"). The zip holds `app/`, `public_html/`, `README.md` and `LICENSE`.
    It has no `data/` and no `config.php`.
 2. **Upload.** Most hosts give you a home folder with the web root inside it (often called `public_html/`, `www/` or
    `htdocs/`):
@@ -168,17 +168,17 @@ what is built. The result is `app/templates/site.css` (first line `/*! chat-cms-
 defaults (`prose dark:prose-invert`) with colours mapped to the tokens; dark mode follows `prefers-color-scheme`.
 
 ```bash
-./css               # build app/templates/site.css
-./css --watch       # rebuild while you edit; writes no fingerprint
-./css --fingerprint # print the hash of the built stylesheet
+scripts/css               # build app/templates/site.css
+scripts/css --watch       # rebuild while you edit; writes no fingerprint
+scripts/css --fingerprint # print the hash of the built stylesheet
 ```
 
-`./css` uses Docker when it is available, unless `TAILWINDCSS=/path/to/tailwindcss` is set: then that executable is
+`scripts/css` uses Docker when it is available, unless `TAILWINDCSS=/path/to/tailwindcss` is set: then that executable is
 used and Docker is skipped. Without Docker it uses a host `tailwindcss` executable. Either way its version must match
 `app/styles/tailwind.lock`. After pulling a change to `app/styles/tailwind.lock`, run `docker compose build dev`
-(the dev image holds the pinned Tailwind). Run `./css` (without `--watch`) before you commit or upload, and upload
-`app/styles/` and `app/templates/` together (the server's check fingerprints both). `cms check` reports `styles_built`, and `./t`
-(`ShippedStylesTest`) and `./release` fail on a stale stylesheet.
+(the dev image holds the pinned Tailwind). Run `scripts/css` (without `--watch`) before you commit or upload, and
+upload `app/styles/` and `app/templates/` together (the server's check fingerprints both). `cms check` reports
+`styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
 
 To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used" and
 `ShippedStylesTest` skips itself. Also remove the Tailwind-specific assertions in
@@ -352,14 +352,14 @@ retained releases exist for `rollback`.
 Everything runs in Docker. You need neither PHP nor Node on your computer.
 
 ```bash
-./t                 # the test suite (PHPUnit in the dev container)
-./t-http            # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
-./css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
-./lint              # complexity check (phpcs.xml): fails at cyclomatic complexity 20, warns from 15
-./release [version] # dist/chat-cms-<version>.zip from the committed HEAD
+scripts/test              # the test suite (PHPUnit in the dev container)
+scripts/test-http         # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
+scripts/css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
+scripts/lint              # complexity check (phpcs.xml): fails at cyclomatic complexity 20, warns from 15
+scripts/release [version] # dist/chat-cms-<version>.zip from the committed HEAD
 ```
 
-`./t-http` starts its own throw-away hosts on ports 18080 and 18081 (`CHATCMS_HTTP_PORT_PHP`,
+`scripts/test-http` starts its own throw-away hosts on ports 18080 and 18081 (`CHATCMS_HTTP_PORT_PHP`,
 `CHATCMS_HTTP_PORT_FPM`) with a copy of the site. It never touches your `data/`, `app/config.php` or the `web`
 container. Its end-to-end test signs in with the dev provider, on those throw-away hosts only.
 

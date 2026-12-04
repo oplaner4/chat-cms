@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
-  Complexity check, run with ./lint. Cyclomatic complexity per function or method:
-  15 or more is a warning (refactor when you touch it), 20 or more is an error (fails ./lint).
+  Complexity check, run with scripts/lint. Cyclomatic complexity per function or method:
+  15 or more is a warning (refactor when you touch it), 20 or more is an error (fails scripts/lint).
 -->
 <ruleset name="chat-cms">
   <description>Cyclomatic complexity limits for chat-cms</description>
@@ -13,7 +13,7 @@
   <arg value="sp"/>
   <arg name="colors"/>
 
-  <!-- Warnings are listed but do not fail ./lint. -->
+  <!-- Warnings are listed but do not fail scripts/lint. -->
   <config name="ignore_warnings_on_exit" value="1"/>
 
   <rule ref="Generic.Metrics.CyclomaticComplexity">

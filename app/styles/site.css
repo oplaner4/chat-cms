@@ -1,5 +1,5 @@
 /*
- * The site's stylesheet source. Build it with ./css (writes app/templates/site.css, which the layout inlines)
+ * The site's stylesheet source. Build it with scripts/css (writes app/templates/site.css, which the layout inlines)
  * and commit both files. Templates use the semantic tokens below, never palette colours or arbitrary values;
  * a value that's missing becomes a token here.
  */

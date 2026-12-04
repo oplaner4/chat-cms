@@ -323,7 +323,7 @@ final class LocalChecks
             }
             return StyleFingerprint::isCurrent($this->app->paths)
                 ? new CheckResult('styles_built', 'ok', 'The stylesheet matches the templates')
-                : new CheckResult('styles_built', 'fail', 'app/templates/site.css is out of date or was built by ./css --watch: run ./css and upload app/styles/ and app/templates/');
+                : new CheckResult('styles_built', 'fail', 'app/templates/site.css is out of date or was built by scripts/css --watch: run scripts/css and upload app/styles/ and app/templates/');
         } catch (\RuntimeException $e) {
             return new CheckResult('styles_built', 'fail', $e->getMessage());
         }

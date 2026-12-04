@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// Used by ./t-http after `cms init`: moves the seeded about page to /about-us/ and publishes, so the live
+// Used by scripts/test-http after `cms init`: moves the seeded about page to /about-us/ and publishes, so the live
 // release carries a redirect from its manifest (/about/ -> /about-us/) for HtaccessTest to request.
 // Argument: the site's app/ folder (data/ and the web root are found from it, as the CLI does).
 

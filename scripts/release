@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the release bundle dist/chat-cms-<version>.zip: what goes onto FTP-only hosting, ready to upload.
-# Usage: ./release [version]   (default: `git describe --tags --always` of HEAD)
+# Usage: scripts/release [version]   (default: `git describe --tags --always` of HEAD)
 #
 # Built from a clean export of the committed HEAD (git archive), never from the working tree, so uncommitted
 # changes, data/, app/config.php and the developer's releases and media never end up in it. Composer runs in the
@@ -11,7 +11,7 @@
 # and never data/, tests/, docs/, or a dotfile other than .htaccess.
 set -eu
 
-repo="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 
 version="${1:-$(git describe --tags --always)}"
@@ -57,7 +57,7 @@ docker compose run --rm -T --no-deps dev php -r '
     }
 ' "$build/src" || status=$?
 if [ "$status" -eq 1 ]; then
-    echo "release: app/templates/site.css is out of date; run ./css and commit it" >&2
+    echo "release: app/templates/site.css is out of date; run scripts/css and commit it" >&2
 fi
 if [ "$status" -ne 0 ]; then
     exit 1

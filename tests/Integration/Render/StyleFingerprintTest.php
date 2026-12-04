@@ -119,7 +119,7 @@ final class StyleFingerprintTest extends TestCase
         symlink('../shared', $this->paths->app . '/templates/linked-dir');
         symlink('missing.twig', $this->paths->app . '/templates/broken.twig');
 
-        $script = dirname(__DIR__, 3) . '/css';
+        $script = dirname(__DIR__, 3) . '/scripts/css';
         $out = [];
         $code = 0;
         exec('sh ' . escapeshellarg($script) . ' --fingerprint ' . escapeshellarg($this->paths->app) . ' 2>&1', $out, $code);
@@ -131,7 +131,7 @@ final class StyleFingerprintTest extends TestCase
     {
         $out = [];
         $code = 0;
-        exec('sh ' . escapeshellarg(dirname(__DIR__, 3) . '/css') . ' --fingerprint ' . escapeshellarg($this->paths->app) . ' 2>&1', $out, $code);
+        exec('sh ' . escapeshellarg(dirname(__DIR__, 3) . '/scripts/css') . ' --fingerprint ' . escapeshellarg($this->paths->app) . ' 2>&1', $out, $code);
         return [$code, trim(implode("\n", $out))];
     }
 

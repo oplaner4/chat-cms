@@ -1,15 +1,15 @@
 #!/bin/sh
 # Builds app/templates/site.css from app/styles/site.css with the pinned Tailwind CSS standalone CLI.
-# Usage: ./css                      build, with the fingerprint banner (commit the result)
-#        ./css --watch              rebuild on change, without the banner
-#        ./css --fingerprint [dir]  print the fingerprint of the sources (dir = the app folder, default app/)
+# Usage: scripts/css                      build, with the fingerprint banner (commit the result)
+#        scripts/css --watch              rebuild on change, without the banner
+#        scripts/css --fingerprint [dir]  print the fingerprint of the sources (dir = the app folder, default app/)
 #
 # On a machine with Docker this re-runs itself in the dev image, which has the pinned Tailwind (no Node).
 # TAILWINDCSS=/path/to/tailwindcss uses your own executable instead (Docker is then skipped); its version must match
 # app/styles/tailwind.lock.
 set -eu
 
-repo="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
 
 if command -v sha256sum >/dev/null 2>&1; then sha=sha256sum; else sha="shasum -a 256"; fi
 
@@ -43,9 +43,9 @@ if [ -z "${CHATCMS_IN_DOCKER:-}" ] && [ -z "${TAILWINDCSS:-}" ] && command -v do
     export UID GID
     cd "$repo"
     if [ "${1:-}" = "--watch" ]; then
-        exec docker compose run --rm dev ./css "$@"
+        exec docker compose run --rm dev scripts/css "$@"
     fi
-    exec docker compose run --rm -T dev ./css "$@"
+    exec docker compose run --rm -T dev scripts/css "$@"
 fi
 
 cd "$repo"
@@ -66,7 +66,7 @@ if [ "$found" != "$pinned" ]; then
 fi
 
 if [ "${1:-}" = "--watch" ]; then
-    echo "css: watch output has no fingerprint; run ./css before committing" >&2
+    echo "css: watch output has no fingerprint; run scripts/css before committing" >&2
     exec "$tw" -i "$src" -o "$out" --watch=always
 fi
 
@@ -75,6 +75,6 @@ tmpcss="$(mktemp)"
 tmp="app/templates/.site.css.$$"
 trap 'rm -f "$tmp" "$tmpcss"' EXIT INT TERM
 "$tw" -i "$src" -o "$tmpcss" --minify
-fp="$("$repo/css" --fingerprint)"
+fp="$("$repo/scripts/css" --fingerprint)"
 { printf '/*! chat-cms-styles %s */\n' "$fp"; cat "$tmpcss"; } > "$tmp"
 mv "$tmp" "$out"

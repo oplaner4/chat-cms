@@ -8,7 +8,7 @@ use ChatCms\Paths;
 
 /**
  * Fingerprint of everything the built stylesheet depends on: styles/** and templates/** (dotfiles and
- * templates/site.css, the build output, ignored). ./css writes it as the first line of templates/site.css;
+ * templates/site.css, the build output, ignored). scripts/css writes it as the first line of templates/site.css;
  * the same algorithm is implemented in the css shell script.
  */
 final class StyleFingerprint
