@@ -10,6 +10,7 @@ use ChatCms\Mcp\Auth\TokenValidator;
 use ChatCms\Mcp\Tools\AdminTools;
 use ChatCms\Mcp\Tools\DraftTools;
 use ChatCms\Mcp\Tools\EntryTools;
+use ChatCms\Mcp\Tools\MediaTools;
 use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
 use ChatCms\SystemClock;
@@ -92,6 +93,7 @@ final class McpEndpoint
             ...(new SiteTools($this->app))->definitions(),
             ...(new EntryTools($this->app))->definitions(),
             ...(new DraftTools($this->app))->definitions(),
+            ...(new MediaTools($this->app))->definitions(),
             ...(new ReleaseTools($this->app))->definitions(),
             ...(new AdminTools($this->app))->definitions(),
         ];

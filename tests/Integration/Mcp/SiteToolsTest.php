@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Mcp;
 
 use ChatCms\Mcp\Instructions;
+use ChatCms\Media\MediaLimits;
 use ChatCms\Tests\Support\McpHarness;
 use PHPUnit\Framework\TestCase;
 
@@ -45,9 +46,22 @@ final class SiteToolsTest extends TestCase
         self::assertSame(['id' => 'github:8', 'name' => 'bob', 'role' => 'editor'], $this->h->call('describe_site', [], 'bob')['structured']['you']);
     }
 
+    public function test_describe_site_reports_media_limits(): void
+    {
+        $m = $this->h->call('describe_site', [], 'bob')['structured']['media'];
+        $limits = new MediaLimits($this->h->app->config);
+        self::assertSame($limits->maxBytes(), $m['max_bytes']);
+        self::assertSame($limits->maxPixels(), $m['max_pixels']);
+        self::assertSame(['jpeg', 'png', 'webp', 'gif', 'pdf'], $m['types']);
+        self::assertSame([800, 1600], $m['variant_widths']);
+        self::assertSame($limits->webp(), $m['webp_variants']);
+        self::assertSame($limits->exif(), $m['orientation_checked']);
+        self::assertSame('Uploaded files are reachable by their direct link immediately, before the page using them is published.', $m['public_before_publish']);
+    }
+
     public function test_instructions_cover_the_workflow(): void
     {
-        foreach (['describe_site', 'base_version', 'preview', 'publish', 'rollback', 'delete_entry', 'Conflict'] as $w) {
+        foreach (['describe_site', 'base_version', 'preview', 'publish', 'rollback', 'delete_entry', 'Conflict', 'request_upload', 'check_upload', 'alt text', 'delete_media', 'purge_media'] as $w) {
             self::assertStringContainsString($w, Instructions::TEXT);
         }
         self::assertLessThanOrEqual(1200, strlen(Instructions::TEXT));

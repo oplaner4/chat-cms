@@ -11,6 +11,7 @@ use ChatCms\Error\NotFound;
 use ChatCms\Error\UnknownType;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
+use ChatCms\Media\MediaLimits;
 use ChatCms\Role;
 use ChatCms\Schema\Kind;
 
@@ -68,6 +69,22 @@ final class SiteTools
             'live_release' => $app->manifests->currentId(),
             'code_changed' => $app->releases->codeChanged(),
             'limits' => ['max_patch_ops' => EntryPatcher::MAX_OPS, 'markdown_max_length' => 50000],
+            'media' => $this->media(),
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    private function media(): array
+    {
+        $limits = new MediaLimits($this->app->config);
+        return [
+            'max_bytes' => $limits->maxBytes(),
+            'max_pixels' => $limits->maxPixels(),
+            'types' => MediaTools::TYPES,
+            'variant_widths' => $limits->variantWidths(),
+            'webp_variants' => $limits->webp(),
+            'orientation_checked' => $limits->exif(),
+            'public_before_publish' => 'Uploaded files are reachable by their direct link immediately, before the page using them is published.',
         ];
     }
 

@@ -12,6 +12,8 @@ use ChatCms\Error\DomainError;
 use ChatCms\Error\DraftHasChanges;
 use ChatCms\Error\Forbidden;
 use ChatCms\Error\InvalidId;
+use ChatCms\Error\MediaInUse;
+use ChatCms\Error\MediaRejected;
 use ChatCms\Error\NotRollbackable;
 use ChatCms\Error\RenderFailed;
 use ChatCms\Error\SlugTaken;
@@ -61,6 +63,8 @@ final class ErrorPresenter
             $e instanceof NotRollbackable => ['release' => $e->releaseId, 'status' => $e->status],
             $e instanceof InvalidId => ['kind' => $e->kind, 'value' => $e->value],
             $e instanceof UnknownType => ['type' => $e->type],
+            $e instanceof MediaRejected => ['reason' => $e->reason],
+            $e instanceof MediaInUse => ['media_id' => $e->mediaId, 'used_by' => $e->usedBy],
             default => [],
         };
     }
