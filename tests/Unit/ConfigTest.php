@@ -36,6 +36,38 @@ final class ConfigTest extends TestCase
         self::assertSame([], $c->users);
     }
 
+    public function test_media_defaults_and_validation(): void
+    {
+        $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com']));
+        self::assertSame(['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false], $c->media);
+
+        $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['max_bytes' => 5, 'allow_http_import' => true]]));
+        self::assertSame(5, $c->media['max_bytes']);
+        self::assertTrue($c->media['allow_http_import']);
+        self::assertSame([800, 1600], $c->media['variant_widths']);
+
+        $bad = [
+            'media.variant_widths' => ['variant_widths' => [50]],
+            'media.variant_widths ' => ['variant_widths' => [800, 800]],
+            'media.variant_widths  ' => ['variant_widths' => []],
+            'media.variant_widths   ' => ['variant_widths' => [100, 200, 300, 400, 500]],
+            'media.variant_widths    ' => ['variant_widths' => [4001]],
+            'media.max_bytes' => ['max_bytes' => 0],
+            'media.max_pixels' => ['max_pixels' => -3],
+            'media.allow_http_import' => ['allow_http_import' => 'yes'],
+        ];
+        foreach ($bad as $key => $media) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => $media]));
+                self::fail("Expected SchemaError for $key");
+            } catch (SchemaError $e) {
+                self::assertStringContainsString(trim($key), $e->getMessage());
+            }
+        }
+        $this->expectException(SchemaError::class);
+        Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => 'x']));
+    }
+
     #[DataProvider('badBaseUrls')]
     public function test_rejects_base_url(string $u): void
     {
