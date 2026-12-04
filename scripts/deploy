@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Deploys the committed HEAD of this fork to a host with SSH: builds the release zip (scripts/release), shows what
+# will change, asks, syncs app/ and the web root with rsync, re-renders the live release and verifies the site.
+# Used as it is by .github/workflows/deploy.yml (with --yes). Guide: docs/operating.md, "Deploy from a fork".
+#
+# Usage: scripts/deploy [--dry-run] [--yes]
+#   --dry-run  stop after showing what would change (nothing on the server changes)
+#   --yes      deploy without asking (required without a terminal, e.g. in CI)
+#
+# Settings (environment variables, or KEY=value lines in deploy.env at the repository root; the environment wins):
+#   DEPLOY_TARGET  user@host (required)          DEPLOY_PORT  SSH port (default: ssh's)
+#   DEPLOY_APP     app/ on the server (app)      DEPLOY_PUBLIC  the web root on the server (public_html)
+#   DEPLOY_DATA    data/ when not next to app/   DEPLOY_PHP   PHP 8.3+ command on the server (php)
+#   DEPLOY_URL     https:// base URL; when set, the deploy checks that it answers 200
+# Server paths are relative to the SSH home folder, or absolute.
+#
+# Never touched on the server: app/config.php, data/, the web root's releases/ and media/ (the web root is synced
+# without --delete; app/ with --delete, except config.php).
+#
+# Internal overrides for tests/Integration/Tools/DeployScriptTest.php: DEPLOY_SSH (the ssh command, default ssh),
+# DEPLOY_SOURCE (a prepared folder to deploy instead of building the zip), DEPLOY_ENV_FILE (instead of deploy.env).
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+
+fail() { echo "deploy: $1" >&2; exit "${2:-1}"; }
+usage_fail() { fail "$1" 2; }
+warn() { echo "deploy: warning: $1" >&2; }
+
+dry_run=false
+yes=false
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) dry_run=true ;;
+        --yes) yes=true ;;
+        *) usage_fail "unknown option $arg (usage: scripts/deploy [--dry-run] [--yes])" ;;
+    esac
+done
+
+# --- Settings ---------------------------------------------------------------------------------------------------
+
+SETTINGS=(DEPLOY_TARGET DEPLOY_PORT DEPLOY_APP DEPLOY_PUBLIC DEPLOY_DATA DEPLOY_PHP DEPLOY_URL)
+
+# KEY=value lines (optionally quoted); never sourced. A variable already in the environment wins.
+read_env_file() {
+    local file="$1" line key value n=0
+    [ -f "$file" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+        [[ "$line" =~ ^(DEPLOY_[A-Z]+)=(.*)$ ]] || usage_fail "$file:$n: expected KEY=value"
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        [[ " ${SETTINGS[*]} " == *" $key "* ]] || usage_fail "$file:$n: unknown setting $key"
+        if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then
+            value="${BASH_REMATCH[1]}"
+        fi
+        [ -n "${!key+x}" ] || export "$key=$value"
+    done < "$file"
+}
+
+# A server path: not empty, no control characters, no leading -, no .. segment; trailing slashes dropped.
+check_path() {
+    local name="$1" value="$2"
+    [ -n "$value" ] || usage_fail "$name is empty"
+    [[ "$value" =~ [[:cntrl:]] ]] && usage_fail "$name contains a control character"
+    [[ "$value" == -* ]] && usage_fail "$name must not start with -"
+    [[ "/$value/" == */../* ]] && usage_fail "$name must not contain .."
+    return 0
+}
+
+load_settings() {
+    read_env_file "${DEPLOY_ENV_FILE:-$repo/deploy.env}"
+    DEPLOY_TARGET="${DEPLOY_TARGET:-}"
+    DEPLOY_PORT="${DEPLOY_PORT:-}"
+    DEPLOY_APP="${DEPLOY_APP:-app}"
+    DEPLOY_PUBLIC="${DEPLOY_PUBLIC:-public_html}"
+    DEPLOY_DATA="${DEPLOY_DATA:-}"
+    DEPLOY_PHP="${DEPLOY_PHP:-php}"
+    DEPLOY_URL="${DEPLOY_URL:-}"
+    DEPLOY_SSH="${DEPLOY_SSH:-ssh}"
+
+    [ -n "$DEPLOY_TARGET" ] || usage_fail "DEPLOY_TARGET is not set: user@host of the server (deploy.env or the environment)"
+    [[ "$DEPLOY_TARGET" =~ ^([A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+$ && "$DEPLOY_TARGET" != -* ]] ||
+        usage_fail "DEPLOY_TARGET must be user@host or host (got: $DEPLOY_TARGET)"
+    [ -z "$DEPLOY_PORT" ] || [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] || usage_fail "DEPLOY_PORT must be a number"
+    [[ "$DEPLOY_PHP" =~ ^[A-Za-z0-9._/=\ -]+$ && "$DEPLOY_PHP" != -* ]] ||
+        usage_fail "DEPLOY_PHP must be a command such as php or /usr/bin/php8.3"
+    [ -z "$DEPLOY_URL" ] || [[ "$DEPLOY_URL" =~ ^https://[^[:space:][:cntrl:]]+$ ]] ||
+        usage_fail "DEPLOY_URL must start with https://"
+    DEPLOY_URL="${DEPLOY_URL%/}"
+
+    check_path DEPLOY_APP "$DEPLOY_APP"
+    check_path DEPLOY_PUBLIC "$DEPLOY_PUBLIC"
+    [ -z "$DEPLOY_DATA" ] || check_path DEPLOY_DATA "$DEPLOY_DATA"
+    while [[ "$DEPLOY_APP" == */ && "$DEPLOY_APP" != / ]]; do DEPLOY_APP="${DEPLOY_APP%/}"; done
+    while [[ "$DEPLOY_PUBLIC" == */ && "$DEPLOY_PUBLIC" != / ]]; do DEPLOY_PUBLIC="${DEPLOY_PUBLIC%/}"; done
+    DEPLOY_DATA="${DEPLOY_DATA%/}"
+
+    # app/ is synced with --delete: the web root must never be app/ itself or inside it.
+    [ "$DEPLOY_APP" != "$DEPLOY_PUBLIC" ] || usage_fail "DEPLOY_APP and DEPLOY_PUBLIC are the same folder"
+    [[ "$DEPLOY_PUBLIC/" == "$DEPLOY_APP/"* ]] && usage_fail "DEPLOY_PUBLIC must not be inside DEPLOY_APP"
+    # app/ inside the web root: the web root's sync leaves that folder alone.
+    app_in_public=
+    if [[ "$DEPLOY_APP" == "$DEPLOY_PUBLIC/"* ]]; then
+        app_in_public="${DEPLOY_APP#"$DEPLOY_PUBLIC/"}"
+    fi
+}
+
+# --- The server ----------------------------------------------------------------------------------------------------
+
+ssh_opts=()
+setup_ssh() {
+    [ -z "$DEPLOY_PORT" ] || ssh_opts+=(-p "$DEPLOY_PORT")
+    # No password prompts where nobody can answer them.
+    [ -t 0 ] || ssh_opts+=(-o BatchMode=yes)
+}
+
+# Runs one command string on the server.
+remote() {
+    "$DEPLOY_SSH" "${ssh_opts[@]}" "$DEPLOY_TARGET" "$1"
+}
+
+# The command string for `cms <args>` on the server, with the web root (and data/) of the settings, so the CLI writes
+# where the sync did whatever the folders are called.
+cms_cmd() {
+    local env
+    env="CHATCMS_PUBLIC=\"\$(cd -- $(printf %q "$DEPLOY_PUBLIC") && pwd)\""
+    if [ -n "$DEPLOY_DATA" ]; then
+        env="$env CHATCMS_DATA=\"\$(cd -- $(printf %q "$DEPLOY_DATA") && pwd)\""
+    fi
+    echo "cd ~ && $env $DEPLOY_PHP $(printf %q "$DEPLOY_APP/bin/cms") $*"
+}
+
+# rsync of app/: --delete, except config.php.
+rsync_app() {
+    rsync -rlt -z -s -e "$DEPLOY_SSH ${ssh_opts[*]}" --delete --exclude /config.php "$@" \
+        "$src/app/" "$DEPLOY_TARGET:$DEPLOY_APP/"
+}
+
+# rsync of the web root: never --delete (releases/ and media/ exist only on the server).
+rsync_public() {
+    local exclude=()
+    [ -z "$app_in_public" ] || exclude=(--exclude "/$app_in_public/")
+    rsync -rlt -z -s -e "$DEPLOY_SSH ${ssh_opts[*]}" "${exclude[@]}" "$@" \
+        "$src/public_html/" "$DEPLOY_TARGET:$DEPLOY_PUBLIC/"
+}
+
+check_server_php() {
+    remote "$DEPLOY_PHP -r 'exit(PHP_VERSION_ID >= 80300 ? 0 : 1);'" ||
+        fail "the server's PHP ($DEPLOY_PHP) is missing or older than 8.3, or the server can't be reached: set DEPLOY_PHP to the PHP 8.3+ command on the host"
+}
+
+# --- The source ----------------------------------------------------------------------------------------------------
+
+src=
+build_dir=
+cleanup() { [ -z "$build_dir" ] || rm -rf "$build_dir"; }
+trap cleanup EXIT
+
+prepare_source() {
+    if [ -n "${DEPLOY_SOURCE:-}" ]; then
+        src="$DEPLOY_SOURCE"
+        return
+    fi
+    local version zip
+    version="deploy-$(git -C "$repo" rev-parse --short HEAD)"
+    zip="$repo/dist/chat-cms-$version.zip"
+    "$repo/scripts/release" "$version"
+    build_dir="$repo/dist/.deploy"
+    rm -rf "$build_dir"
+    mkdir -p "$build_dir"
+    unzip -q "$zip" -d "$build_dir"
+    rm -f "$zip"
+    src="$build_dir"
+}
+
+# --- Preview ---------------------------------------------------------------------------------------------------------
+
+# Prints one titled list of rsync --itemize-changes lines (the file names only).
+print_list() {
+    local title="$1" lines="$2"
+    local count=0
+    [ -z "$lines" ] || count=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
+    echo "$title ($count):"
+    [ -z "$lines" ] || printf '%s\n' "$lines" | sed -E 's/^[^ ]+ +/  /'
+}
+
+preview() {
+    local app_out public_out
+    app_out="$(rsync_app --dry-run --itemize-changes)"
+    public_out="$(rsync_public --dry-run --itemize-changes)"
+    print_list "Will change in $DEPLOY_APP/" "$(printf '%s\n' "$app_out" | grep -E '^[<>ch]' || true)"
+    print_list "Will be deleted from $DEPLOY_APP/" "$(printf '%s\n' "$app_out" | grep -E '^\*deleting' || true)"
+    print_list "Will change in $DEPLOY_PUBLIC/" "$(printf '%s\n' "$public_out" | grep -E '^[<>ch]' || true)"
+}
+
+# --- Main ----------------------------------------------------------------------------------------------------------
+
+load_settings
+command -v rsync > /dev/null || fail "rsync is not installed on this machine"
+[ "$DEPLOY_SSH" != ssh ] || command -v ssh > /dev/null || fail "ssh is not installed on this machine"
+if [ -n "$(git -C "$repo" status --porcelain 2> /dev/null || true)" ]; then
+    warn "uncommitted changes are not deployed: the deploy builds the committed HEAD"
+fi
+setup_ssh
+check_server_php
+prepare_source
+echo "Deploying to $DEPLOY_TARGET: $DEPLOY_APP/ and $DEPLOY_PUBLIC/"
+preview
+if $dry_run; then
+    echo "Dry run: nothing was changed."
+    exit 0
+fi
+fail "not implemented yet"

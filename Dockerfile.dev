@@ -1,6 +1,6 @@
 FROM php:8.3-cli
 ARG TARGETARCH
-RUN apt-get update && apt-get install -y --no-install-recommends git unzip curl ca-certificates libzip-dev libpng-dev libjpeg-dev libwebp-dev \
+RUN apt-get update && apt-get install -y --no-install-recommends git unzip curl rsync ca-certificates libzip-dev libpng-dev libjpeg-dev libwebp-dev \
     && rm -rf /var/lib/apt/lists/*
 RUN docker-php-ext-configure gd --with-jpeg --with-webp \
     && docker-php-ext-install gd zip exif

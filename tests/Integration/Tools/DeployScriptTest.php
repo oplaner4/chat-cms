@@ -1,0 +1,211 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Tools;
+
+use ChatCms\Fs;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Runs scripts/deploy against a fake server: a temporary HOME holding an installed site, reached through
+ * tests/Support/fake-ssh (DEPLOY_SSH), so the real rsync and the real `cms` commands run. DEPLOY_SOURCE hands the
+ * script a prepared folder instead of building the release zip.
+ */
+final class DeployScriptTest extends TestCase
+{
+    private const string REPO = __DIR__ . '/../../..';
+
+    private string $root;
+    private string $home;
+    private string $source;
+    /** Paths of this layout, relative to HOME. */
+    private string $app;
+    private string $public;
+
+    protected function setUp(): void
+    {
+        if (trim((string) shell_exec('command -v rsync')) === '') {
+            self::markTestSkipped('rsync is not installed (docker compose build dev)');
+        }
+        $this->root = sys_get_temp_dir() . '/chatcms-deploy-' . bin2hex(random_bytes(6));
+        $this->home = "$this->root/home";
+        $this->source = "$this->root/source";
+        mkdir($this->home, 0777, true);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->root)) {
+            Fs::removeTree($this->root);
+        }
+    }
+
+    public function test_missing_target_is_refused_before_anything(): void
+    {
+        $this->server();
+        $before = $this->snapshot();
+        [$code, , $err] = $this->deploy(['DEPLOY_TARGET' => null], '--dry-run');
+        self::assertSame(2, $code, $err);
+        self::assertStringContainsString('DEPLOY_TARGET', $err);
+        self::assertSame($before, $this->snapshot());
+    }
+
+    /** @return array<string, array{array<string, string>}> */
+    public static function unsafeSettings(): array
+    {
+        return [
+            'target as an ssh option' => [['DEPLOY_TARGET' => '-oProxyCommand=x']],
+            'target with a space' => [['DEPLOY_TARGET' => 'user@host x']],
+            'app path with ..' => [['DEPLOY_APP' => '../app']],
+            'web root equal to app' => [['DEPLOY_PUBLIC' => 'app']],
+            'web root inside app' => [['DEPLOY_PUBLIC' => 'app/public']],
+            'plain http url' => [['DEPLOY_URL' => 'http://example.com']],
+            'newline in a path' => [['DEPLOY_APP' => "a\nb"]],
+            'port not a number' => [['DEPLOY_PORT' => '22; rm -rf ~']],
+        ];
+    }
+
+    /** @param array<string, string> $env */
+    #[DataProvider('unsafeSettings')]
+    public function test_unsafe_settings_are_refused(array $env): void
+    {
+        $this->server();
+        $before = $this->snapshot();
+        [$code, , $err] = $this->deploy($env, '--yes');
+        self::assertSame(2, $code, $err);
+        self::assertSame($before, $this->snapshot());
+    }
+
+    public function test_old_server_php_is_refused_before_the_build(): void
+    {
+        $this->server();
+        [$code, , $err] = $this->deploy(['DEPLOY_PHP' => '/bin/false'], '--dry-run');
+        self::assertSame(1, $code, $err);
+        self::assertStringContainsString('DEPLOY_PHP', $err);
+    }
+
+    public function test_dry_run_lists_changes_and_deletions_and_changes_nothing(): void
+    {
+        $this->server();
+        $before = $this->snapshot();
+        [$code, $out, $err] = $this->deploy([], '--dry-run');
+        self::assertSame(0, $code, $err);
+        self::assertMatchesRegularExpression('/Will be deleted from app\/ \(1\):\n.*src\/Obsolete\.php/', $out);
+        self::assertStringContainsString('src/NewThing.php', $out);
+        self::assertStringContainsString('index.php', $out);
+        self::assertSame($before, $this->snapshot());
+    }
+
+    public function test_settings_come_from_deploy_env_and_environment_wins(): void
+    {
+        $this->server();
+        $file = "$this->root/deploy.env";
+        file_put_contents($file, "# comment\nDEPLOY_TARGET=test@server\nDEPLOY_APP=wrong\n");
+        [$code, $out, $err] = $this->deploy(['DEPLOY_TARGET' => null, 'DEPLOY_APP' => 'app', 'DEPLOY_ENV_FILE' => $file], '--dry-run');
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('src/Obsolete.php', $out);
+    }
+
+    /**
+     * Builds the fake server under HOME (an installed site) and the source folder to deploy.
+     * Layouts: next-to (~/app, ~/public_html), inside (~/public_html/app), www (~/app, ~/www), spaces (~/my site/…).
+     */
+    private function server(string $layout = 'next-to', bool $install = true): void
+    {
+        [$this->app, $this->public] = match ($layout) {
+            'next-to' => ['app', 'public_html'],
+            'inside' => ['public_html/app', 'public_html'],
+            'www' => ['app', 'www'],
+            'spaces' => ['my site/app', 'my site/public_html'],
+        };
+        $app = "$this->home/$this->app";
+        $public = "$this->home/$this->public";
+        $this->copyApp($app);
+        file_put_contents("$app/config.php", "<?php return ['base_url' => 'http://localhost:8080'];\n");
+        $this->copyPublic($public);
+        if ($install) {
+            $out = [];
+            exec('CHATCMS_PUBLIC=' . escapeshellarg($public) . ' php ' . escapeshellarg("$app/bin/cms") . ' init 2>&1', $out, $code);
+            self::assertSame(0, $code, implode("\n", $out));
+            file_put_contents("$public/media/m_000000000001.jpg", 'uploaded');
+        }
+        file_put_contents("$app/src/Obsolete.php", "<?php // dropped by the new version\n");
+
+        $this->copyApp("$this->source/app");
+        file_put_contents("$this->source/app/src/NewThing.php", "<?php // new in this version\n");
+        $this->copyPublic("$this->source/public_html");
+        file_put_contents("$this->source/public_html/index.php", "\n// v2\n", FILE_APPEND);
+    }
+
+    private function copyApp(string $to): void
+    {
+        $repo = realpath(self::REPO . '/app');
+        mkdir($to, 0777, true);
+        foreach (['bin', 'src', 'templates', 'templates-system', 'styles'] as $dir) {
+            exec('cp -R ' . escapeshellarg("$repo/$dir") . ' ' . escapeshellarg("$to/$dir"), $o, $code);
+            self::assertSame(0, $code);
+        }
+        copy("$repo/schema.php", "$to/schema.php");
+        copy("$repo/.htaccess", "$to/.htaccess");
+        symlink("$repo/vendor", "$to/vendor");
+    }
+
+    private function copyPublic(string $to): void
+    {
+        $repo = realpath(self::REPO . '/public_html');
+        mkdir("$to/media", 0777, true);
+        copy("$repo/index.php", "$to/index.php");
+        copy("$repo/.htaccess", "$to/.htaccess");
+        copy("$repo/media/.htaccess", "$to/media/.htaccess");
+    }
+
+    /**
+     * Runs scripts/deploy with the fake ssh and the prepared source; stdin is a pipe, never a terminal.
+     * A null value removes the variable.
+     *
+     * @param array<string, string|null> $env
+     * @return array{int, string, string}
+     */
+    private function deploy(array $env, string ...$args): array
+    {
+        $vars = array_merge([
+            'PATH' => (string) getenv('PATH'),
+            'HOME' => $this->home,
+            'DEPLOY_SSH' => realpath(self::REPO . '/tests/Support/fake-ssh'),
+            'DEPLOY_SOURCE' => $this->source,
+            'DEPLOY_ENV_FILE' => "$this->root/none.env",
+            'DEPLOY_TARGET' => 'test@server',
+            'DEPLOY_APP' => $this->app,
+            'DEPLOY_PUBLIC' => $this->public,
+        ], $env);
+        $vars = array_filter($vars, static fn (?string $v): bool => $v !== null);
+        $cmd = array_merge([realpath(self::REPO . '/scripts/deploy') ?: self::REPO . '/scripts/deploy'], $args);
+        $p = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->root, $vars);
+        self::assertIsResource($p);
+        fclose($pipes[0]);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return [proc_close($p), $out, $err];
+    }
+
+    /** @return array<string, string> every file under HOME (symlinks not followed) => its hash */
+    private function snapshot(): array
+    {
+        $files = [];
+        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->home, \FilesystemIterator::SKIP_DOTS));
+        foreach ($it as $f) {
+            /** @var \SplFileInfo $f */
+            $path = $f->getPathname();
+            if (str_contains($path, '/vendor/')) {
+                continue;
+            }
+            $files[substr($path, strlen($this->home) + 1)] = $f->isLink() ? 'link:' . readlink($path) : (string) hash_file('sha256', $path);
+        }
+        ksort($files);
+        return $files;
+    }
+}

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stands in for ssh in DeployScriptTest (DEPLOY_SSH): skips ssh's options and the host, then runs the remote command
+# on this machine, in the caller's HOME (the test's fake server). rsync's -e calls it the same way.
+set -eu
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -p | -o | -l | -i | -F | -e) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+[ $# -gt 0 ] || { echo "fake-ssh: no host" >&2; exit 255; }
+shift # the host
+[ $# -gt 0 ] || { echo "fake-ssh: no command" >&2; exit 255; }
+cd "$HOME"
+exec sh -c "$*"

@@ -191,8 +191,8 @@ image gains, or they skip without it):
 - not installed → no render, install hint;
 - the remote commands are quoted (a path with a space works).
 
-The build step (`scripts/release`) may be replaced in the tests by a prepared zip through another internal
-override (`DEPLOY_ZIP`), so the tests don't build Docker images.
+The build step (`scripts/release` and the unzip) may be replaced in the tests by a prepared folder through another internal
+override (`DEPLOY_SOURCE`), so the tests don't build Docker images.
 
 ## 6. Calls made while writing (not discussed with the user)
 
@@ -201,7 +201,7 @@ override (`DEPLOY_ZIP`), so the tests don't build Docker images.
   answer 200 (5.2, step 7).
 - `deploy.env` at the repository root, gitignored; settings already in the environment win.
 - The build version is `deploy-<short sha>`.
-- The tests use internal overrides (`DEPLOY_SSH`, `DEPLOY_ZIP`) and rsync in the dev image.
+- The tests use internal overrides (`DEPLOY_SSH`, `DEPLOY_SOURCE`, `DEPLOY_ENV_FILE`) and rsync in the dev image.
 
 ## 7. Left to the builder
 
