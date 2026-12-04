@@ -1,5 +1,12 @@
 {
   "skills": {
+    "php-best-practices": {
+      "commit": "dfb77aa27984f3249bfa1b34dc52e80cfc048470",
+      "computedHash": "a6c717a26cca656030626a0cd3249999653f24c88af0c6e091cbe2c5fcbf6d40",
+      "skillPath": "skills/php-best-practices/SKILL.md",
+      "source": "AsyrafHussin/agent-skills",
+      "sourceType": "github"
+    },
     "tailwind-design-system": {
       "commit": "e66c24f24d475dff3d34cc3042038b4003ced44e",
       "computedHash": "c807f0c9619e8c389879f55846c2e395956f1073ab6d01a93fbb30b340015ab1",
