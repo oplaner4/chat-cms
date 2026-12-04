@@ -82,12 +82,52 @@ How to upgrade depends on how you got the site.
   `public_html/media/.htaccess`). First keep a copy of `app/config.php`, `app/schema.php`, `app/templates/` and
   `app/styles/` if you customized them, and put them back afterwards. Then run `rerender` once.
 - **Fork:** merge upstream into your fork, then rebuild the zip or upload the changed files. Then run `rerender` once.
+- **With SSH:** see [Upgrade with rsync](#upgrade-with-rsync) below. It removes files the new version no longer has,
+  which an FTP upload can't do.
 
 Releases rendered by older code keep broken redirects on Apache until they are re-rendered, and `site_health`'s
 `live_page` check fails until then, because only the re-rendered release carries the Content-Security-Policy. The
 first static page requested after the new `public_html/.htaccess` is uploaded may answer 404 once: that request
 writes the `releases/.live` marker the new rules look for, and the next one is served. The `releases/.htaccess`
 pointer (used on hosts without symlinks) is brought up to date by the next request to PHP.
+
+### Upgrade with rsync
+
+With SSH access to the host, `rsync` makes the upgrade tidier than FTP:
+
+- **Removed files go away.** FTP overwrites but never deletes, so files a new version dropped (old classes in
+  `app/vendor/`, for example) stay on the server. `--delete` removes them from `app/`.
+- **A shorter half-updated window.** `--delay-updates` puts every changed file in place at the end of the
+  transfer, instead of one by one while the upload runs. It is not a true atomic switch, but the site runs a mix of
+  old and new files for a moment instead of for the whole upload.
+
+Start from a folder that holds exactly what the site should run: the unzipped new release with your customized
+`app/schema.php`, `app/templates/` and `app/styles/` copied in (fork: the zip from `scripts/release`, unzipped).
+`--delete` makes the server's `app/` match that folder, so a customization that is only on the server is lost.
+`app/config.php` is excluded: it stays as it is on the server.
+
+Run from that folder (`user@host` and the paths are your account's; the paths here are relative to the SSH home
+folder, the layout from [Getting started](getting-started.md#deploy-on-ftp-only-hosting)):
+
+```sh
+# 1. Preview: lists what would change and what would be deleted, changes nothing.
+rsync -rlt --delete --exclude /config.php --dry-run --itemize-changes ./app/ user@host:app/
+
+# 2. Upgrade app/ (with --delete) and the web root files (never with --delete).
+rsync -rlt --delete --delay-updates --exclude /config.php ./app/ user@host:app/
+rsync -rlt --delay-updates ./public_html/ user@host:public_html/
+
+# 3. Re-render the live release with the new code.
+ssh user@host 'php app/bin/cms render'
+```
+
+- **Never use `--delete` on `public_html/`.** It holds `releases/` (the live site) and `media/` (every upload),
+  which exist only on the server: deleting them takes the site and its images down. `data/` is never synced.
+- **`app/` inside the web root** (hosts without a folder above it): sync `./app/` to `user@host:public_html/app/`
+  as above, add `--exclude /app/` to the `public_html/` command, and run `php public_html/app/bin/cms render`.
+- **`-rlt`, not `-a`:** it copies the files and their times but not your computer's permissions or owner, so the
+  files get the host's defaults, which its PHP can read.
+- Trailing slashes matter: `./app/` → `user@host:app/` syncs the folder's contents into `app/`.
 
 ### Releases folder
 
