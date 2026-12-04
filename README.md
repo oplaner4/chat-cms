@@ -87,13 +87,16 @@ The type is decided from the file's content, never its name; SVG and every other
 - **Alt text.** Every image needs alt text (1–500 characters) describing it; captions are optional (≤ 1000).
 - **Processing.** Images are re-encoded (metadata dropped) and get smaller variants (`variant_widths`, default
   800 and 1600 px, as WebP when PHP's GD supports it) for `srcset`. Animated GIFs and PDFs are stored as they are;
-  PDFs are served as downloads. The same file uploaded twice is stored once.
+  PDFs are served as downloads. Animated WebP is not accepted (upload a GIF or a still image). The same file uploaded
+  twice is stored once.
 
 **Limits.** `'media' => ['max_bytes' => …, 'max_pixels' => …]` in `app/config.php` (defaults 10 MB and 25 megapixels;
 see `app/config.example.php`). PHP caps them further: the size limit is the smallest of `max_bytes`, `post_max_size`
-and `upload_max_filesize` from `php.ini`, and the pixel limit is lowered to fit `memory_limit` (about 10 bytes
-per pixel above 48 MB). PHP's defaults (`upload_max_filesize = 2M`) are often lower than you want: raise both
-`php.ini` values to allow larger files. `describe_site` reports the limits in effect.
+and `upload_max_filesize` from `php.ini`, and the pixel limit is lowered to fit `memory_limit` (12 bytes per pixel
+above 48 MB). With PHP's default `memory_limit = 128M` that is about 7 megapixels, so a 12-megapixel phone photo is
+refused; **use `memory_limit = 256M` or more** (256M allows about 18 megapixels, 384M the full 25). PHP's defaults
+(`upload_max_filesize = 2M`) are often lower than you want: raise both `php.ini` values to allow larger files.
+`describe_site` reports the limits in effect.
 
 **Public before publish.** Uploaded files are reachable by their direct link (`{base_url}/media/…`) immediately,
 before the page using them is published. Do not upload anything that must stay secret until launch.

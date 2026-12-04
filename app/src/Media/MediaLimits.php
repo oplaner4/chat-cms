@@ -8,6 +8,16 @@ use ChatCms\Config;
 
 final class MediaLimits
 {
+    /** Memory kept free for the request itself and the received bytes (up to max_bytes, plus copies). */
+    public const MEMORY_HEADROOM = 48 * 1048576;
+
+    /**
+     * Bytes of memory_limit budgeted per pixel. MediaProcessor peaks at up to 8.7 bytes per pixel
+     * (two full-size bitmaps while decoding a PNG or WebP, or while rotating a JPEG; measured by
+     * MediaProcessorTest at 256M); 12 leaves a margin of about 38 %.
+     */
+    public const BYTES_PER_PIXEL = 12;
+
     private \Closure $ini;
     private \Closure $caps;
 
@@ -41,7 +51,7 @@ final class MediaLimits
         $max = $this->config->media['max_pixels'];
         $mem = self::iniBytes(($this->ini)('memory_limit'));
         if ($mem > 0) {
-            $max = min($max, max(0, intdiv($mem - 48 * 1048576, 10)));
+            $max = min($max, max(0, intdiv($mem - self::MEMORY_HEADROOM, self::BYTES_PER_PIXEL)));
         }
         return $max;
     }

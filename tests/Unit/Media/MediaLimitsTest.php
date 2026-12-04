@@ -39,7 +39,10 @@ final class MediaLimitsTest extends TestCase
 
     public function test_max_pixels_follows_memory_limit(): void
     {
-        self::assertSame(8388608, $this->limits(['memory_limit' => '128M'])->maxPixels());
+        // ⌊(memory_limit − 48 MiB) / 12⌋: processing peaks at up to 8.7 bytes per pixel
+        self::assertSame(6_990_506, $this->limits(['memory_limit' => '128M'])->maxPixels());
+        self::assertSame(18_175_317, $this->limits(['memory_limit' => '256M'])->maxPixels());
+        self::assertSame(0, $this->limits(['memory_limit' => '48M'])->maxPixels());
         self::assertSame(25_000_000, $this->limits(['memory_limit' => '1G'])->maxPixels());
         self::assertSame(25_000_000, $this->limits(['memory_limit' => '-1'])->maxPixels());
     }

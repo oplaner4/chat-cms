@@ -120,6 +120,36 @@ final class MediaProcessorTest extends TestCase
         self::assertGreaterThan($r, $b, 'bottom is blue');
     }
 
+    /** @return array<string, array{int, string}> orientation => where the red (left) half of the fixture ends up */
+    public static function orientations(): array
+    {
+        return [
+            'mirror horizontal' => [2, 'right'],
+            'rotate 180' => [3, 'right'],
+            'mirror vertical' => [4, 'left'],
+            'transpose' => [5, 'top'],
+            'rotate 90 cw' => [6, 'top'],
+            'transverse' => [7, 'bottom'],
+            'rotate 90 ccw' => [8, 'bottom'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('orientations')]
+    public function test_every_exif_orientation_is_applied(int $orientation, string $red): void
+    {
+        if (!function_exists('exif_read_data')) {
+            self::markTestSkipped('exif extension not loaded');
+        }
+        $p = $this->proc()->process(ImageFixtures::jpegWithOrientation(40, 20, $orientation), $this->dir);
+        $quarterTurn = $orientation >= 5;
+        self::assertSame($quarterTurn ? [20, 40] : [40, 20], [$p->width, $p->height]);
+        $im = imagecreatefromjpeg("$this->dir/original.jpg");
+        [$w, $h] = [imagesx($im), imagesy($im)];
+        $at = ['left' => [5, intdiv($h, 2)], 'right' => [$w - 5, intdiv($h, 2)], 'top' => [intdiv($w, 2), 5], 'bottom' => [intdiv($w, 2), $h - 5]];
+        [$r, , $b] = self::rgba($im, ...$at[$red]);
+        self::assertGreaterThan($b, $r, "red is $red");
+    }
+
     public function test_without_exif_it_warns(): void
     {
         $p = $this->proc(exif: false)->process(ImageFixtures::jpegWithOrientation(40, 20, 6), $this->dir);
@@ -190,6 +220,39 @@ final class MediaProcessorTest extends TestCase
         self::assertStringNotContainsString('smaller image', $e->getMessage());
     }
 
+    /** @return array<string, array{string}> */
+    public static function nearLimitImages(): array
+    {
+        return ['png with alpha' => ['png_alpha'], 'exif-rotated jpeg' => ['jpeg_rotated'], 'webp' => ['webp']];
+    }
+
+    /**
+     * The real memory_limit, in a child process: the largest image the pixel budget allows at
+     * 256M must be processed without exhausting memory.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('nearLimitImages')]
+    public function test_largest_allowed_image_fits_in_memory_at_256m(string $kind): void
+    {
+        if ($kind === 'jpeg_rotated' && !function_exists('exif_read_data')) {
+            self::markTestSkipped('exif extension not loaded');
+        }
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'memory_limit=256M', __DIR__ . '/../../Support/process_image.php', $kind, $this->dir],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        $code = proc_close($proc);
+        self::assertSame(0, $code, "child failed: $out $err");
+        $r = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(intdiv(256 * 1048576 - 48 * 1048576, 12), $r['max_pixels']);
+        self::assertSame(18_175_317, $r['max_pixels']);
+        self::assertGreaterThan(0.999 * $r['max_pixels'], $r['pixels'], 'the image is at the limit');
+        self::assertSame([800, 1600], array_keys($r['variants']));
+        self::assertLessThan(256 * 1048576, $r['peak']);
+    }
+
     public function test_byte_limit_and_empty(): void
     {
         $proc = $this->proc(['max_bytes' => 1000]);
@@ -206,6 +269,15 @@ final class MediaProcessorTest extends TestCase
         self::assertSame($b, file_get_contents("$this->dir/original.gif"));
         self::assertSame(['image/gif', 'gif', 2000, 30, []], [$p->mime, $p->ext, $p->width, $p->height, $p->variants]);
         self::assertSame(strlen($b), $p->bytes);
+    }
+
+    public function test_animated_webp_is_rejected(): void
+    {
+        $b = ImageFixtures::animatedWebp(40, 20);
+        self::assertSame('image/webp', (new \finfo(FILEINFO_MIME_TYPE))->buffer($b), 'fixture is detected as WebP');
+        $e = $this->reason($this->proc(), $b);
+        self::assertSame('unsupported_type', $e->reason);
+        self::assertSame('Animated WebP is not supported; upload a GIF or a still image.', $e->getMessage());
     }
 
     public function test_animated_gif_with_broken_first_frame_is_corrupt(): void
@@ -232,10 +304,13 @@ final class MediaProcessorTest extends TestCase
 
     public function test_static_gif_is_reencoded(): void
     {
-        $b = ImageFixtures::gif(1000, 20);
+        // a comment extension carrying a payload, inserted before the trailer: re-encoding drops it
+        $gif = ImageFixtures::gif(1000, 20);
+        $b = substr($gif, 0, -1) . "\x21\xFE\x10<?php echo 1; ?>\x00\x3B";
         $p = $this->proc()->process($b, $this->dir);
         $out = (string) file_get_contents("$this->dir/original.gif");
         self::assertNotSame($b, $out);
+        self::assertStringNotContainsString('<?php', $out);
         self::assertSame([1000, 20, IMAGETYPE_GIF], array_slice(getimagesizefromstring($out), 0, 3));
         self::assertSame([800 => 'w800.webp'], $p->variants);
     }

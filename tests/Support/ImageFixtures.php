@@ -43,6 +43,21 @@ final class ImageFixtures
         return 'RIFF' . pack('V', strlen($body)) . $body;
     }
 
+    /** Animated (VP8X + ANIM + ANMF) WebP whose frames are GD's simple WebP image data. */
+    public static function animatedWebp(int $w, int $h, int $frames = 2): string
+    {
+        $frame = substr(self::webp($w, $h), 12);                     // the VP8 chunk, as GD wrote it
+        $u24 = static fn (int $n): string => substr(pack('V', $n), 0, 3);
+        $chunks = 'VP8X' . pack('V', 10) . "\x02\x00\x00\x00" . $u24($w - 1) . $u24($h - 1)  // flags: animation
+            . 'ANIM' . pack('V', 6) . "\x00\x00\x00\x00" . pack('v', 0);                  // background, loop forever
+        for ($i = 0; $i < $frames; $i++) {
+            $anmf = $u24(0) . $u24(0) . $u24($w - 1) . $u24($h - 1) . $u24(100) . "\x00" . $frame;
+            $chunks .= 'ANMF' . pack('V', strlen($anmf)) . $anmf . (strlen($anmf) % 2 ? "\x00" : '');
+        }
+        $body = 'WEBP' . $chunks;
+        return 'RIFF' . pack('V', strlen($body)) . $body;
+    }
+
     public static function gif(int $w, int $h): string
     {
         return self::capture(static fn ($s) => imagegif(self::canvas($w, $h), $s));
