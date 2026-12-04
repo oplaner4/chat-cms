@@ -31,13 +31,13 @@ use Psr\Http\Message\ServerRequestInterface;
 final class BrowserSignInController
 {
     /** The client name of a browser sign-in's actor (audit rows carry client_id null). */
-    public const CLIENT = 'browser';
+    public const string CLIENT = 'browser';
 
-    private const RATE_LIMIT = 60;
-    private const RATE_WINDOW = 600;
-    private const MAX_RETURN = 2000;
-    private const DEFAULT_RETURN = '/signin';
-    private const EXPIRED = 'This sign-in has expired or was started in another browser. Start again.';
+    private const int RATE_LIMIT = 60;
+    private const int RATE_WINDOW = 600;
+    private const int MAX_RETURN = 2000;
+    private const string DEFAULT_RETURN = '/signin';
+    private const string EXPIRED = 'This sign-in has expired or was started in another browser. Start again.';
 
     private readonly Psr17Factory $http;
     private readonly ActorResolver $resolver;

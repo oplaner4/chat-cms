@@ -29,9 +29,9 @@ use Psr\Clock\ClockInterface;
  */
 final class OAuthTokenValidator implements TokenValidator
 {
-    private const MAX_LENGTH = 8192;
-    private const SHAPE = '/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D';
-    private const LEEWAY = 'PT5S';
+    private const int MAX_LENGTH = 8192;
+    private const string SHAPE = '/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D';
+    private const string LEEWAY = 'PT5S';
 
     /**
      * @param \Closure(): string $publicKeyPath resolved on use: a key failure only fails OAuth tokens,

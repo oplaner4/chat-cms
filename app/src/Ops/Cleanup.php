@@ -19,9 +19,9 @@ use ChatCms\Store\PublishLock;
  */
 final class Cleanup
 {
-    public const INTERVAL = 3600;
-    private const EXPORT_MAX_AGE = 86400;
-    private const STAGING_MAX_AGE = 3600;
+    public const int INTERVAL = 3600;
+    private const int EXPORT_MAX_AGE = 86400;
+    private const int STAGING_MAX_AGE = 3600;
 
     public function __construct(private App $app, private Clock $clock)
     {

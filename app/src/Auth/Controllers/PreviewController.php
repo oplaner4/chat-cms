@@ -21,10 +21,10 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class PreviewController
 {
-    public const PREFIX = '/_preview';
-    private const MAX_PATH = 2000;
+    public const string PREFIX = '/_preview';
+    private const int MAX_PATH = 2000;
 
-    private const TYPES = [
+    private const array TYPES = [
         'html' => 'text/html; charset=utf-8',
         'xml' => 'application/xml; charset=utf-8',
         'txt' => 'text/plain; charset=utf-8',

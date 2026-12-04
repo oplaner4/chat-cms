@@ -13,7 +13,7 @@ use ChatCms\Store\PublishLock;
 
 final class LiveSwitch
 {
-    private const RULE = '/^RewriteRule \^current\/\(\.\*\)\$ (r_\d{4,})\/\$1 \[L\]\s*$/m';
+    private const string RULE = '/^RewriteRule \^current\/\(\.\*\)\$ (r_\d{4,})\/\$1 \[L\]\s*$/m';
 
     /** @var \Closure(string, string): bool */
     private \Closure $symlink;

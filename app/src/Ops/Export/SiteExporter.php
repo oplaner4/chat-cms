@@ -25,12 +25,12 @@ use ChatCms\Store\WriteLock;
  */
 final class SiteExporter
 {
-    public const LINK_TTL = 900;
-    private const KIND = 'export_links';
-    private const EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports'];
-    private const FILE = '/^export-\d{8}-\d{6}-[0-9a-f]{8}\.zip$/D';
-    private const TOKEN = '/^[0-9a-f]{64}$/D';
-    private const KEEP = 3;
+    public const int LINK_TTL = 900;
+    private const string KIND = 'export_links';
+    private const array EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports'];
+    private const string FILE = '/^export-\d{8}-\d{6}-[0-9a-f]{8}\.zip$/D';
+    private const string TOKEN = '/^[0-9a-f]{64}$/D';
+    private const int KEEP = 3;
 
     /**
      * A name the site itself writes under data/: folders are letters, digits, '_' and '-'; files may add a .json

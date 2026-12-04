@@ -16,7 +16,7 @@ namespace ChatCms\Tools;
 final class ReleaseBundle
 {
     /** Single files copied from the source as they are (relative paths). */
-    private const FILES = ['public_html/index.php', 'public_html/.htaccess', 'public_html/media/.htaccess', 'README.md', 'LICENSE'];
+    private const array FILES = ['public_html/index.php', 'public_html/.htaccess', 'public_html/media/.htaccess', 'README.md', 'LICENSE'];
 
     /** Copies what ships from $src (an export with app/vendor installed) into the empty folder $out. */
     public static function assemble(string $src, string $out): void

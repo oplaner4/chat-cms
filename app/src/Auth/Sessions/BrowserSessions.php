@@ -19,11 +19,11 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class BrowserSessions
 {
-    private const KIND = 'sessions';
-    private const COOKIE = 'chatcms_session';
-    private const TTL = 8 * 3600;
-    private const CSRF_KIND = 'csrf';
-    private const CSRF_TTL = 3600;
+    private const string KIND = 'sessions';
+    private const string COOKIE = 'chatcms_session';
+    private const int TTL = 8 * 3600;
+    private const string CSRF_KIND = 'csrf';
+    private const int CSRF_TTL = 3600;
 
     public function __construct(private AuthStore $s, private Cookies $c, private Clock $clock)
     {

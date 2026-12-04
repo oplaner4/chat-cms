@@ -14,8 +14,8 @@ use ChatCms\Render\FixedRoutes;
  */
 final class HttpProbes
 {
-    private const SKIPPED = 'skipped: the site does not answer';
-    private const NOT_SERVED = 'the live site is not served from the release; see README';
+    private const string SKIPPED = 'skipped: the site does not answer';
+    private const string NOT_SERVED = 'the live site is not served from the release; see README';
 
     private \Closure $http;
     private string $probeBase;

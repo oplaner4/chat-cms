@@ -9,7 +9,7 @@ use Psr\Http\Message\ServerRequestInterface;
 /** Small readers for the auth endpoints. */
 final class Requests
 {
-    private const MAX_FORM = 65536;
+    private const int MAX_FORM = 65536;
 
     /**
      * The client IP for rate limits: REMOTE_ADDR, unless that is a trusted proxy (an IP or CIDR in $trustedProxies);

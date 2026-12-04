@@ -16,9 +16,9 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class Flows
 {
-    public const KIND = 'flows';
-    public const COOKIE = 'chatcms_flow';
-    public const TTL = 600;
+    public const string KIND = 'flows';
+    public const string COOKIE = 'chatcms_flow';
+    public const int TTL = 600;
 
     public function __construct(private AuthStore $store, private Cookies $cookies, private Clock $clock)
     {

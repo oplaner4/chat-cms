@@ -10,8 +10,8 @@ use ChatCms\Schema\FieldError;
 /** Applies a list of small edit operations to entry data. Any failing op aborts the whole patch. */
 final class EntryPatcher
 {
-    public const MAX_OPS = 100;
-    private const OPS = ['set', 'unset', 'insert_block', 'replace_block', 'remove_block', 'move_block'];
+    public const int MAX_OPS = 100;
+    private const array OPS = ['set', 'unset', 'insert_block', 'replace_block', 'remove_block', 'move_block'];
 
     /**
      * @param array<mixed> $data

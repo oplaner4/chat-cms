@@ -18,7 +18,7 @@ use ChatCms\Store\ManifestStore;
 final class Installer
 {
     /** Valid under Apache 2.4 and 2.2 (mod_php or PHP-FPM) and LiteSpeed. */
-    public const DENY_ALL = <<<'HTACCESS'
+    public const string DENY_ALL = <<<'HTACCESS'
         # chat-cms: nothing in this folder is ever served.
         <IfModule mod_authz_core.c>
             Require all denied

@@ -20,7 +20,7 @@ use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
  */
 final class AuthCodeRepository implements AuthCodeRepositoryInterface
 {
-    public const TTL = 60;
+    public const int TTL = 60;
 
     public function __construct(
         private readonly AuthStore $store,

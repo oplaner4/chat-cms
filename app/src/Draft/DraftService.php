@@ -29,9 +29,9 @@ use ChatCms\Store\WriteLock;
 
 final class DraftService
 {
-    private const MEDIA_NOT_ALLOWED = 'media is changed through uploads, not entry tools';
-    public const MAX_ALT = 500;
-    public const MAX_CAPTION = 1000;
+    private const string MEDIA_NOT_ALLOWED = 'media is changed through uploads, not entry tools';
+    public const int MAX_ALT = 500;
+    public const int MAX_CAPTION = 1000;
 
     public function __construct(
         private SchemaRegistry $schema,

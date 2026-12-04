@@ -6,7 +6,7 @@ namespace ChatCms\Render;
 
 final class Links
 {
-    private const MAX_LENGTH = 2000;
+    private const int MAX_LENGTH = 2000;
 
     public static function isAllowed(string $href): bool
     {

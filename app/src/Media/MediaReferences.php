@@ -17,8 +17,8 @@ use ChatCms\Store\ManifestStore;
  */
 final class MediaReferences
 {
-    private const MEDIA = 'media';
-    private const PATTERN = '/m_[0-9a-f]{12}/';
+    private const string MEDIA = 'media';
+    private const string PATTERN = '/m_[0-9a-f]{12}/';
 
     /** @var array<string, array<string,true>> "type/id@vN" => media ids it mentions; versions are immutable */
     private array $cache = [];

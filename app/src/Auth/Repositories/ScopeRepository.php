@@ -12,7 +12,7 @@ use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 /** One scope, 'site'; roles stay server-side. */
 final class ScopeRepository implements ScopeRepositoryInterface
 {
-    public const SCOPE = 'site';
+    public const string SCOPE = 'site';
 
     /**
      * The requested scope parameter with only the scopes this server knows, or null when none is left

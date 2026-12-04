@@ -21,7 +21,7 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class ExportController
 {
-    private const GONE = 'This download link has expired, was already used or belongs to someone else. Ask for a new backup in the chat.';
+    private const string GONE = 'This download link has expired, was already used or belongs to someone else. Ask for a new backup in the chat.';
 
     private readonly Psr17Factory $http;
     private readonly ActorResolver $resolver;

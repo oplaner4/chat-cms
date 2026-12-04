@@ -15,11 +15,11 @@ use ChatCms\Error\FetchRefused;
  */
 final class SafeFetcher
 {
-    private const MAX_REDIRECTS = 3;
-    private const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
+    private const int MAX_REDIRECTS = 3;
+    private const array REDIRECT_STATUSES = [301, 302, 303, 307, 308];
 
     /** IPv4 blocks that are never public. */
-    private const V4_BLOCKED = [
+    private const array V4_BLOCKED = [
         ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
         ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
         ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
@@ -27,7 +27,7 @@ final class SafeFetcher
     ];
 
     /** IPv6 blocks that are never public (on top of requiring global unicast 2000::/3). */
-    private const V6_BLOCKED = [
+    private const array V6_BLOCKED = [
         ['::', 128], ['::1', 128], ['100::', 64], ['64:ff9b:1::', 48], ['2001::', 23], ['2001:db8::', 32],
         ['3fff::', 20], ['5f00::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
     ];

@@ -13,8 +13,8 @@ use ChatCms\Error\MediaRejected;
 /** Imports a file from a public URL through the SSRF-safe fetcher, then adds it like an upload. */
 final class MediaImporter
 {
-    private const TIMEOUT_SECONDS = 15;
-    private const MAX_REDIRECTS = 3;
+    private const int TIMEOUT_SECONDS = 15;
+    private const int MAX_REDIRECTS = 3;
 
     public function __construct(
         private readonly SafeFetcher $fetcher,

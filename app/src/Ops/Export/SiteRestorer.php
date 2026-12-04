@@ -29,10 +29,10 @@ use ChatCms\Store\WriteLock;
  */
 final class SiteRestorer
 {
-    private const EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports'];
-    private const S_IFMT = 0170000;
-    private const S_IFREG = 0100000;
-    private const S_IFDIR = 0040000;
+    private const array EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports'];
+    private const int S_IFMT = 0170000;
+    private const int S_IFREG = 0100000;
+    private const int S_IFDIR = 0040000;
 
     private readonly \Closure $rename;
 

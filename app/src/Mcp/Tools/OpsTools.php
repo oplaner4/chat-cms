@@ -15,7 +15,7 @@ use ChatCms\Role;
 /** Publisher-only operations tools. */
 final class OpsTools
 {
-    public const NO_ZIP = 'The zip extension is not installed; copy data/ and public_html/media/ by FTP instead.';
+    public const string NO_ZIP = 'The zip extension is not installed; copy data/ and public_html/media/ by FTP instead.';
 
     public function __construct(private readonly App $app, private readonly ?HealthCheck $health = null, private readonly ?SiteExporter $exporter = null)
     {

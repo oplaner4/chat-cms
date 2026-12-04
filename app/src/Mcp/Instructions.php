@@ -7,7 +7,7 @@ namespace ChatCms\Mcp;
 /** The server instructions an MCP client shows the agent on connect. */
 final class Instructions
 {
-    public const TEXT = <<<'TXT'
+    public const string TEXT = <<<'TXT'
         You manage the content of a website. Call describe_site first: it lists the content types, blocks, pages, the site guidelines and what is live.
         Content is pages made of blocks; layout and design are not editable.
         Edits go to a shared draft that other people may be editing too. Always pass base_version from get_entry when you save, patch or delete. On a Conflict, re-read the entry and merge your change into the latest version.

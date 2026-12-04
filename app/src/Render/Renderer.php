@@ -14,7 +14,7 @@ use ChatCms\Store\Manifest;
 
 final class Renderer
 {
-    private const FIXED_PATHS = ['/404.html', '/sitemap.xml', '/robots.txt'];
+    private const array FIXED_PATHS = ['/404.html', '/sitemap.xml', '/robots.txt'];
 
     /** @param list<RouteProvider> $providers */
     public function __construct(

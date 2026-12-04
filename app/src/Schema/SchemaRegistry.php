@@ -12,8 +12,8 @@ use ChatCms\Role;
 
 final class SchemaRegistry
 {
-    private const DRAFT = 'https://json-schema.org/draft/2020-12/schema';
-    private const MEDIA_PATTERN = '^m_[0-9a-f]{12}$';
+    private const string DRAFT = 'https://json-schema.org/draft/2020-12/schema';
+    private const string MEDIA_PATTERN = '^m_[0-9a-f]{12}$';
 
     /** @param array<string, TypeDef> $types @param array<string, array<string, mixed>> $blocks */
     private function __construct(private array $types, private array $blocks)

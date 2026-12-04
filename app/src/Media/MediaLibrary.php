@@ -30,7 +30,7 @@ use ChatCms\Store\WriteLock;
  */
 final class MediaLibrary
 {
-    private const TYPE = 'media';
+    private const string TYPE = 'media';
 
     public function __construct(
         private Paths $p,

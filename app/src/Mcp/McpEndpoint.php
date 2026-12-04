@@ -35,7 +35,7 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class McpEndpoint
 {
-    private const METADATA_ROOT = '/.well-known/oauth-protected-resource';
+    private const string METADATA_ROOT = '/.well-known/oauth-protected-resource';
 
     public function __construct(private readonly App $app, private readonly TokenValidator $tokens)
     {

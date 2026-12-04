@@ -17,9 +17,9 @@ use Psr\Http\Message\ServerRequestInterface;
 /** POST /oauth/register: dynamic client registration (RFC 7591) for public clients. */
 final class RegistrationController
 {
-    private const MAX_BODY = 16384;
-    private const RATE_LIMIT = 20;
-    private const RATE_WINDOW = 600;
+    private const int MAX_BODY = 16384;
+    private const int RATE_LIMIT = 20;
+    private const int RATE_WINDOW = 600;
 
     private readonly Psr17Factory $factory;
 

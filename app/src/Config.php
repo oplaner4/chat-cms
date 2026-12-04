@@ -8,9 +8,9 @@ use ChatCms\Error\SchemaError;
 
 final readonly class Config
 {
-    public const MEDIA_DEFAULTS = ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false];
+    public const array MEDIA_DEFAULTS = ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false];
 
-    public const EXPORT_MAX_MEDIA_BYTES = 200_000_000;
+    public const int EXPORT_MAX_MEDIA_BYTES = 200_000_000;
 
     /**
      * @param list<array{provider:string,id:string|int,name:string,role:string}> $users

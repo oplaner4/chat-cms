@@ -28,9 +28,9 @@ use Psr\Http\Message\ServerRequestInterface;
 /** POST /oauth/token (league's grants) and POST /oauth/revoke (RFC 7009); JSON errors per RFC 6749. */
 final class TokenController
 {
-    private const RATE_LIMIT = 120;
-    private const RATE_WINDOW = 600;
-    private const MAX_TOKEN = 8192;
+    private const int RATE_LIMIT = 120;
+    private const int RATE_WINDOW = 600;
+    private const int MAX_TOKEN = 8192;
 
     private readonly Psr17Factory $http;
 

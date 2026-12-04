@@ -15,7 +15,7 @@ use ChatCms\Store\LockFile;
  */
 final class AuthStore
 {
-    private const TMP_MAX_AGE = 60;
+    private const int TMP_MAX_AGE = 60;
 
     public function __construct(private Paths $p, private Clock $clock)
     {

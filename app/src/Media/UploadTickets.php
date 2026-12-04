@@ -19,11 +19,11 @@ use ChatCms\Clock;
  */
 final class UploadTickets
 {
-    public const TTL = 900;
-    public const ATTEMPTS = 3;
-    private const STATUS_TTL = 86400;
-    private const TICKETS = 'upload_tickets';
-    private const UPLOADS = 'uploads';
+    public const int TTL = 900;
+    public const int ATTEMPTS = 3;
+    private const int STATUS_TTL = 86400;
+    private const string TICKETS = 'upload_tickets';
+    private const string UPLOADS = 'uploads';
 
     public function __construct(private AuthStore $s, private Clock $c)
     {

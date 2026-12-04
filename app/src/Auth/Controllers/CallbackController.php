@@ -36,8 +36,8 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class CallbackController
 {
-    private const NOT_ALLOWED = 'This account is not allowed to edit this site.';
-    private const EXPIRED = 'This sign-in has expired or was started in another browser. Go back to the application and connect again.';
+    private const string NOT_ALLOWED = 'This account is not allowed to edit this site.';
+    private const string EXPIRED = 'This sign-in has expired or was started in another browser. Go back to the application and connect again.';
 
     private readonly Psr17Factory $http;
     private readonly ActorResolver $resolver;

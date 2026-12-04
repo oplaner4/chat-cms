@@ -10,8 +10,8 @@ use ChatCms\Error\UpstreamFailed;
 /** Development sign-in (CHATCMS_DEV_AUTH=1): a local page mints a single-use code for a chosen user. */
 final class DevProvider implements UpstreamProvider
 {
-    private const KIND = 'dev_codes';
-    private const TTL = 120;
+    private const string KIND = 'dev_codes';
+    private const int TTL = 120;
 
     public function __construct(private AuthStore $store, private string $baseUrl)
     {

@@ -20,26 +20,26 @@ use ChatCms\Schema\FieldError;
  */
 final class ClientRegistry
 {
-    public const MAX_CLIENTS = 500;
-    public const UNUSED_TTL = 86400;
-    public const USED_TTL = 400 * 86400;
-    public const CIMD_MAX_BYTES = 65536;
-    public const CIMD_TIMEOUT_SECONDS = 5;
-    public const DEFAULT_NAME = 'Unnamed client';
-    public const GRANT_TYPES = ['authorization_code', 'refresh_token'];
-    public const RESPONSE_TYPES = ['code'];
+    public const int MAX_CLIENTS = 500;
+    public const int UNUSED_TTL = 86400;
+    public const int USED_TTL = 400 * 86400;
+    public const int CIMD_MAX_BYTES = 65536;
+    public const int CIMD_TIMEOUT_SECONDS = 5;
+    public const string DEFAULT_NAME = 'Unnamed client';
+    public const array GRANT_TYPES = ['authorization_code', 'refresh_token'];
+    public const array RESPONSE_TYPES = ['code'];
 
-    private const MAX_NAME = 100;
-    private const MAX_DCR_REDIRECTS = 5;
-    private const MAX_CIMD_REDIRECTS = 10;
-    private const MAX_URI = 2000;
-    private const CIMD_FAILED_TTL = 300;
+    private const int MAX_NAME = 100;
+    private const int MAX_DCR_REDIRECTS = 5;
+    private const int MAX_CIMD_REDIRECTS = 10;
+    private const int MAX_URI = 2000;
+    private const int CIMD_FAILED_TTL = 300;
     /** Refusals by SafeFetcher's URL and address checks: free to repeat, so never worth a cache file. */
-    private const GUARD_REASONS = ['invalid url', 'only https', 'credentials', 'could not resolve host', 'private address'];
-    private const CIMD_DEFAULT_TTL = 3600;
-    private const CIMD_MIN_TTL = 60;
-    private const CIMD_MAX_TTL = 86400;
-    private const REGISTERED_ID = '/^c_[0-9a-f]{24}$/D';
+    private const array GUARD_REASONS = ['invalid url', 'only https', 'credentials', 'could not resolve host', 'private address'];
+    private const int CIMD_DEFAULT_TTL = 3600;
+    private const int CIMD_MIN_TTL = 60;
+    private const int CIMD_MAX_TTL = 86400;
+    private const string REGISTERED_ID = '/^c_[0-9a-f]{24}$/D';
 
     private readonly \Closure $fetch;
 

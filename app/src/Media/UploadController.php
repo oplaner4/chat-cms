@@ -24,7 +24,7 @@ use Psr\Http\Message\UploadedFileInterface;
  */
 final class UploadController
 {
-    private const GONE = 'This upload link has expired or was already used. Ask the chat for a new one.';
+    private const string GONE = 'This upload link has expired or was already used. Ask the chat for a new one.';
 
     public function __construct(
         private UploadTickets $t,

@@ -20,14 +20,14 @@ use ChatCms\Schema\FieldError;
 final class MediaTools
 {
     /** The accepted file types, decided by content. */
-    public const TYPES = ['jpeg', 'png', 'webp', 'gif', 'pdf'];
+    public const array TYPES = ['jpeg', 'png', 'webp', 'gif', 'pdf'];
 
-    private const MAX_ALT = 500;
-    private const MAX_PURPOSE = 200;
-    private const MAX_LIMIT = 200;
+    private const int MAX_ALT = 500;
+    private const int MAX_PURPOSE = 200;
+    private const int MAX_LIMIT = 200;
 
     /** What an agent can tell the user about a refused upload, by reason. */
-    private const REASONS = [
+    private const array REASONS = [
         'too_large' => 'the file is larger than the size limit',
         'empty' => 'no file arrived, or it arrived incomplete',
         'unsupported_type' => 'the file is not a JPEG, PNG, WebP or GIF image or a PDF',

@@ -11,7 +11,7 @@ use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 
 final class ClientRepository implements ClientRepositoryInterface
 {
-    private const GRANT_TYPES = ['authorization_code', 'refresh_token'];
+    private const array GRANT_TYPES = ['authorization_code', 'refresh_token'];
 
     public function __construct(private readonly ClientRegistry $registry)
     {

@@ -13,7 +13,7 @@ use ChatCms\Paths;
  */
 final class StyleFingerprint
 {
-    public const BANNER_PATTERN = '#^/\*! chat-cms-styles ([0-9a-f]{64}) \*/#';
+    public const string BANNER_PATTERN = '#^/\*! chat-cms-styles ([0-9a-f]{64}) \*/#';
 
     /** The fingerprint of the sources, or null when styles/site.css does not exist (Tailwind not in use). */
     public static function current(Paths $p): ?string

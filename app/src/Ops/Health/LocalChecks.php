@@ -19,7 +19,7 @@ use ChatCms\Store\PublishLock;
 /** The checks that need no HTTP request. Messages use logical names (data/auth/), never filesystem paths. */
 final class LocalChecks
 {
-    private const REQUIRED_EXT = ['json', 'fileinfo', 'gd', 'mbstring', 'openssl', 'curl'];
+    private const array REQUIRED_EXT = ['json', 'fileinfo', 'gd', 'mbstring', 'openssl', 'curl'];
 
     private \Closure $extLoaded;
     private \Closure $ini;

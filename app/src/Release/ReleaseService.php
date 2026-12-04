@@ -35,8 +35,8 @@ use ChatCms\Store\WriteLock;
  */
 final class ReleaseService
 {
-    private const STALE_AFTER_SECONDS = 600;
-    private const RERENDER_NOTE = 'Re-render after code change';
+    private const int STALE_AFTER_SECONDS = 600;
+    private const string RERENDER_NOTE = 'Re-render after code change';
 
     public function __construct(
         private Paths $p,

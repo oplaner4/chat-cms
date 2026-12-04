@@ -18,7 +18,7 @@ use Intervention\Image\ImageManager;
 final class MediaProcessor
 {
     /** finfo type => extension; nothing else is accepted (SVG never). */
-    private const TYPES = [
+    private const array TYPES = [
         'image/jpeg' => 'jpg',
         'image/png' => 'png',
         'image/webp' => 'webp',
@@ -27,10 +27,10 @@ final class MediaProcessor
     ];
 
     /** WebP cannot encode (or describe) an image larger than this in either dimension. */
-    private const WEBP_MAX_SIDE = 16383;
+    private const int WEBP_MAX_SIDE = 16383;
 
-    private const QUALITY_ORIGINAL = 88;
-    private const QUALITY_VARIANT = 82;
+    private const int QUALITY_ORIGINAL = 88;
+    private const int QUALITY_VARIANT = 82;
 
     public function __construct(private readonly MediaLimits $limits)
     {

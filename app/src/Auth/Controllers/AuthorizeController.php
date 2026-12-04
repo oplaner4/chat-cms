@@ -31,15 +31,15 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class AuthorizeController
 {
-    public const CONSENT_KIND = 'consents';
-    public const CONSENT_COOKIE = 'chatcms_consent';
-    public const CONSENT_TTL = 30 * 86400;
-    public const STATE_KIND = 'states';
+    public const string CONSENT_KIND = 'consents';
+    public const string CONSENT_COOKIE = 'chatcms_consent';
+    public const int CONSENT_TTL = 30 * 86400;
+    public const string STATE_KIND = 'states';
 
-    private const RATE_LIMIT = 60;
-    private const RATE_WINDOW = 600;
-    private const MAX_STATE = 1024;
-    private const CHALLENGE = '/^[A-Za-z0-9\-._~]{43,128}$/D';
+    private const int RATE_LIMIT = 60;
+    private const int RATE_WINDOW = 600;
+    private const int MAX_STATE = 1024;
+    private const string CHALLENGE = '/^[A-Za-z0-9\-._~]{43,128}$/D';
 
     private readonly Psr17Factory $http;
 

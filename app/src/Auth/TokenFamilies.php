@@ -21,8 +21,8 @@ use ChatCms\Store\AuditLog;
  */
 final class TokenFamilies
 {
-    public const GRACE = 30;
-    private const FAMILY_TTL = 30 * 86400;
+    public const int GRACE = 30;
+    private const int FAMILY_TTL = 30 * 86400;
 
     public function __construct(private AuthStore $s, private Clock $c, private AuditLog $audit)
     {

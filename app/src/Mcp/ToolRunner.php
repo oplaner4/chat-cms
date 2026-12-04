@@ -22,7 +22,7 @@ use Mcp\Server\RequestContext;
  */
 final class ToolRunner
 {
-    private const JSON = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
+    private const int JSON = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 
     public function __construct(private readonly ActorResolver $actors, private readonly ErrorPresenter $errors)
     {

@@ -18,7 +18,7 @@ use ChatCms\Store\Manifest;
 /** Everything a release points to, loaded and validated once. */
 final class ContentSnapshot
 {
-    private const MEDIA_FILE = '#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$#D';
+    private const string MEDIA_FILE = '#^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$#D';
 
     /**
      * @param list<array{type:string,id:string,data:array}> $pages sorted by slug

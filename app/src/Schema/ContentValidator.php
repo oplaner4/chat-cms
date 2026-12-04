@@ -10,9 +10,9 @@ use Opis\JsonSchema\Validator;
 
 final class ContentValidator
 {
-    private const BASE = 'https://chat-cms.invalid/types/';
-    private const MEDIA_ID = '/^m_[0-9a-f]{12}$/';
-    private const LINK_MESSAGE = 'must be a link starting with https://, http://, mailto:, tel: or /';
+    private const string BASE = 'https://chat-cms.invalid/types/';
+    private const string MEDIA_ID = '/^m_[0-9a-f]{12}$/';
+    private const string LINK_MESSAGE = 'must be a link starting with https://, http://, mailto:, tel: or /';
 
     private Validator $validator;
     /** @var array<string, object> original (decoded) schema per registered type */

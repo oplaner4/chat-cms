@@ -11,7 +11,7 @@ use League\OAuth2\Client\Provider\GenericProvider;
 
 final class OidcProvider implements UpstreamProvider
 {
-    private const CACHE_TTL = 3600;
+    private const int CACHE_TTL = 3600;
 
     /** @var array<string, string>|null */
     private ?array $discovery = null;
