@@ -28,6 +28,15 @@ final class HtaccessTest extends TestCase
         '/data/', '/data/installed', '/data/.htaccess', '/app/', '/app/config.php', '/app/.htaccess',
         '/app/vendor/autoload.php', '/app/bin/cms', '/app/schema.php', '/releases/../app/config.php', '/releases/../app',
         '/releases/', '/releases/current/', '/releases/current/.htaccess', '/releases/.live', '/.htaccess', '/.git/config',
+        '/releases/current/about-us/', '/releases/r_0001/', '/releases/r_0001/about/', '/%72eleases/r_0001/',
+        '//releases/r_0001/', '/releases',
+    ];
+
+    /** Release folders are never requested directly: an old release would keep unpublished pages reachable. */
+    private const RELEASE_URLS = [
+        '/releases', '/releases/', '/releases/current/', '/releases/current/about-us/', '/releases/current/404.html',
+        '/releases/r_0001/', '/releases/r_0001/about/', '/releases/r_0001/index.html', '/%72eleases/r_0001/',
+        '//releases/r_0001/', '/releases/.live',
     ];
 
     private string $host = '';
@@ -185,6 +194,10 @@ final class HtaccessTest extends TestCase
             self::assertStringNotContainsString('<?php', $r['body'], $path);
             self::assertStringNotContainsString('base_url', $r['body'], $path);
         }
+        // r_0001 is the release `cms init` published; the about page has moved since (it lives at /about-us/).
+        foreach (self::RELEASE_URLS as $path) {
+            self::assertSame(404, $this->request('GET', $path)['status'], $path);
+        }
     }
 
     public function test_no_500_anywhere(): void
@@ -199,16 +212,23 @@ final class HtaccessTest extends TestCase
         self::assertLessThan(500, $this->mcpWithoutToken()['status']);
     }
 
-    /** @param array{status:int, headers:array<string,string>, body:string} $r */
+    /** @param array{status:int, headers:array<string,string>, all:array<string,list<string>>, body:string} $r */
     private function assertLiveHeaders(array $r, string $what): void
     {
-        self::assertSame(self::CSP, $r['headers']['content-security-policy'] ?? null, $what);
-        self::assertSame('nosniff', $r['headers']['x-content-type-options'] ?? null, $what);
-        self::assertSame('strict-origin-when-cross-origin', $r['headers']['referrer-policy'] ?? null, $what);
-        self::assertSame('DENY', $r['headers']['x-frame-options'] ?? null, $what);
+        // Exactly once each: a second, different copy (root and release .htaccess both setting one) would be
+        // combined or picked arbitrarily by browsers.
+        $expected = [
+            'content-security-policy' => self::CSP,
+            'x-content-type-options' => 'nosniff',
+            'referrer-policy' => 'strict-origin-when-cross-origin',
+            'x-frame-options' => 'DENY',
+        ];
+        foreach ($expected as $name => $value) {
+            self::assertSame([$value], $r['all'][$name] ?? [], "$what: $name");
+        }
     }
 
-    /** @return array{status:int, headers:array<string,string>, body:string} */
+    /** @return array{status:int, headers:array<string,string>, all:array<string,list<string>>, body:string} */
     private function mcpWithoutToken(): array
     {
         return $this->request('POST', '/mcp', $this->mcpBody(), $this->mcpHeaders());
@@ -256,9 +276,10 @@ final class HtaccessTest extends TestCase
     /**
      * One raw HTTP/1.1 request (Connection: close), path sent exactly as given (no client-side normalisation of
      * ".."). Host defaults to the base URL's host:port. Redirects are not followed; chunked bodies are decoded.
+     * 'headers' keeps the last value of each header, 'all' every value in order.
      * (HTTP/1.1 because mod_php answers even an HTTP/1.0 request with a chunked body.)
      * @param array<string,string> $headers
-     * @return array{status:int, headers:array<string,string>, body:string}
+     * @return array{status:int, headers:array<string,string>, all:array<string,list<string>>, body:string}
      */
     private function request(string $method, string $path, string $body = '', array $headers = []): array
     {
@@ -279,11 +300,12 @@ final class HtaccessTest extends TestCase
 
         [$top, $content] = array_pad(explode("\r\n\r\n", $raw, 2), 2, '');
         $lines = explode("\r\n", $top);
-        $out = ['status' => (int) (explode(' ', (string) array_shift($lines))[1] ?? 0), 'headers' => [], 'body' => $content];
+        $out = ['status' => (int) (explode(' ', (string) array_shift($lines))[1] ?? 0), 'headers' => [], 'all' => [], 'body' => $content];
         foreach ($lines as $line) {
             if (str_contains($line, ':')) {
                 [$k, $v] = explode(':', $line, 2);
                 $out['headers'][strtolower(trim($k))] = trim($v);
+                $out['all'][strtolower(trim($k))][] = trim($v);
             }
         }
         if (strcasecmp($out['headers']['transfer-encoding'] ?? '', 'chunked') === 0) {

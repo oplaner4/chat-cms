@@ -71,8 +71,16 @@ phpunit_args=("$@")
 
 run_suite "symlink releases/current"
 # Hosting without symlinks: releases/current is a rewrite line in releases/.htaccess (LiveSwitch's fallback).
+# Set up the way an older version left it (the bare rewrite line); one request to PHP must upgrade it in place.
+live="$(readlink "$pub/releases/current")"
 echo htaccess > "$pub/data/live-mode"
-dc run --rm --no-deps runner php /site/public_html/app/bin/cms render
+rm "$pub/releases/current"
+printf 'RewriteEngine On\nRewriteRule ^current/(.*)$ %s/$1 [L]\n' "$live" > "$pub/releases/.htaccess"
+curl -s -o /dev/null "http://localhost:$CHATCMS_HTTP_PORT_PHP/.well-known/oauth-protected-resource"
+if ! grep -q REDIRECT_STATUS "$pub/releases/.htaccess"; then
+    echo "releases/.htaccess was not upgraded after a request" >&2
+    failed=1
+fi
 run_suite "releases/.htaccess rewrite"
 
 if [ "$failed" -ne 0 ]; then

@@ -141,8 +141,9 @@ try {
             }
         };
         try {
-            // A site live before releases/.live existed gets the marker .htaccess needs.
-            $app->live->ensureMarker();
+            // A site set up by an older version gets the marker .htaccess needs and, without symlinks, today's
+            // releases/.htaccess pointer rules (same live release; skipped while a publish runs).
+            $app->live->upgrade();
         } catch (\Throwable $e) {
             $logStep('live_marker', $e);
         }

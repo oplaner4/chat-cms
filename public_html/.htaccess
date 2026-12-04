@@ -17,6 +17,16 @@ RewriteEngine On
 # media/.staging/ a 404; media/.htaccess has no rewrite rules of its own, so these apply there).
 RewriteRule (^|/)\.(?!well-known(/|$)) - [R=404,L]
 
+# Release folders are never requested directly (an old release would keep unpublished pages reachable): only the
+# internal rewrites below reach them. REDIRECT_STATUS is empty on the client's own request and set once Apache has
+# rewritten it, so any spelling of /releases/ (%-encoded, doubled slashes) is caught, and the live site still works.
+RewriteCond %{ENV:REDIRECT_STATUS} ^$
+RewriteCond %{REQUEST_URI} ^/releases(/|$)
+RewriteRule ^ - [R=404,L]
+# The folder itself without the slash: with the releases/.htaccess pointer those rules do not see it and mod_dir
+# would answer 301 to /releases/ first.
+RedirectMatch 404 ^/releases$
+
 # Fallback for older setups: expose the header as an environment variable.
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 

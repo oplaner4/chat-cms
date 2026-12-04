@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace ChatCms\Release;
 
+use ChatCms\Error\Busy;
 use ChatCms\Error\NotFound;
 use ChatCms\Ids;
 use ChatCms\Paths;
 use ChatCms\Store\ManifestStore;
+use ChatCms\Store\PublishLock;
 
 final class LiveSwitch
 {
@@ -63,6 +65,7 @@ final class LiveSwitch
         $this->requireFolder($id);
         if ($this->liveId() === $id) {
             $this->ensureMarker();
+            $this->refreshPointerFile();
             return false;
         }
         $this->switchPointer($id);
@@ -78,6 +81,45 @@ final class LiveSwitch
         if (!is_file($this->marker()) && $this->m->currentId() !== null && $this->liveId() !== null) {
             $this->writeAtomic($this->marker(), "1\n");
         }
+    }
+
+    /**
+     * The front controller's after-response upgrade of a site set up by an older version: the marker, and in
+     * htaccess mode a pointer file with today's rules (same live release, never a switch). The pointer file is only
+     * rewritten under the publish lock and skipped while a publish holds it; the next request tries again.
+     */
+    public function upgrade(): void
+    {
+        $this->ensureMarker();
+        if (!$this->pointerFileOutdated()) {
+            return;
+        }
+        try {
+            (new PublishLock($this->p))->run(fn (): bool => $this->refreshPointerFile());
+        } catch (Busy) {
+            // a publish is running and writes a current pointer file itself
+        }
+    }
+
+    /** In htaccess mode, the live release's pointer file differs from what point() writes today. */
+    private function pointerFileOutdated(): bool
+    {
+        if ($this->mode() !== 'htaccess') {
+            return false;
+        }
+        $id = $this->liveId();
+        return $id !== null && $id === $this->m->currentId()
+            && @file_get_contents($this->releasesDir() . '/.htaccess') !== self::pointerFile($id);
+    }
+
+    /** Caller holds the publish lock. Rewrites an outdated pointer file for the same release; true when it did. */
+    private function refreshPointerFile(): bool
+    {
+        if (!$this->pointerFileOutdated()) {
+            return false;
+        }
+        $this->writeHtaccess((string) $this->liveId());
+        return true;
     }
 
     /** releases/.live: while it is missing, .htaccess sends every request to index.php (a fresh upload shows "not installed"). */
@@ -143,16 +185,23 @@ final class LiveSwitch
         $this->writeAtomic($this->p->data . '/live-mode', "htaccess\n");
     }
 
-    /**
-     * The pointer as a rewrite line. A RewriteEngine of its own replaces the root .htaccess rules below releases/,
-     * so the root's dotfile rule is repeated (releases/.live and the like answer 404, as with the symlink).
-     */
     private function writeHtaccess(string $id): void
     {
-        $this->writeAtomic(
-            $this->releasesDir() . '/.htaccess',
-            "RewriteEngine On\nRewriteRule (^|/)\\. - [R=404,L]\nRewriteRule ^current/(.*)\$ $id/\$1 [L]\n"
-        );
+        $this->writeAtomic($this->releasesDir() . '/.htaccess', self::pointerFile($id));
+    }
+
+    /**
+     * The pointer as a rewrite line. A RewriteEngine of its own replaces the root .htaccess rules below releases/,
+     * so the root's rules for releases/ are repeated: a request from the client itself (no REDIRECT_STATUS yet, it
+     * was not rewritten here by the root .htaccess) is 404, and so are dotfiles, as with the symlink.
+     */
+    private static function pointerFile(string $id): string
+    {
+        return "RewriteEngine On\n"
+            . "RewriteCond %{ENV:REDIRECT_STATUS} ^\$\n"
+            . "RewriteRule ^ - [R=404,L]\n"
+            . "RewriteRule (^|/)\\. - [R=404,L]\n"
+            . "RewriteRule ^current/(.*)\$ $id/\$1 [L]\n";
     }
 
     private function writeAtomic(string $path, string $content): void
