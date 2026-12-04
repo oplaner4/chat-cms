@@ -1,0 +1,13 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ title }}{% endblock %}
+{% block body %}
+<h1>{{ title }}</h1>
+<p>{{ message }}</p>
+{% if not ok %}
+{% if attempts_left > 0 and ticket is defined %}
+<p>Attempts left: {{ attempts_left }}. <a href="/upload?t={{ ticket }}">Try another file</a></p>
+{% elseif attempts_left == 0 %}
+<p>This upload link cannot be used again. Ask the chat for a new one.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -1,7 +1,8 @@
 /.superpowers/
 /data/
 /public_html/releases/
-/public_html/media/
+/public_html/media/*
+!/public_html/media/.htaccess
 /app/config.php
 /app/vendor/
 /.phpunit.result.cache

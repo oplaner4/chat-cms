@@ -1,0 +1,27 @@
+# Uploaded files only: nothing here may ever run as code. Works under mod_php, PHP-FPM and LiteSpeed.
+Options -Indexes -ExecCGI
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+SetHandler default-handler
+RemoveHandler .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pht .phps .cgi .pl .py .sh
+RemoveType .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pht .phps
+<FilesMatch "(?i)\.(php\d?|phtml|phar|pht|phps|cgi|pl|py|sh|htaccess|htpasswd)$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+# Files being processed sit in .staging/ for a moment; never serve them.
+RedirectMatch 404 "/media/\."
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+    Header set Cache-Control "public, max-age=31536000, immutable"
+    <FilesMatch "(?i)\.pdf$">
+        Header set Content-Disposition "attachment"
+    </FilesMatch>
+</IfModule>

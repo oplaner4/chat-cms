@@ -201,7 +201,7 @@ final class MediaProcessor
         return false;
     }
 
-    private static function humanBytes(int $n): string
+    public static function humanBytes(int $n): string
     {
         if ($n >= 1_000_000) {
             return rtrim(rtrim(number_format($n / 1_000_000, 1, '.', ''), '0'), '.') . ' MB';

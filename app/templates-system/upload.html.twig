@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block title %}Upload a file{% endblock %}
+{% block body %}
+<h1>Upload a file</h1>
+<p>For: <strong>{{ purpose }}</strong></p>
+{% if alt != '' %}<p>Description (alt text) that will be used: <strong>{{ alt }}</strong></p>{% endif %}
+<p class="muted">Accepted: {{ types }}, up to {{ max_size }}. Attempts left: {{ attempts_left }}. Uploaded files can be opened by anyone who has their link, even before the page is published.</p>
+<form method="post" action="/upload?t={{ ticket }}" enctype="multipart/form-data">
+<p><input type="file" name="file" required accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"></p>
+<p><button type="submit">Upload</button></p>
+</form>
+{% endblock %}
