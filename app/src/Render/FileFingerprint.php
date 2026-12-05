@@ -6,7 +6,8 @@ namespace ChatCms\Render;
 
 /**
  * The file hashing shared by StyleFingerprint and IslandFingerprint (and implemented in the css and js shell
- * scripts): sorted relative paths, sha256 over the lines "<sha256 of file>  <path>\n", dotfiles ignored.
+ * scripts): sorted relative paths, sha256 over the lines "<sha256 of file>  <path>\n", dotfiles ignored; and
+ * the reading of the banner the scripts write on the first line of a built file.
  */
 final class FileFingerprint
 {
@@ -60,5 +61,20 @@ final class FileFingerprint
             hash_update($ctx, $hash . '  ' . $rel . "\n");
         }
         return hash_final($ctx);
+    }
+
+    /**
+     * The matches of $pattern on the first line of $file (the banner), or null without the file or the banner.
+     *
+     * @return array<int, string>|null
+     */
+    public static function banner(string $file, string $pattern): ?array
+    {
+        if (!is_file($file) || ($h = @fopen($file, 'rb')) === false) {
+            return null;
+        }
+        $line = fgets($h, 200);
+        fclose($h);
+        return $line !== false && preg_match($pattern, $line, $m) === 1 ? $m : null;
     }
 }

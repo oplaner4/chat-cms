@@ -37,17 +37,7 @@ final class StyleFingerprint
     /** The hash in the banner on the first line of templates/site.css, or null without the file or the banner. */
     public static function built(Paths $p): ?string
     {
-        $file = $p->templates() . '/site.css';
-        if (!is_file($file)) {
-            return null;
-        }
-        $h = @fopen($file, 'rb');
-        if ($h === false) {
-            return null;
-        }
-        $line = fgets($h, 200);
-        fclose($h);
-        return $line !== false && preg_match(self::BANNER_PATTERN, $line, $m) === 1 ? $m[1] : null;
+        return FileFingerprint::banner($p->templates() . '/site.css', self::BANNER_PATTERN)[1] ?? null;
     }
 
     /** True when Tailwind is not in use, or the built stylesheet carries the fingerprint of the current sources. */

@@ -74,11 +74,7 @@ final class IslandFingerprint
     /** @return array{src: string, build: string}|null */
     private static function banner(string $file): ?array
     {
-        if (!is_file($file) || ($h = @fopen($file, 'rb')) === false) {
-            return null;
-        }
-        $line = fgets($h, 200);
-        fclose($h);
-        return $line !== false && preg_match(self::BANNER_PATTERN, $line, $m) === 1 ? ['src' => $m[1], 'build' => $m[2]] : null;
+        $m = FileFingerprint::banner($file, self::BANNER_PATTERN);
+        return $m === null ? null : ['src' => $m[1], 'build' => $m[2]];
     }
 }
