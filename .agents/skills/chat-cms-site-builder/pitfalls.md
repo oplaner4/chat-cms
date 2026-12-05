@@ -5,7 +5,7 @@
 Twig escapes `{{ … }}`; keep autoescape on. Formatted text is `{{ block.body|markdown }}` (Markdown escapes raw HTML).
 Never `|raw` on content, never build HTML from content in a string. Attributes get `{{ … }}` too. A link from content
 needs the `url` format and `url(…)` in the template
-([Add a block type](../../../docs/customizing.md#add-a-block-type), step 2).
+([Add a block type](../../../docs/recipes.md#add-a-block-type), step 2).
 
 ## Scripts and outside resources
 
@@ -14,12 +14,12 @@ The live pages run only scripts from the site itself
 no script tags pointing at another site. `csp_origins` in `app/config.php`
 ([Configuration](../../../docs/configuration.md)) adds origins for images, styles, fonts and frames, never scripts.
 Each origin must also be in the server's `app/config.php`, before the `rerender` or deploy that ships the link
-([timing](../../../docs/customizing.md#change-colours-and-fonts)). Tell the creator.
+([timing](../../../docs/recipes.md#change-colours-and-fonts)). Tell the creator.
 
 ## Fonts
 
 A fork can't host font files or other static files of its own; the two ways that work are in
-[Change colours and fonts](../../../docs/customizing.md#change-colours-and-fonts). Ask the creator which one they want
+[Change colours and fonts](../../../docs/recipes.md#change-colours-and-fonts). Ask the creator which one they want
 (one question, in plain words: "a similar font every device already has, or the exact font from Google, which
 visitors' browsers then contact"), then build it.
 
@@ -27,19 +27,19 @@ visitors' browsers then contact"), then build it.
 
 Plain HTML first: an FAQ or accordion is `<details>`/`<summary>`, a map is a link or an embedded frame. An island
 only for behaviour HTML can't give, and then as progressive enhancement
-([Interactive islands](../../../docs/customizing.md#interactive-islands)). A layout of your own calls
+([Interactive islands](../../../docs/islands.md)). A layout of your own calls
 `{{ islands_script() }}` before `</body>`, or islands silently stay plain markup.
 
 ## Images and the logo
 
 Images come through the chat's media library: JPEG, PNG, WebP, GIF, and PDFs as downloads; SVG is refused
-([Images and files](../../../docs/customizing.md#images-and-files)). Each image has alt text stored with it; templates
+([Images and files](../../../docs/media.md)). Each image has alt text stored with it; templates
 print `media(id).alt`. Use `variants` for `srcset` as the gallery template does.
 
 - **The logo** is an optional `media` field in `settings` plus the header markup
-  ([Add a logo](../../../docs/customizing.md#add-a-logo)). The creator uploads it through the chat after the release:
+  ([Add a logo](../../../docs/recipes.md#add-a-logo)). The creator uploads it through the chat after the release:
   a PNG or WebP (an SVG logo has to be exported first). Never put a logo file into the theme.
-- **A favicon** works the same way ([Add a favicon](../../../docs/customizing.md#add-a-favicon)); the creator
+- **A favicon** works the same way ([Add a favicon](../../../docs/recipes.md#add-a-favicon)); the creator
   uploads a square PNG through the chat.
 - **The seed can't refer to images**: a new install has none. Media fields in the seed stay unset, so every template
   must look right without its images.
@@ -59,7 +59,7 @@ inline scripts. When it fails, fix the site, not the test ([checks.md](checks.md
 ## Page language
 
 `<html lang>` in the layout, the layout's own words ("Skip to content"), the 404 page, the seed and the `guidelines`
-text, all in the site's language ([Change the page language](../../../docs/customizing.md#change-the-page-language)).
+text, all in the site's language ([Change the page language](../../../docs/recipes.md#change-the-page-language)).
 
 ## A site that is already live
 

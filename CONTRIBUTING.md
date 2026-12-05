@@ -29,8 +29,8 @@ scripts/release [version] # dist/chat-cms-<version>.zip from the committed HEAD
 scripts/deploy [--dry-run] [--yes] # the committed HEAD to an SSH host (docs/operating.md, Deploy from a fork)
 ```
 
-`scripts/css`, `scripts/js` and `scripts/release` are described in [Customizing](docs/customizing.md#styling),
-[Interactive islands](docs/customizing.md#interactive-islands) and
+`scripts/css`, `scripts/js` and `scripts/release` are described in [Styling](docs/recipes.md#styling),
+[Interactive islands](docs/islands.md) and
 [Build your own release zip](docs/customizing.md#build-your-own-release-zip). A local site for trying changes is in
 [Local preview with Docker](docs/customizing.md#local-preview-with-docker).
 

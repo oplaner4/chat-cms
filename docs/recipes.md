@@ -1,0 +1,187 @@
+# Recipes
+
+[chat-cms](../README.md) › [Customizing](customizing.md) › Recipes
+
+Each recipe is a small change in a fork. After any of them run `scripts/css` (when classes changed) and
+`scripts/test`, then follow [the loop](customizing.md#the-loop).
+
+## Add a block type
+
+An opening-hours block, for example. Four edits:
+
+1. Declare it in `app/schema.php`: add `'hours'` to the page's list of `blocks`, and define the block at the end of
+   `'blocks'` (the order there is the order `describe_site` lists them in).
+
+   ```php
+   'hours' => [
+       'fields' => ['rows' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 7, 'items' => [
+           'type' => 'object',
+           'fields' => [
+               'day' => ['type' => 'string', 'maxLength' => 40],
+               'time' => ['type' => 'string', 'maxLength' => 40],
+           ],
+           'required' => ['day', 'time'],
+       ]]],
+       'required' => ['rows'],
+   ],
+   ```
+
+2. Add the template `app/templates/blocks/hours.html.twig`. The block's fields are under `block`. Keep the
+   `block block-hours` classes on the outer element, and output text with plain `{{ … }}` (Twig escapes it). A link
+   field gets `'format' => 'url'` in the schema and is printed with `url(…)`, as in `href="{{ url(block.href) }}"`:
+   the schema then refuses links such as `javascript:`, and `url()` keeps links in the preview inside the preview.
+
+   ```twig
+   <section class="block block-hours my-8">
+   <table class="w-full">
+   <caption class="mb-2 text-left text-lg font-bold">Opening hours</caption>
+   <tbody>
+   {% for row in block.rows %}
+   <tr class="border-b border-border">
+     <th scope="row" class="py-2 text-left font-normal">{{ row.day }}</th>
+     <td class="py-2 text-right">{{ row.time }}</td>
+   </tr>
+   {% endfor %}
+   </tbody>
+   </table>
+   </section>
+   ```
+
+3. Put one into `app/seed.php`, on a page's `blocks`, if the starter site should show it:
+   `['type' => 'hours', 'rows' => [['day' => 'Monday to Friday', 'time' => '9:00 to 17:00']]]`.
+4. `scripts/css` and `scripts/test`: `ShippedThemeTest` finds the new block in the schema, checks that its template
+   exists and renders it with sample content. No test changes.
+
+## Add a settings field
+
+A phone number in the footer, for example. Add the field to `settings` in `app/schema.php`:
+
+```php
+'phone' => ['type' => 'string', 'maxLength' => 40],
+```
+
+Leave it out of `required` and a site that is already live keeps working. Show it in `app/templates/layout.html.twig`
+(`settings` is available in every template), for example inside the footer after the markdown:
+
+```twig
+{% if settings.phone ?? '' %}
+<p class="mt-2"><a href="tel:{{ settings.phone|replace({' ': ''}) }}">{{ settings.phone }}</a></p>
+{% endif %}
+```
+
+## Change colours and fonts
+
+Colours and fonts are tokens in the `@theme` block of `app/styles/site.css`, so one edit restyles every template.
+Change the light value in `@theme` and the dark one in the `prefers-color-scheme: dark` block below it:
+
+```css
+--color-primary: oklch(45% 0.12 155);   /* in @theme */
+--font-sans: Georgia, "Times New Roman", serif;
+```
+
+(and `--color-primary: oklch(78% 0.13 155);` in the dark block). Keep enough contrast between a colour and the one drawn
+on it (`primary` and `primary-foreground`, `background` and `foreground`). Run `scripts/css`.
+
+Fonts come in two ways that work:
+
+- **A system font stack:** fonts the visitor already has, as in the example above. Nothing else to do.
+- **A web font from an outside service**, such as Google Fonts: add its origins (for Google Fonts
+  `https://fonts.googleapis.com` and `https://fonts.gstatic.com`) to `csp_origins` in `app/config.php`, and add a
+  `<link rel="stylesheet" href="…">` to `layout.html.twig`. The render accepts links to other sites. Visitors'
+  browsers then contact that service, which can matter for privacy rules such as the GDPR.
+
+  Each release carries the Content-Security-Policy it was rendered with, so add the origins to the server's
+  `app/config.php` too, before the `rerender` (or, on a new site, before the setup). Otherwise the font stays blocked
+  and `site_health` reports a CSP mismatch until the next render.
+
+Hosting font files with the site is not supported yet. A font link needs no test change: the tests forbid outside
+and inline scripts, not stylesheets.
+
+## Styling
+
+The default styles are written with Tailwind CSS v4. The source is `app/styles/site.css`: tokens in `@theme`,
+`@plugin "@tailwindcss/typography"`, and `@source "../templates"`, so the classes in your Twig templates decide
+what is built. The result is `app/templates/site.css` (first line `/*! chat-cms-styles <hash> */`), which
+`{{ inline_css('site.css') }}` in `layout.html.twig` inlines into every page. Markdown uses the typography
+defaults (`prose dark:prose-invert`) with colours mapped to the tokens; dark mode follows `prefers-color-scheme`.
+
+```bash
+scripts/css               # build app/templates/site.css
+scripts/css --watch       # rebuild while you edit; writes no fingerprint
+scripts/css --fingerprint # print the hash of the built stylesheet
+```
+
+`scripts/css` uses Docker when it is available, unless `TAILWINDCSS=/path/to/tailwindcss` is set: then that executable
+is used and Docker is skipped. Without Docker it uses a host `tailwindcss` executable. Either way its version must match
+`app/styles/tailwind.lock`. After pulling a change to `app/styles/tailwind.lock`, run `docker compose build dev` (the
+dev image holds the pinned Tailwind). Run `scripts/css` (without `--watch`) before you commit, and commit `app/styles/`
+and `app/templates/` together (the server's check fingerprints both; build the zip with `scripts/release`). `cms check`
+reports `styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
+
+To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used" and
+`ShippedStylesTest` skips itself.
+Agents that style templates should use the `tailwind-design-system` skill in `.agents/skills`
+(linked from `.claude/skills`).
+
+## Add a logo
+
+A `logo` field of type `media` in `settings` (`'logo' => ['type' => 'media']` in `app/schema.php`; optional), and the
+header link in `layout.html.twig` shows it when it is set. `media()` gives `url`, `alt`, `width` and `height`; the
+alt text is the one stored with the image in the media library.
+
+```twig
+{% set logo = (settings.logo ?? null) ? media(settings.logo) : null %}
+<a class="text-lg font-bold text-foreground no-underline" href="{{ url('/') }}">
+  {% if logo %}
+    <img class="h-8 w-auto" src="{{ logo.url }}" alt="{{ logo.alt }}">
+  {% else %}
+    {{ settings.siteName ?? '' }}
+  {% endif %}
+</a>
+```
+
+The header shows the logo instead of the site name, so the logo needs real alt text when it is uploaded through the
+chat, for example the bakery's name.
+
+Then ask the agent to set the logo from the chat. Run `scripts/css` if you used classes that are new.
+
+## Change the page language
+
+Change `<html lang="en">` in `app/templates/layout.html.twig` to your language, for example `lang="cs"`. Screen readers
+and search engines use it. The words of the layout itself ("Skip to content", the preview bar) are in the template:
+translate them there.
+
+## Write the starter content
+
+`app/seed.php` returns the entries a new install starts with, and must fit `app/schema.php`:
+
+```php
+return [
+    ['type' => 'settings', 'id' => 'settings', 'data' => ['siteName' => 'My shop', 'menu' => [], 'footer' => '…']],
+    ['type' => 'page', 'id' => 'home', 'data' => [
+        'slug' => '', 'title' => 'Home', 'description' => '…', 'blocks' => [],
+    ]],
+];
+```
+
+The `slug` of a page is its address; the home page has the empty one. Seed content cannot refer to uploaded images,
+since a new install has none: add those from the chat. The seed only runs on a new install (`cms init`, or the setup
+page); `scripts/test` checks it against the schema and that it has a home page (`ShippedThemeTest`). Content that is
+already live is never touched.
+
+## Add a favicon
+
+Like the logo: an optional `favicon` field of type `media` in `settings` (`'favicon' => ['type' => 'media']`), and in
+the `<head>` of `layout.html.twig` a link that appears only when the field is set:
+
+```twig
+{% set favicon = (settings.favicon ?? null) ? media(settings.favicon) : null %}
+{% if favicon %}<link rel="icon" href="{{ favicon.url }}">{% endif %}
+```
+
+Then upload a square PNG through the chat and ask the agent to set it as the favicon. Files of your own in the theme
+are not supported, so the favicon is an image in the media library.
+
+## Add an island
+
+An interactive widget on a page: see [Interactive islands](islands.md).

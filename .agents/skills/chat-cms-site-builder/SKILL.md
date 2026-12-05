@@ -45,26 +45,26 @@ Details and wording: [interview.md](interview.md).
 ## Phase 2: build
 
 In this order, each step with its checks from [checks.md](checks.md). How-to for each step:
-[Recipes](../../../docs/customizing.md#recipes).
+[Recipes](../../../docs/recipes.md).
 
 1. **Content model**, `app/schema.php`: the block types and fields of the plan, with limits sized for real content
-   ([Add a block type](../../../docs/customizing.md#add-a-block-type),
-   [Add a settings field](../../../docs/customizing.md#add-a-settings-field)). Remove demo blocks the plan doesn't use,
+   ([Add a block type](../../../docs/recipes.md#add-a-block-type),
+   [Add a settings field](../../../docs/recipes.md#add-a-settings-field)). Remove demo blocks the plan doesn't use,
    but only on a site that isn't online. On a live site keep the old block types until the content has moved, over two
    releases ([pitfalls.md](pitfalls.md#a-site-that-is-already-live)).
 2. **Starter content**, `app/seed.php`: the settings (site name, menu), the `guidelines` text from the interview, and
    the planned pages built from the new blocks, in the site's language
-   ([Write the starter content](../../../docs/customizing.md#write-the-starter-content)). Every new block type
+   ([Write the starter content](../../../docs/recipes.md#write-the-starter-content)). Every new block type
    appears at least once.
 3. **Templates**: layout, page, one per block, 404
    ([Content and templates](../../../docs/customizing.md#content-and-templates),
-   [Change the page language](../../../docs/customizing.md#change-the-page-language),
-   [Add a logo](../../../docs/customizing.md#add-a-logo)).
+   [Change the page language](../../../docs/recipes.md#change-the-page-language),
+   [Add a logo](../../../docs/recipes.md#add-a-logo)).
 4. **Styles**: tokens in `app/styles/site.css`, then `scripts/css`
-   ([Change colours and fonts](../../../docs/customizing.md#change-colours-and-fonts),
-   [Styling](../../../docs/customizing.md#styling)). Use the `tailwind-design-system` skill for tokens and classes.
+   ([Change colours and fonts](../../../docs/recipes.md#change-colours-and-fonts),
+   [Styling](../../../docs/recipes.md#styling)). Use the `tailwind-design-system` skill for tokens and classes.
 5. **Islands**, only where the plan has an interactive part that plain HTML can't do (an FAQ is `<details>`, no
-   script): [Add an island](../../../docs/customizing.md#add-an-island), then `scripts/js` and `scripts/css`.
+   script): [Add an island](../../../docs/islands.md), then `scripts/js` and `scripts/css`.
 6. **Fresh install (required):** the starter site installed into `dist/fresh/` and every page checked against the
    plan ([checks.md](checks.md#fresh-install-required)). Can't run it? Say so in the hand-over; never claim it.
 7. **Full `scripts/test` and `scripts/lint` on the final state**, as the last commands after your last edit (not
@@ -96,7 +96,7 @@ Tell the creator, in plain words:
 
 - Output content with `{{ … }}`; markdown fields with `|markdown`. Never `|raw` on content.
 - Link fields get `'format' => 'url'` in the schema and are printed with `url(…)`, never as a raw `href="{{ … }}"`
-  ([Add a block type](../../../docs/customizing.md#add-a-block-type), step 2).
+  ([Add a block type](../../../docs/recipes.md#add-a-block-type), step 2).
 - No inline scripts, no `on…=` attributes, no script from another site. `csp_origins` is for images, styles, fonts
   and frames only.
 - Seed and schema agree (`scripts/test` checks it). On a live site, never ship a schema the live content doesn't fit.
@@ -126,7 +126,9 @@ Tell the creator, in plain words:
 - [interview.md](interview.md): what to find out, how to ask, the word list, the site plan.
 - [checks.md](checks.md): what to run after each change, what a failure means, the fresh install.
 - [pitfalls.md](pitfalls.md): the traps, live-site changes, and what a site can't do with the alternatives.
-- Docs: [Customizing](../../../docs/customizing.md), [Getting started](../../../docs/getting-started.md),
+- Docs: [Customizing](../../../docs/customizing.md), [Recipes](../../../docs/recipes.md),
+  [Interactive islands](../../../docs/islands.md), [Images and files](../../../docs/media.md),
+  [Getting started](../../../docs/getting-started.md),
   [Operating](../../../docs/operating.md), [Configuration](../../../docs/configuration.md),
   [Known limitations](../../../docs/reference.md#known-limitations),
   [Security notes](../../../docs/reference.md#security-notes).

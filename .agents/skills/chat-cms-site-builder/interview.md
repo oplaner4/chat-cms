@@ -79,7 +79,7 @@ plan.
 
 - A kind of section → a block type; its rows → an `array` of `object`s with `maxItems`.
 - Something on every page → a field in `settings`, optional.
-- The logo → a `media` field in `settings` ([Add a logo](../../../docs/customizing.md#add-a-logo)).
+- The logo → a `media` field in `settings` ([Add a logo](../../../docs/recipes.md#add-a-logo)).
 - The tone answers → the `guidelines` text in `app/seed.php`, in the site's language.
 - Limits: long enough for real text in the site's language (Czech and German words run long), short enough for
   the design; see [pitfalls.md](pitfalls.md#schema-limits).

@@ -20,7 +20,7 @@ them.
 - **Apache or LiteSpeed that reads `.htaccess` files**, with `mod_rewrite` and `mod_headers`. PHP can run as mod_php
   or as PHP-FPM.
 - **`memory_limit = 256M`** or more is recommended. With 128M, photos above about 7 megapixels are refused. See
-  [Images and files](customizing.md#images-and-files).
+  [Images and files](media.md).
 - An `https://` address for the site. Sign-in from hosted clients such as claude.ai needs it.
 
 ## Deploy on FTP-only hosting
@@ -78,7 +78,7 @@ With a shell on the server, `php app/bin/cms init` installs without `allow_setup
 1. **Fork or clone** the repository. Your fork holds the same `app/` and `public_html/` as the zip, plus the tests
    and scripts.
 2. **Customize** in Git: edit `app/schema.php`, the templates and the styles, and preview them locally in Docker. See
-   [Customizing](customizing.md) and its [recipes](customizing.md#recipes). `app/seed.php` holds the starter content
+   [Customizing](customizing.md) and its [recipes](recipes.md). `app/seed.php` holds the starter content
    a new install gets. AI agents that build the site follow the `chat-cms-site-builder` skill in `.agents/skills`.
    Keep your `app/config.php` out of Git (it holds secrets).
 3. **Build your own zip** with `scripts/release`, from the committed HEAD. See
