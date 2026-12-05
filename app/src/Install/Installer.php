@@ -11,6 +11,8 @@ use ChatCms\Error\AlreadyInstalled;
 use ChatCms\Paths;
 use ChatCms\Release\ReleaseService;
 use ChatCms\Role;
+use ChatCms\Schema\ContentValidator;
+use ChatCms\Error\UnknownType;
 use ChatCms\Store\Manifest;
 use ChatCms\Store\ManifestStore;
 
@@ -36,6 +38,7 @@ final class Installer
         private ManifestStore $manifests,
         private Paths $p,
         private Clock $clock,
+        private ContentValidator $validator,
     ) {
     }
 
@@ -59,6 +62,7 @@ final class Installer
             throw new AlreadyInstalled();
         }
         $seed = SeedFile::load($this->p->seedFile()); // a broken file must leave nothing behind
+        $this->checkAgainstSchema($seed);
         foreach ([$this->p->data, $this->p->entries(), $this->p->releases(), $this->p->locks(), $this->p->cache(), $this->p->public . '/releases'] as $dir) {
             if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
                 throw new \RuntimeException("Cannot create directory $dir");
@@ -84,6 +88,25 @@ final class Installer
             throw new \RuntimeException('Cannot write ' . $this->marker());
         }
         return $release;
+    }
+
+    /**
+     * Every entry must fit the schema before anything is created, or a late failure would leave a partial draft.
+     * @param list<array{type: string, id: string, data: array<string, mixed>}> $seed
+     */
+    private function checkAgainstSchema(array $seed): void
+    {
+        foreach ($seed as $e) {
+            try {
+                $errors = $this->validator->validate($e['type'], $e['data'], $this->draft->mediaExists(...));
+            } catch (UnknownType $t) {
+                throw new \RuntimeException("Seed entry {$e['type']}/{$e['id']} in {$this->p->seedFile()}: {$t->getMessage()}", 0, $t);
+            }
+            if ($errors !== []) {
+                $problems = implode('; ', array_map(static fn ($f) => "$f->path: $f->message", $errors));
+                throw new \RuntimeException("Seed entry {$e['type']}/{$e['id']} does not fit the schema ({$this->p->seedFile()}): $problems");
+            }
+        }
     }
 
     /** A release that went live once ('failed' and 'rendering' ones do not count, see install()). */

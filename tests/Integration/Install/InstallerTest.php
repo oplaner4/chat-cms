@@ -6,6 +6,7 @@ namespace ChatCms\Tests\Integration\Install;
 
 use ChatCms\App;
 use ChatCms\Config;
+use ChatCms\Install\SeedFile;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
 use ChatCms\Error\AlreadyInstalled;
@@ -56,8 +57,47 @@ final class InstallerTest extends TestCase
             self::assertStringContainsString($this->site->paths->seedFile(), $e->getMessage());
         }
         self::assertFileDoesNotExist($this->site->paths->data . '/installed');
-        self::assertSame([], glob($this->site->paths->entries() . '/*') ?: []);
-        self::assertSame([], $this->app->draft->changes()->changes);
+        $this->assertNothingCreated();
+    }
+
+    public function test_seed_entry_that_does_not_fit_the_schema_fails_install_before_anything_is_created(): void
+    {
+        $valid = SeedFile::load($this->site->paths->seedFile())[0];
+        $invalid = ['type' => 'page', 'id' => 'home', 'data' => ['slug' => '', 'title' => 5, 'blocks' => []]];
+        file_put_contents($this->site->paths->seedFile(), '<?php return ' . var_export([$valid, $invalid], true) . ';');
+        try {
+            $this->app->installer->install();
+            self::fail('install() must fail');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString($this->site->paths->seedFile(), $e->getMessage());
+            self::assertStringContainsString('page/home', $e->getMessage());
+            self::assertStringContainsString('/title', $e->getMessage());
+        }
+        self::assertFalse($this->app->installer->isInstalled());
+        $this->assertNothingCreated();
+    }
+
+    public function test_seed_entry_of_an_unknown_type_fails_install_naming_the_file(): void
+    {
+        file_put_contents($this->site->paths->seedFile(), '<?php return [["type" => "nope", "id" => "x", "data" => []]];');
+        try {
+            $this->app->installer->install();
+            self::fail('install() must fail');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString($this->site->paths->seedFile(), $e->getMessage());
+            self::assertStringContainsString('nope/x', $e->getMessage());
+        }
+        $this->assertNothingCreated();
+    }
+
+    /** The installer creates these directories; TempSite does not, so their absence proves it stopped first. */
+    private function assertNothingCreated(): void
+    {
+        $paths = $this->site->paths;
+        foreach ([$paths->entries(), $paths->releases(), $paths->public . '/releases'] as $dir) {
+            self::assertDirectoryDoesNotExist($dir);
+        }
+        self::assertFileDoesNotExist($paths->data . '/.htaccess');
     }
 
     public function test_seed_entries_use_system_actor(): void

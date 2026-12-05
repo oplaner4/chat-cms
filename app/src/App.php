@@ -80,7 +80,7 @@ final class App
         $retention = new Retention($p, $manifests, $live);
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);
         $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
-        $installer = new Installer($draft, $releases, $manifests, $p, $clock);
+        $installer = new Installer($draft, $releases, $manifests, $p, $clock, $validator);
         $limits = new MediaLimits($c);
         $media = new MediaLibrary(
             $p, new MediaProcessor($limits), $draft, $manifests, $entries,
