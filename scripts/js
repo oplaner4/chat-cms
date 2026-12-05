@@ -1,0 +1,111 @@
+#!/bin/sh
+# Builds app/templates/islands.js and islands.css from app/islands/ with Vite (pnpm, package.json at the repo root).
+# Usage: scripts/js                      build, with the fingerprint banner (commit both files)
+#        scripts/js --watch              rebuild on change, without the banner
+#        scripts/js --fingerprint [dir]  print "src=<hash> build=<hash>" (dir = the repository root, default this one)
+#
+# On a machine with Docker this re-runs itself in the node service of compose.yaml (Node and pnpm live only there).
+# Without Docker it uses the host's pnpm, whose version must equal "packageManager" in package.json.
+set -eu
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+# Node 25+ no longer ships corepack, so the container fetches this pinned one; it runs the pnpm of packageManager.
+corepack=corepack@0.37.0
+
+if command -v sha256sum >/dev/null 2>&1; then sha=sha256sum; else sha="shasum -a 256"; fi
+
+if [ "${1:-}" = "--fingerprint" ]; then
+    # Same algorithm and file selection as IslandFingerprint (PHP): sorted relative paths, sha256 over the lines
+    # "<sha256 of file>  <path>\n", dotfiles skipped; src = islands/** relative to app/, build = app/islands/** and
+    # those of the four tooling files that exist, relative to the repository root.
+    root="${2:-$repo}"
+    cd "$root"
+    [ -d app/islands ] || { echo "js: $root/app/islands does not exist" >&2; exit 1; }
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT INT TERM
+    # Files are regular files and symlinks to regular files (symlinked folders are not followed), like PHP.
+    # Each step is its own command, so a failure anywhere stops the script before a fingerprint is printed.
+    find app/islands -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) \
+        \( -path '*\\*' -o -path '*
+*' \) -print > "$work/bad"
+    if [ -s "$work/bad" ]; then
+        echo "js: a path may not contain a backslash or a newline: $(head -n 1 "$work/bad")" >&2
+        exit 1
+    fi
+    find app/islands -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) -print0 > "$work/islands"
+    # src: the same files, relative to app/.
+    (cd app && find islands -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) -print0) > "$work/src"
+    cp "$work/islands" "$work/build"
+    for f in package.json pnpm-lock.yaml vite.config.ts tsconfig.json; do
+        if [ -f "$f" ]; then printf '%s\0' "$f" >> "$work/build"; fi
+    done
+    # Prints the fingerprint of the NUL-separated list $1, with paths relative to the current folder.
+    fingerprint() {
+        LC_ALL=C sort -z < "$1" > "$work/sorted"
+        : > "$work/lines"
+        # xargs with no input would run $sha on stdin.
+        if [ -s "$work/sorted" ]; then xargs -0 $sha < "$work/sorted" > "$work/lines"; fi
+        $sha < "$work/lines" | cut -d ' ' -f 1
+    }
+    build="$(fingerprint "$work/build")"
+    src="$(cd app && fingerprint "$work/src")"
+    echo "src=$src build=$build"
+    exit 0
+fi
+
+if [ -z "${CHATCMS_IN_NODE:-}" ] && command -v docker >/dev/null 2>&1; then
+    # compose.yaml runs the node container as this user, so the files it writes stay ours (bash has UID already).
+    : "${UID:=$(id -u)}"
+    GID="$(id -g)"
+    export UID GID
+    cd "$repo"
+    if [ "${1:-}" = "--watch" ]; then
+        exec docker compose run --rm node scripts/js "$@"
+    fi
+    exec docker compose run --rm -T node scripts/js "$@"
+fi
+
+cd "$repo"
+[ -d app/islands ] || { echo "js: app/islands does not exist; there is nothing to build" >&2; exit 1; }
+pinned="$(sed -n 's/^ *"packageManager": *"pnpm@\([^"]*\)".*$/\1/p' package.json)"
+[ -n "$pinned" ] || { echo "js: package.json has no \"packageManager\": \"pnpm@<version>\"" >&2; exit 1; }
+
+if [ -n "${CHATCMS_IN_NODE:-}" ]; then
+    pnpm="npx --yes $corepack pnpm"
+else
+    pnpm=pnpm
+    found="$(pnpm --version 2>/dev/null || true)"
+    if [ "$found" != "$pinned" ]; then
+        echo "js: pnpm $pinned is required by packageManager in package.json (found: ${found:-none})" >&2
+        exit 1
+    fi
+fi
+
+$pnpm install --frozen-lockfile ${PNPM_STORE_DIR:+--store-dir "$PNPM_STORE_DIR"}
+$pnpm exec tsc
+
+if [ "${1:-}" = "--watch" ]; then
+    echo "js: watch output has no fingerprint; run scripts/js before committing" >&2
+    ISLANDS_OUT_DIR=app/templates exec $pnpm exec vite build --watch
+fi
+
+# Vite writes outside app/ (.islands-build/, see vite.config.ts); the final files are moved into place.
+out=.islands-build
+rm -rf "$out"
+$pnpm exec vite build
+files="$(cd "$out" && find . ! -name . | LC_ALL=C sort | tr '\n' ' ')"
+case "$files" in
+    "./islands.js " | "./islands.css ./islands.js ") ;;
+    *) echo "js: Vite must emit only islands.js and islands.css; it emitted: $files" >&2; exit 1 ;;
+esac
+[ -f "$out/islands.css" ] || : > "$out/islands.css"
+
+banner="/*! chat-cms-islands $("$repo/scripts/js" --fingerprint) */"
+tmpjs="app/templates/.islands.js.$$"
+tmpcss="app/templates/.islands.css.$$"
+trap 'rm -f "$tmpjs" "$tmpcss"' EXIT INT TERM
+{ printf '%s\n' "$banner"; cat "$out/islands.js"; } > "$tmpjs"
+{ printf '%s\n' "$banner"; cat "$out/islands.css"; } > "$tmpcss"
+mv "$tmpjs" app/templates/islands.js
+mv "$tmpcss" app/templates/islands.css
+rm -rf "$out"

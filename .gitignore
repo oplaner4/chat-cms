@@ -9,3 +9,5 @@
 /dist/
 /deploy.env
 /captainhook.config.json
+/node_modules/
+/.islands-build/

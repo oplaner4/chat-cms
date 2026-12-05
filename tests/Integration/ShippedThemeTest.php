@@ -102,7 +102,7 @@ final class ShippedThemeTest extends TestCase
             }
             self::assertStringNotContainsString('autoescape false', $src, (string) $f);
         }
-        self::assertSame(10, $count, 'eight Twig templates, components/button.html.twig and site.css');
+        self::assertSame(12, $count, 'eight Twig templates, components/button.html.twig, site.css, islands.js and islands.css');
     }
 
     public function test_layout_has_no_external_requests_or_scripts(): void

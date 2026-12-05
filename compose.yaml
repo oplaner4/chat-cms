@@ -9,6 +9,22 @@ services:
     environment:
       COMPOSER_HOME: /tmp/composer
       CHATCMS_IN_DOCKER: "1"
+  node:
+    # Builds the islands bundle (scripts/js). Node and pnpm exist only here, never on the host or the server.
+    image: node:26.14.0-bookworm-slim
+    volumes:
+      - .:/repo
+      # The image's /var/tmp is world-writable (1777); a new named volume copies that mode, so any UID can use it.
+      - pnpm-store:/var/tmp
+    user: "${UID:-1000}:${GID:-1000}"
+    working_dir: /repo
+    environment:
+      CHATCMS_IN_NODE: "1"
+      HOME: /tmp
+      COREPACK_HOME: /tmp/corepack
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      PNPM_STORE_DIR: /var/tmp/pnpm-store
+      npm_config_update_notifier: "false"
   web:
     build:
       context: .
@@ -25,3 +41,6 @@ services:
       # Run Apache as the host user, who owns data/ after `cms init` in the dev container.
       APACHE_RUN_USER: "#${UID:-1000}"
       APACHE_RUN_GROUP: "#${GID:-1000}"
+
+volumes:
+  pnpm-store:

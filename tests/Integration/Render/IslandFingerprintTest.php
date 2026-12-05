@@ -113,4 +113,70 @@ final class IslandFingerprintTest extends TestCase
         $this->put('app/islands/main.tsx', 'changed');
         self::assertFalse(IslandFingerprint::isCurrent($this->paths));
     }
+    /** @return array{0: int, 1: string} exit code and output of scripts/js --fingerprint on the temp repo */
+    private function shellFingerprint(): array
+    {
+        $out = [];
+        $code = 0;
+        exec('sh ' . escapeshellarg(dirname(__DIR__, 3) . '/scripts/js') . ' --fingerprint ' . escapeshellarg($this->root) . ' 2>&1', $out, $code);
+        return [$code, trim(implode("\n", $out))];
+    }
+
+    private function expectedShell(): string
+    {
+        return 'src=' . IslandFingerprint::src($this->paths) . ' build=' . IslandFingerprint::build($this->root);
+    }
+
+    public function test_shell_and_php_agree(): void
+    {
+        $this->put('app/islands/main.tsx', 'main');
+        $this->put('app/islands/Lightbox.tsx', 'lightbox');
+        $this->put('app/islands/sub dir/a b.tsx', 'nested');
+        $this->put('app/islands/.hidden', 'ignored');
+        $this->put('app/islands/.cache/x', 'ignored');
+        $this->put('shared/x.ts', 'linked');
+        symlink('../../shared/x.ts', $this->root . '/app/islands/linked.ts');
+        symlink('../../shared', $this->root . '/app/islands/linked-dir');
+        $this->put('package.json', '{}');
+        $this->put('pnpm-lock.yaml', 'lock');
+        $this->put('vite.config.ts', 'vite');
+        $this->put('tsconfig.json', 'ts');
+        $this->put('app/templates/islands.js', 'ignored');
+        $this->put('node_modules/x/index.js', 'ignored');
+
+        [$code, $out] = $this->shellFingerprint();
+        self::assertSame(0, $code, $out);
+        self::assertSame($this->expectedShell(), $out);
+    }
+
+    public function test_shell_and_php_agree_when_a_tooling_file_is_missing(): void
+    {
+        $this->put('app/islands/main.tsx', 'main');
+        $this->put('package.json', '{}');
+        $this->put('pnpm-lock.yaml', 'lock');
+        $this->put('tsconfig.json', 'ts');
+
+        [$code, $out] = $this->shellFingerprint();
+        self::assertSame(0, $code, $out);
+        self::assertSame($this->expectedShell(), $out);
+    }
+
+    public function test_shell_fingerprint_fails_without_the_islands_folder(): void
+    {
+        [$code, $out] = $this->shellFingerprint();
+        self::assertNotSame(0, $code);
+        self::assertStringContainsString('app/islands', $out);
+    }
+
+    public function test_shell_rejects_a_path_with_a_newline_like_php(): void
+    {
+        $dir = $this->root . "/app/islands/a\nb";
+        if (!@mkdir($dir, 0777, true) || @file_put_contents($dir . '/x.ts', 'x') === false) {
+            self::markTestSkipped('This file system refuses newlines in names.');
+        }
+        [$code] = $this->shellFingerprint();
+        self::assertNotSame(0, $code);
+        $this->expectException(\RuntimeException::class);
+        IslandFingerprint::src($this->paths);
+    }
 }
