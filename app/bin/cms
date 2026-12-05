@@ -35,7 +35,7 @@ const USAGE = <<<'TXT'
     Usage: cms <command>
 
     Commands:
-      init     Seed the demo content and publish the first release
+      init     Seed the starter content (app/seed.php) and publish the first release
       render   Re-render the live release (after changing templates or the schema)
       status   Show the live release, pointer mode, draft state and code changes
       check    Run the local health checks (exit 1 when one fails)

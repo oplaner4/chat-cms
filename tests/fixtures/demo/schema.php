@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+// Frozen copy of the demo taken when this fixture was added. Update it only when a core test needs it; it is not
+// the fork's site (that is app/schema.php).
+
 // The content model of the site. Edit it to fit your site; templates live in app/templates/.
 // Field types: string, markdown, media, number, integer, boolean, object, array.
 return [

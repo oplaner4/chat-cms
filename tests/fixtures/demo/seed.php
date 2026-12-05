@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+// Frozen copy of the demo taken when this fixture was added. Update it only when a core test needs it; it is not
+// the fork's site (that is app/seed.php).
+
 /** The content a fresh site starts with: a list of ['type' => ..., 'id' => ..., 'data' => [...]]; it must fit schema.php. */
 return [
     ['type' => 'settings', 'id' => 'settings', 'data' => [

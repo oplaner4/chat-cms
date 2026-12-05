@@ -7,20 +7,22 @@ should look, so you can propose a plan they can say yes to.
 
 Goals, roughly in this order. Skip any the creator already answered; stop asking once you can write the plan.
 
-1. **Purpose and audience:** what the site is for, who visits it.
-2. **What a visitor should do:** come by, call, write an email, book elsewhere, read.
-3. **Pages:** which pages, and what each one shows. Offer a starting set ("Home, Our products, Visit us").
-4. **Repeating things:** kinds of information that come in rows or cards (opening hours, products, people, events,
+1. **Is the site already online,** even with the sample pages? Ask it first: it decides how the build ships
+   ([pitfalls.md](pitfalls.md#a-site-that-is-already-live)).
+2. **Purpose and audience:** what the site is for, who visits it.
+3. **What a visitor should do:** come by, call, write an email, book elsewhere, read.
+4. **Pages:** which pages, and what each one shows. Offer a starting set ("Home, Our products, Visit us").
+5. **Repeating things:** kinds of information that come in rows or cards (opening hours, products, people, events,
    questions and answers). Each becomes a section type of its own; ask how many there usually are, not what they are.
-5. **Site-wide details:** what appears on every page: a phone number or email in the footer, social links, a logo.
+6. **Site-wide details:** what appears on every page: a phone number or email in the footer, social links, a logo.
    Ask *whether* the site shows them, never for the number or the address itself.
-6. **Look:** brand colours (a hex value, a photo, or "warm", "calm"), a font they like, the mood, sites they like or
+7. **Look:** brand colours (a hex value, a photo, or "warm", "calm"), a font they like, the mood, sites they like or
    dislike, whether a dark version for phones set to dark mode is welcome.
-7. **Language** of the site (and whether one or more; chat-cms sites have one).
-8. **Interactive parts:** anything that opens, slides or filters. Plain HTML first (see the build step for islands).
-9. **Who writes and in what tone:** feeds the `guidelines` entry (the chat's standing instructions): formal or
+8. **Language** of the site (and whether one or more; chat-cms sites have one).
+9. **Interactive parts:** anything that opens, slides or filters. Plain HTML first (see the build step for islands).
+10. **Who writes and in what tone:** feeds the `guidelines` entry (the chat's standing instructions): formal or
    friendly, "we" or "I", words to avoid, always ask before publishing.
-10. **Images they have:** photos, a logo (as PNG or WebP; an SVG must be exported first). They upload them through the
+11. **Images they have:** photos, a logo (as PNG or WebP; an SVG must be exported first). They upload them through the
     chat after the build; you only plan where images go.
 
 Facts the creator volunteers (the bakery's name, the street) go into the starter content. Facts you would have to ask
@@ -64,7 +66,8 @@ After the last answer, send the plan in plain words, in this shape:
    and visitors' browsers then contact that service, which matters for privacy rules).
 5. **Interactive parts**, if any.
 6. **What the site starts with:** the pages above with sample text in the site's language that says what to fill in;
-   nothing invented as fact.
+   nothing invented as fact. On a site that is already online the starter pages don't appear (the seed runs only
+   on a new install): say so, and that the creator asks the chat to create them.
 7. **What you'll write through the chat afterwards:** the hours, products, texts, photos, logo.
 8. **Not included**, each with the reason in one line and what the site does instead.
 

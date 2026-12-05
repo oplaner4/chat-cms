@@ -47,7 +47,9 @@ In this order, each step with its checks from [checks.md](checks.md). How-to for
 
 1. **Content model**, `app/schema.php`: the block types and fields of the plan, with limits sized for real content
    ([Add a block type](../../../docs/customizing.md#add-a-block-type),
-   [Add a settings field](../../../docs/customizing.md#add-a-settings-field)). Remove demo blocks the plan doesn't use.
+   [Add a settings field](../../../docs/customizing.md#add-a-settings-field)). Remove demo blocks the plan doesn't use,
+   but only on a site that isn't online. On a live site keep the old block types until the content has moved, over two
+   releases ([pitfalls.md](pitfalls.md#a-site-that-is-already-live)).
 2. **Starter content**, `app/seed.php`: the settings (site name, menu), the `guidelines` text from the interview, and
    the planned pages built from the new blocks, in the site's language
    ([Write the starter content](../../../docs/customizing.md#write-the-starter-content)). Every new block type
@@ -85,7 +87,8 @@ Tell the creator, in plain words:
   opening hours"); the `guidelines` entry tells the chat how to write for this site.
 - **What was left out** because it needs chat-cms changes, with what the site does instead.
 - On a site that is already live: the release order and the content moves from
-  [pitfalls.md](pitfalls.md#a-site-that-is-already-live).
+  [pitfalls.md](pitfalls.md#a-site-that-is-already-live); the starter pages don't appear there (the seed runs only
+  on a new install), so the creator asks the chat to create them.
 
 ## Always
 
@@ -97,8 +100,9 @@ Tell the creator, in plain words:
 - Seed and schema agree (`scripts/test` checks it). On a live site, never ship a schema the live content doesn't fit.
 - Images come only through the chat's media library: JPEG, PNG, WebP or GIF, never SVG, always with alt text.
 - Rebuilt `site.css` and `islands.*` are committed with their sources. `app/config.php` is never committed.
-- Change only the site: `app/schema.php`, `app/seed.php`, `app/templates/`, `app/styles/`, `app/islands/` and the
-  theme tests. Leave `app/src/`, `scripts/`, `public_html/` and `docs/` as they are.
+- Change only the site: `app/schema.php`, `app/seed.php`, `app/templates/`, `app/styles/`, `app/islands/`, the
+  theme tests and the local `app/config.php` (git-ignored).
+  Leave `app/src/`, `scripts/`, `public_html/` and `docs/` as they are.
 
 ## Red flags
 

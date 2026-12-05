@@ -41,7 +41,7 @@ by FTP, see [Operations](operating.md#operations).
 
 | Command | What it does |
 |---|---|
-| `cms init` | Seeds the demo content and publishes the first release (no `allow_setup` needed) |
+| `cms init` | Seeds the starter content (`app/seed.php`) and publishes the first release (no `allow_setup` needed) |
 | `cms render` | Re-renders the live release, after changing templates or the schema |
 | `cms status` | Shows the live release, pointer mode, draft state and code changes |
 | `cms check` | Runs the local health checks (exit 1 when one fails) |

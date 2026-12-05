@@ -29,8 +29,9 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# The site copy (the code of app/ with the demo site of tests/fixtures/demo/), laid out the hard way: app/ and data/ inside the web root (hosting without a folder above it), so
-# app/.htaccess and the data/.htaccess written by setup are exercised. No media, releases or config of the developer.
+# The site copy (the code of app/ with the demo site of tests/fixtures/demo/), laid out the hard way: app/ and data/
+# inside the web root (hosting without a folder above it), so app/.htaccess and the data/.htaccess written by setup
+# are exercised. No media, releases or config of the developer.
 pub="$CHATCMS_HTTP_TMP/site/public_html"
 mkdir -p "$pub/media"
 cp public_html/index.php public_html/.htaccess "$pub/"

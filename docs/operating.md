@@ -79,9 +79,15 @@ early.
 How to upgrade depends on how you got the site.
 
 - **Zip:** upload the new `app/` and `public_html/` files (`public_html/index.php`, `public_html/.htaccess` and
-  `public_html/media/.htaccess`). First keep a copy of `app/config.php`, `app/schema.php`, `app/templates/` and
-  `app/styles/` if you customized them, and put them back afterwards. Then run `rerender` once.
-- **Fork:** merge upstream into your fork, then rebuild the zip or upload the changed files. Then run `rerender` once.
+  `public_html/media/.htaccess`). First keep a copy of `app/config.php`, and of `app/schema.php`, `app/templates/` and
+  `app/styles/` if you customized this site before (a design of your own now lives in a fork, see
+  [Fork path](getting-started.md#fork-path)), and put them back afterwards. Then run `rerender` once.
+- **Fork:** merge upstream into your fork, build the zip with `scripts/release` and upload it as for a new site, or
+  deploy with `scripts/deploy`. Then run `rerender` once. In a conflict, the files that belong to your site keep your
+  side: `app/schema.php`, `app/seed.php`, `app/templates/`, `app/styles/`, `app/islands/` and the `Shipped*` tests. If
+  your fork changed `app/src/Install/SeedContent.php` in an earlier version (the seed now lives in `app/seed.php`),
+  move your entries into `app/seed.php` and accept the deletion of `SeedContent.php`; otherwise your starter content
+  silently becomes the demo.
 - **With SSH:** see [Upgrade with rsync](#upgrade-with-rsync) below. It removes files the new version no longer has,
   which an FTP upload can't do. A fork can do all of it with one command, from your computer or from GitHub Actions:
   [Deploy from a fork](#deploy-from-a-fork).

@@ -4,8 +4,8 @@
 
 Twig escapes `{{ … }}`; keep autoescape on. Formatted text is `{{ block.body|markdown }}` (Markdown escapes raw HTML).
 Never `|raw` on content, never build HTML from content in a string. Attributes get `{{ … }}` too. A link from content
-needs `'format' => 'url'` on its schema field and `href="{{ url(block.href) }}"` in the template: a raw
-`href="{{ block.href }}"` lets the chat save a `javascript:` link and sends preview links to the live site.
+needs the `url` format and `url(…)` in the template
+([Add a block type](../../../docs/customizing.md#add-a-block-type), step 2).
 
 ## Scripts and outside resources
 
@@ -13,9 +13,8 @@ The live pages run only scripts from the site itself
 ([Security notes](../../../docs/reference.md#security-notes)). So: no inline `<script>`, no `onclick=` and similar,
 no script tags pointing at another site. `csp_origins` in `app/config.php`
 ([Configuration](../../../docs/configuration.md)) adds origins for images, styles, fonts and frames, never scripts.
-Each origin must also be in the server's `app/config.php` (not in Git), added **before** the `rerender` or deploy
-that ships the link (on a new site, before the setup): a release keeps the policy it was rendered with, so a late
-edit leaves the font blocked and `site_health` reports a CSP mismatch until the next render. Tell the creator.
+Each origin must also be in the server's `app/config.php`, before the `rerender` or deploy that ships the link
+([timing](../../../docs/customizing.md#change-colours-and-fonts)). Tell the creator.
 
 ## Fonts
 
@@ -40,9 +39,8 @@ print `media(id).alt`. Use `variants` for `srcset` as the gallery template does.
 - **The logo** is an optional `media` field in `settings` plus the header markup
   ([Add a logo](../../../docs/customizing.md#add-a-logo)). The creator uploads it through the chat after the release:
   a PNG or WebP (an SVG logo has to be exported first). Never put a logo file into the theme.
-- **A favicon** works the same way: an optional `favicon` media field in `settings`, and in the layout's `<head>`
-  `{% set favicon = (settings.favicon ?? null) ? media(settings.favicon) : null %}` and, when set,
-  `<link rel="icon" href="{{ favicon.url }}">`. The creator uploads a square PNG through the chat.
+- **A favicon** works the same way ([Add a favicon](../../../docs/customizing.md#add-a-favicon)); the creator
+  uploads a square PNG through the chat.
 - **The seed can't refer to images**: a new install has none. Media fields in the seed stay unset, so every template
   must look right without its images.
 
@@ -74,7 +72,9 @@ Follow that section's two rules (additive first, breaking changes in two release
 - **Tell the creator** in one or two lines what to ask the chat between the releases ("ask the chat to move the
   opening hours on the home page into the new hours section, then publish"), and to check `site_health` after each
   upload or deploy.
-- The seed runs only on a new install; changing it never touches a live site.
+- The seed runs only on a new install; changing it never touches a live site, so new starter pages don't appear:
+  the creator asks the chat to create them.
+- Don't remove old block types, or make a field required, until the content has moved (two releases).
 
 ## Outside what a site can do
 

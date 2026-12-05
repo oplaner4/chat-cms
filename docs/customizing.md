@@ -174,6 +174,19 @@ page); `scripts/test` checks it against the schema (`ShippedThemeTest`), and tha
 (`settings/settings`, `guidelines/guidelines`, `page/home`, `page/about`): update the list in
 `test_seed_content_is_valid_against_shipped_schema` to match yours. Content that is already live is never touched.
 
+### Add a favicon
+
+Like the logo: an optional `favicon` field of type `media` in `settings` (`'favicon' => ['type' => 'media']`), and in
+the `<head>` of `layout.html.twig` a link that appears only when the field is set:
+
+```twig
+{% set favicon = (settings.favicon ?? null) ? media(settings.favicon) : null %}
+{% if favicon %}<link rel="icon" href="{{ favicon.url }}">{% endif %}
+```
+
+Then upload a square PNG through the chat and ask the agent to set it as the favicon. Files of your own in the theme
+are not supported, so the favicon is an image in the media library.
+
 ### Add an island
 
 An interactive widget on a page: see [Interactive islands](#interactive-islands).
@@ -209,9 +222,9 @@ scripts/css --fingerprint # print the hash of the built stylesheet
 `scripts/css` uses Docker when it is available, unless `TAILWINDCSS=/path/to/tailwindcss` is set: then that executable is
 used and Docker is skipped. Without Docker it uses a host `tailwindcss` executable. Either way its version must match
 `app/styles/tailwind.lock`. After pulling a change to `app/styles/tailwind.lock`, run `docker compose build dev`
-(the dev image holds the pinned Tailwind). Run `scripts/css` (without `--watch`) before you commit or upload, and
-upload `app/styles/` and `app/templates/` together (the server's check fingerprints both). `cms check` reports
-`styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
+(the dev image holds the pinned Tailwind). Run `scripts/css` (without `--watch`) before you commit, and commit
+`app/styles/` and `app/templates/` together (the server's check fingerprints both; build the zip with
+`scripts/release`). `cms check` reports `styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
 
 To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used" and
 `ShippedStylesTest` skips itself. Also remove the Tailwind-specific assertions in
@@ -286,8 +299,8 @@ Add a component:
    markup, silently.
 4. Build with `scripts/js` (it writes `app/templates/islands.js` and `islands.css`, each with a fingerprint on its first
    line), then `scripts/css`, because class names in island sources feed the stylesheet.
-5. Commit, or upload, `app/islands/` and `app/templates/` together: the server's check compares the fingerprints and
-   `scripts/release` refuses a stale bundle.
+5. Commit `app/islands/` and `app/templates/` together (the zip comes from `scripts/release`): the server's check compares the
+   fingerprints and `scripts/release` refuses a stale bundle.
 
 `scripts/js --watch` rebuilds while you edit (without the fingerprint). Building needs Node tooling, but only on
 your machine. With Docker, `scripts/js` runs in the `node` service, which has pnpm preinstalled; after a change of
