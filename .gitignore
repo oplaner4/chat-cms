@@ -8,3 +8,4 @@
 /.phpunit.result.cache
 /dist/
 /deploy.env
+/captainhook.config.json

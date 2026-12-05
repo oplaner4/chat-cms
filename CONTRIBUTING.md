@@ -43,6 +43,11 @@ becomes a pre-release.
 
 Commit messages follow Conventional Commits; see `.agents/skills/commit-messages/SKILL.md` (linked from `.claude/skills`).
 
+A `commit-msg` hook checks them. Install it once per clone, with Docker:
+`docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`. With local PHP instead, first create
+the git-ignored `captainhook.config.json` with `{"run": {"mode": "shell"}}` (it overrides the Docker run mode of
+`captainhook.json` on your machine), then run `app/vendor/bin/captainhook install -f --only-enabled`.
+
 ## Specs and plans
 
 Internal design specs and implementation plans live in `docs/superpowers/`. They are not part of the release zip.

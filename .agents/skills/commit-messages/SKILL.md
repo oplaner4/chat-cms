@@ -8,7 +8,9 @@ description: Use when writing, amending or fixing a git commit message in this r
 Every new commit must pass `ramsey/conventional-commits` with the rules in `conventional-commits.json`. The `commit-msg` hook enforces it, but it only prints "Validation failed" — validate the message yourself first so you see the reason.
 
 If `.git/hooks/commit-msg` does not exist, enable the check once per clone:
-`docker compose run --rm dev composer install && docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`.
+- with Docker: `docker compose run --rm dev composer install && docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`;
+- with local PHP instead: `echo '{"run": {"mode": "shell"}}' > captainhook.config.json` (git-ignored; it overrides the
+  Docker run mode of `captainhook.json` on this machine), then `composer install && app/vendor/bin/captainhook install -f --only-enabled`.
 
 ## Format
 
@@ -38,6 +40,8 @@ Choosing the type: new behaviour → `feat`; bug fix → `fix`; dependencies, Do
 2. Validate it (exit code 0 = valid; on failure it prints the reason):
    ```bash
    docker compose run --rm -T dev sh -c 'app/vendor/bin/conventional-commits validate --config conventional-commits.json "$(cat .git/COMMIT_DRAFT)"'
+   # or, with local PHP:
+   app/vendor/bin/conventional-commits validate --config conventional-commits.json "$(cat .git/COMMIT_DRAFT)"
    ```
 3. Commit with that file: `git commit -F .git/COMMIT_DRAFT`, then delete the draft.
 
