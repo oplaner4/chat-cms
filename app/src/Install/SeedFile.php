@@ -13,7 +13,11 @@ final class SeedFile
         if (!is_file($file)) {
             throw new \RuntimeException("Seed file not found: $file");
         }
-        $entries = (static fn () => require $file)();
+        try {
+            $entries = (static fn () => require $file)();
+        } catch (\ParseError $e) {
+            throw new \RuntimeException("Seed file has a PHP error: $file: " . $e->getMessage(), 0, $e);
+        }
         if (!is_array($entries) || !array_is_list($entries)) {
             throw new \RuntimeException("Seed file must return a list of entries: $file");
         }

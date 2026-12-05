@@ -83,4 +83,18 @@ final class SeedFileTest extends TestCase
         $this->expectExceptionMessage($file);
         SeedFile::load($file);
     }
+
+    public function test_php_syntax_error_names_the_file(): void
+    {
+        $file = $this->dir . '/seed.php';
+        file_put_contents($file, '<?php return [ ;');
+        try {
+            SeedFile::load($file);
+            self::fail('A seed with a syntax error must be refused');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString($file, $e->getMessage());
+            self::assertStringContainsString('PHP error', $e->getMessage());
+            self::assertInstanceOf(\ParseError::class, $e->getPrevious());
+        }
+    }
 }
