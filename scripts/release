@@ -50,14 +50,16 @@ docker compose run --rm -T --no-deps dev sh -c "cd '$build/src' && composer inst
 status=0
 docker compose run --rm -T --no-deps dev php -r '
     require $argv[1] . "/app/vendor/autoload.php";
+    $check = "stylesheet";
     try {
         $paths = \ChatCms\Paths::fromApp($argv[1] . "/app");
         if (!\ChatCms\Render\StyleFingerprint::isCurrent($paths)) {
             exit(1);
         }
+        $check = "islands bundle";
         exit(\ChatCms\Render\IslandFingerprint::isCurrent($paths, $argv[1]) ? 0 : 3);
     } catch (\RuntimeException $e) {
-        fwrite(STDERR, "release: cannot check the stylesheet: " . $e->getMessage() . "\n");
+        fwrite(STDERR, "release: cannot check the $check: " . $e->getMessage() . "\n");
         exit(2);
     }
 ' "$build/src" || status=$?
