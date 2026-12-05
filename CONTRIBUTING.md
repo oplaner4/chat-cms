@@ -20,6 +20,7 @@ without them a few tests are skipped.
 
 ```bash
 scripts/test              # the test suite (PHPUnit; local PHP or the dev container)
+scripts/test --group site # only the tests of the site in app/ (the Shipped* tests), in seconds
 scripts/test-http         # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
 scripts/css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
 scripts/js                # build the islands bundle (see Interactive islands; Docker or pnpm)

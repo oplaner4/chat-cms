@@ -6,8 +6,11 @@ namespace ChatCms\Tests\Integration;
 
 use ChatCms\Paths;
 use ChatCms\Render\StyleFingerprint;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/* The site group: scripts/test --group site checks only the site in app/, in seconds. */
+#[Group('site')]
 final class ShippedStylesTest extends TestCase
 {
     public function test_shipped_stylesheet_is_current(): void

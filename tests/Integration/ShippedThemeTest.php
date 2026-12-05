@@ -15,6 +15,7 @@ use ChatCms\Tests\Support\Actors;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\SampleContent;
 use ChatCms\Tests\Support\TempSite;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -23,6 +24,7 @@ use PHPUnit\Framework\TestCase;
  * content escaped, and no page runs outside or inline scripts. Nothing here names the demo's blocks or pages, so a
  * fork never edits this file; the demo theme itself is tested by DemoThemeTest.
  */
+#[Group('site')]
 final class ShippedThemeTest extends TestCase
 {
     private const APP = __DIR__ . '/../../app';

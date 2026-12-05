@@ -6,8 +6,11 @@ namespace ChatCms\Tests\Integration;
 
 use ChatCms\Paths;
 use ChatCms\Render\IslandFingerprint;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/* The site group: scripts/test --group site checks only the site in app/, in seconds. */
+#[Group('site')]
 final class ShippedIslandsTest extends TestCase
 {
     public function test_shipped_bundle_is_current(): void

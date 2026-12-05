@@ -22,10 +22,12 @@ The loop:
 
 1. Edit the schema, the templates, the styles or the seed.
 2. Build: `scripts/css` for styles (and `scripts/js` if you changed an island).
-3. `scripts/test`. You don't edit tests: the Shipped* tests (`ShippedThemeTest`, `ShippedStylesTest` and
-   `ShippedIslandsTest` in `tests/Integration/`) check whatever site is in your `app/` (the seed fits the schema,
-   every block has a template and renders with its content escaped, no outside or inline scripts, built files
-   current). The rest of the suite runs against a frozen copy of the demo site in `tests/fixtures/demo/`.
+3. `scripts/test --group site` while you work (seconds), the full `scripts/test` before you commit (about two
+   minutes; it also checks chat-cms itself, and CI runs it too). You don't edit tests: the Shipped* tests
+   (`ShippedThemeTest`, `ShippedStylesTest` and `ShippedIslandsTest` in `tests/Integration/`) check whatever site is
+   in your `app/` (the seed fits the schema, every block has a template and renders with its content escaped, no
+   outside or inline scripts, built files current). The rest of the suite runs against a frozen copy of the demo site
+   in `tests/fixtures/demo/`.
 4. Look at it in the [local preview](#local-preview-with-docker).
 5. Commit.
 6. Ship it: `scripts/release`, upload the zip and ask the agent to **`rerender`** (that builds a new release from the

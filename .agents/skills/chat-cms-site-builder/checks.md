@@ -4,14 +4,17 @@ Commands and their options are in [Development](../../../CONTRIBUTING.md#develop
 
 ## After each kind of change
 
+While building, `scripts/test --group site` runs only the tests of your site (the Shipped* tests) in seconds. The full
+`scripts/test` (about two minutes; it also checks chat-cms itself) runs once at the end ([Done](#done)).
+
 | You changed | Run | Passing means |
 |---|---|---|
-| `app/schema.php` | `scripts/test` | the schema loads, the seed fits it and has a home page, every block has a template and renders escaped |
-| `app/seed.php` | `scripts/test` | `test_seed_fits_the_schema_and_has_a_home_page` passes |
-| `app/templates/` | `scripts/css`, then `scripts/test` | stylesheet current, every block renders and escapes |
-| `app/styles/` | `scripts/css`, then `scripts/test` | `ShippedStylesTest` passes |
-| `app/islands/` | `scripts/js`, `scripts/css`, then `scripts/test` | `ShippedIslandsTest` and `ShippedStylesTest` pass |
-| `csp_origins`, a `<link>` to a font service | `scripts/test`, browser preview | no CSP errors in the browser console |
+| `app/schema.php` | `scripts/test --group site` | the schema loads, the seed fits it and has a home page, every block has a template and renders escaped |
+| `app/seed.php` | `scripts/test --group site` | `test_seed_fits_the_schema_and_has_a_home_page` passes |
+| `app/templates/` | `scripts/css`, then `scripts/test --group site` | stylesheet current, every block renders and escapes |
+| `app/styles/` | `scripts/css`, then `scripts/test --group site` | `ShippedStylesTest` passes |
+| `app/islands/` | `scripts/js`, `scripts/css`, then `scripts/test --group site` | `ShippedIslandsTest` and `ShippedStylesTest` pass |
+| `csp_origins`, a `<link>` to a font service | `scripts/test --group site`, browser preview | no CSP errors in the browser console |
 | anything | `scripts/lint`; at the end the [fresh install](#fresh-install-required) | no errors; every page as planned |
 
 `scripts/css` belongs after every template change too: the classes in templates and islands decide what the

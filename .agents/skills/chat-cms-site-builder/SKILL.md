@@ -68,7 +68,8 @@ In this order, each step with its checks from [checks.md](checks.md). How-to for
 6. **Fresh install (required):** the starter site installed into `dist/fresh/` and every page checked against the
    plan ([checks.md](checks.md#fresh-install-required)). Can't run it? Say so in the hand-over; never claim it.
 7. **Full `scripts/test` and `scripts/lint` on the final state**, as the last commands after your last edit (not
-   just the test you fixed); report the result as run ([checks.md](checks.md#done)).
+   just the test you fixed, and not only `--group site`, the quick check used while building); report the result as
+   run ([checks.md](checks.md#done)).
 8. **Commit** the sources together with the rebuilt `app/templates/site.css` (and `islands.*`), following the
    `commit-messages` skill.
 
