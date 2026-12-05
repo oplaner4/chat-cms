@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # A hung SSH or rsync would otherwise hold the production group for GitHub's default 6 hours.
     timeout-minutes: 20
     # One deploy at a time; a newer one waits for the running one instead of cancelling it mid-sync.
