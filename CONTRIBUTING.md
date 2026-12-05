@@ -7,10 +7,17 @@ This page is for people who work on chat-cms itself. To run a site with it, star
 
 ## Development
 
-Everything runs in Docker. You need neither PHP nor Node on your computer.
+You need either PHP 8.3 or newer with the extensions `json`, `mbstring`, `openssl`, `curl`, `gd` (with JPEG and WebP)
+and `fileinfo`, plus Composer, or Docker. Install the dependencies with `composer install`, or without a local PHP with
+`docker compose run --rm dev composer install`.
+
+`scripts/test` and `scripts/lint` use your local PHP when it has all of that, and otherwise the dev container (PHP 8.3);
+the first line they print says which, and why. `--docker` as the first argument, or `CHATCMS_DOCKER=1`, always uses the
+container. `scripts/test-http` and `scripts/release` always need Docker, and so does `scripts/css` unless you set
+`TAILWINDCSS` (see Styling). Optional: `exif` and `rsync`; without them a few tests are skipped.
 
 ```bash
-scripts/test              # the test suite (PHPUnit in the dev container)
+scripts/test              # the test suite (PHPUnit; local PHP or the dev container)
 scripts/test-http         # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
 scripts/css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
 scripts/lint              # complexity check (phpcs.xml): fails at cyclomatic complexity 20, warns from 15

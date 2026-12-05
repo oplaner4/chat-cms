@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for docker in DevScriptsTest (CHATCMS_DOCKER_BIN): logs its arguments to $FAKE_LOG (its name, one
+# argument per line, then --) and exits 0.
+{ echo docker; printf '%s\n' "$@"; echo --; } >> "$FAKE_LOG"

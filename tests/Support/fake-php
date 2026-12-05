@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in for php in DevScriptsTest (CHATCMS_PHP_BIN). Asked to run tools/dev-php-check.php it prints
+# $FAKE_PHP_CHECK_OUT and exits $FAKE_PHP_CHECK_STATUS (default 0); otherwise it logs its arguments to $FAKE_LOG
+# (its name, one argument per line, then --) and exits $FAKE_PHP_EXIT (default 0).
+case "${1:-}" in
+    *dev-php-check.php)
+        printf '%s\n' "${FAKE_PHP_CHECK_OUT:-}"
+        exit "${FAKE_PHP_CHECK_STATUS:-0}"
+        ;;
+esac
+{ echo php; printf '%s\n' "$@"; echo --; } >> "$FAKE_LOG"
+exit "${FAKE_PHP_EXIT:-0}"

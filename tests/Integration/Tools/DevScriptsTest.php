@@ -1,0 +1,143 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Tools;
+
+use ChatCms\Fs;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Runs the real scripts/test and scripts/lint with tests/Support/fake-php and fake-docker (CHATCMS_PHP_BIN,
+ * CHATCMS_DOCKER_BIN), which log how they were called instead of running anything.
+ */
+final class DevScriptsTest extends TestCase
+{
+    private const string REPO = __DIR__ . '/../../..';
+    private const string MISSING = '/nonexistent/chatcms-no-such-binary';
+
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        $this->dir = sys_get_temp_dir() . '/chatcms-devscripts-' . bin2hex(random_bytes(6));
+        mkdir($this->dir, 0777, true);
+    }
+
+    protected function tearDown(): void
+    {
+        Fs::removeTree($this->dir);
+    }
+
+    public function test_qualifying_local_php_runs_phpunit_locally(): void
+    {
+        [$code, $log, $err] = $this->runScript('test', ['--filter', 'a b'], $this->localPhp());
+        self::assertSame(0, $code, $err);
+        self::assertSame("php\napp/vendor/bin/phpunit\n--filter\na b\n--\n", $log);
+        self::assertStringContainsString('test: local PHP 8.6.0', $err);
+    }
+
+    public function test_docker_flag_forces_the_container(): void
+    {
+        [$code, $log, $err] = $this->runScript('test', ['--docker', '--filter', 'x'], $this->localPhp());
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\ndev\napp/vendor/bin/phpunit\n--filter\nx\n--\n", $log);
+        self::assertStringContainsString('test: Docker dev container', $err);
+    }
+
+    public function test_docker_env_forces_the_container(): void
+    {
+        [$code, $log, $err] = $this->runScript('test', [], $this->localPhp() + ['CHATCMS_DOCKER' => '1']);
+        self::assertSame(0, $code, $err);
+        self::assertStringStartsWith("docker\n", $log);
+    }
+
+    public function test_docker_flag_later_goes_to_the_tool(): void
+    {
+        [$code, $log, $err] = $this->runScript('test', ['--filter', 'x', '--docker'], $this->localPhp());
+        self::assertSame(0, $code, $err);
+        self::assertStringStartsWith("php\n", $log);
+        self::assertStringEndsWith("--docker\n--\n", $log);
+    }
+
+    public function test_unqualified_php_falls_back_and_says_why(): void
+    {
+        $env = ['FAKE_PHP_CHECK_OUT' => 'PHP 8.6.0 has gd without WebP support', 'FAKE_PHP_CHECK_STATUS' => '1'];
+        [$code, $log, $err] = $this->runScript('test', [], $env);
+        self::assertSame(0, $code, $err);
+        self::assertStringStartsWith("docker\n", $log);
+        self::assertStringContainsString('test: local PHP 8.6.0 has gd without WebP support; using Docker', $err);
+    }
+
+    public function test_missing_php_falls_back(): void
+    {
+        [$code, $log, $err] = $this->runScript('test', [], ['CHATCMS_PHP_BIN' => self::MISSING]);
+        self::assertSame(0, $code, $err);
+        self::assertStringStartsWith("docker\n", $log);
+        self::assertStringContainsString('test: no local PHP; using Docker', $err);
+    }
+
+    public function test_neither_fails_with_both_ways_out(): void
+    {
+        [$code, $log, $err] = $this->runScript('test', [], ['CHATCMS_PHP_BIN' => self::MISSING, 'CHATCMS_DOCKER_BIN' => self::MISSING]);
+        self::assertSame(2, $code, $err);
+        self::assertSame('', $log);
+        self::assertStringContainsString('PHP 8.3+', $err);
+        self::assertStringContainsString('Docker', $err);
+        self::assertStringContainsString('no local PHP', $err);
+    }
+
+    public function test_forced_docker_without_docker_fails(): void
+    {
+        $env = $this->localPhp() + ['CHATCMS_DOCKER' => '1', 'CHATCMS_DOCKER_BIN' => self::MISSING];
+        [$code, $log, $err] = $this->runScript('test', [], $env);
+        self::assertSame(2, $code, $err);
+        self::assertSame('', $log);
+        self::assertStringContainsString('test: Docker was requested but is not installed', $err);
+    }
+
+    public function test_tool_exit_code_is_kept(): void
+    {
+        [$code] = $this->runScript('test', [], $this->localPhp() + ['FAKE_PHP_EXIT' => '3']);
+        self::assertSame(3, $code);
+    }
+
+    public function test_lint_runs_phpcs_without_a_tty_in_docker(): void
+    {
+        [$code, $log, $err] = $this->runScript('lint', ['--docker'], $this->localPhp());
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\n-T\ndev\napp/vendor/bin/phpcs\n--\n", $log);
+        self::assertStringContainsString('lint: Docker dev container', $err);
+    }
+
+    /** @return array<string, string> */
+    private function localPhp(): array
+    {
+        return ['FAKE_PHP_CHECK_OUT' => '8.6.0', 'FAKE_PHP_CHECK_STATUS' => '0'];
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string> $env
+     * @return array{int, string, string} exit code, the fakes' log, stderr
+     */
+    private function runScript(string $script, array $args, array $env): array
+    {
+        $log = "$this->dir/log";
+        $env += [
+            'CHATCMS_PHP_BIN' => self::REPO . '/tests/Support/fake-php',
+            'CHATCMS_DOCKER_BIN' => self::REPO . '/tests/Support/fake-docker',
+        ];
+        $env += ['FAKE_LOG' => $log, 'PATH' => (string) getenv('PATH'), 'HOME' => $this->dir];
+        $cmd = array_merge([self::REPO . "/scripts/$script"], $args);
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+        self::assertIsResource($proc);
+        fclose($pipes[0]);
+        stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($proc);
+        return [$code, is_file($log) ? (string) file_get_contents($log) : '', $err];
+    }
+}

@@ -1,3 +1,6 @@
 #!/bin/sh
+# The test suite (PHPUnit) on the local PHP when it can run it, otherwise in the dev container.
+# Usage: scripts/test [--docker] [phpunit arguments]   (--docker or CHATCMS_DOCKER=1: always the dev container)
 cd "$(dirname "$0")/.."
-exec docker compose run --rm dev app/vendor/bin/phpunit "$@"
+. scripts/lib/dev-php.sh
+dev_php_exec test "" app/vendor/bin/phpunit "$@"

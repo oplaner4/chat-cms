@@ -94,7 +94,7 @@ without it they are kept as stored and the upload reports `orientation_not_check
 
 ## Local preview with Docker
 
-Everything runs in Docker. You need neither PHP nor Node on your computer.
+The local preview runs in Docker (it needs Apache). You need neither PHP nor Node on your computer.
 
 A local site, with Claude Code as the client (any MCP client works the same way):
 
