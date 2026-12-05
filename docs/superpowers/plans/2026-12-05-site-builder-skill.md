@@ -130,3 +130,35 @@ them.
 - [ ] **Step 5: Verify** — line counts (`wc -l`), every docs link and anchor in the skill resolves, the symlink
   resolves, front matter valid.
 - [ ] **Step 6: Commit** — `feat(skills): add chat-cms-site-builder`.
+
+### Task 4: Core tests independent of the fork's site (added 2026-12-05 after the scenario runs)
+
+A scenario run building a real site had to edit nine of chat-cms's own test files (CLI, installer, MCP tools…),
+because they install the shipped demo (`app/schema.php`, `app/seed.php`, `app/templates/`) and assert its pages
+(`about`, the entry count, the `/about/` → `/about-us/` redirect in the HTTP tests). A fork owns those files, so the
+core tests must not depend on them.
+
+**Files:**
+- Create: `tests/fixtures/demo/` — a frozen copy of today's demo: `schema.php`, `seed.php`, `templates/` (incl. the
+  built `site.css`, and the islands files if any core test needs them), and whatever else the core tests read from
+  `app/` (check `TempSite::createFromShipped`, `tests/Support/*Harness.php`, `seed_http_redirect.php`,
+  `scripts/test-http`, `DeployScriptTest`).
+- Modify: `tests/Support/TempSite.php` (a `createDemo()` that copies the fixture; `createFromShipped()` stays for the
+  tests that check the fork's own site), every core test that used `createFromShipped()` only to get a working site,
+  the harnesses, and the HTTP test setup (`scripts/test-http`, `tests/Support/seed_http_redirect.php`) so the
+  throwaway hosts run the demo fixture.
+- Keep on `app/`: `ShippedThemeTest`, `ShippedStylesTest`, `ShippedIslandsTest`, and packaging/deploy tests whose
+  point is the real `app/` (`ReleaseBundleTest`, `DeployScriptTest` where it ships the app).
+
+- [ ] **Step 1: Prove the coupling (RED)** — in a scratch copy, replace `app/seed.php`, `app/schema.php` and
+  `app/templates/` with a small different site (e.g. one page type, one block, a seed without `about`) plus matching
+  Shipped* test edits; run `scripts/test` and list the core tests that fail. Keep that small site as the check for
+  Step 3.
+- [ ] **Step 2: Add the fixture and switch the core tests** to it.
+- [ ] **Step 3: Verify (GREEN)** — `scripts/test`, `scripts/test-http`, `scripts/lint` pass in the repository; in the
+  scratch copy with the different site, only the Shipped* tests (which that copy rewrote) are affected and the whole
+  suite passes; delete the scratch copy.
+- [ ] **Step 4: Docs** — `docs/customizing.md` (fork loop / "Add a block type"): the fork owns the Shipped* tests;
+  the rest of the suite runs against a frozen demo in `tests/fixtures/demo/` and needs no changes. CONTRIBUTING.md
+  (Development): core tests use `tests/fixtures/demo/`; the Shipped* tests check `app/`.
+- [ ] **Step 5: Commit** — `test: run the core tests against a frozen demo fixture`.
