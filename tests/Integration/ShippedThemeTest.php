@@ -7,9 +7,13 @@ namespace ChatCms\Tests\Integration;
 use ChatCms\App;
 use ChatCms\Config;
 use ChatCms\Install\SeedContent;
+use ChatCms\Render\ContentSnapshot;
 use ChatCms\Render\RenderMode;
+use ChatCms\Render\TwigFactory;
+use ChatCms\Schema\ContentValidator;
 use ChatCms\Schema\SchemaRegistry;
 use ChatCms\Store\EntryStore;
+use ChatCms\Store\Manifest;
 use ChatCms\Store\VersionMeta;
 use ChatCms\Tests\Support\Actors;
 use ChatCms\Tests\Support\FixedClock;
@@ -110,6 +114,7 @@ final class ShippedThemeTest extends TestCase
         $this->app->installer->install();
         $h = (string) file_get_contents($this->site->paths->rendered('r_0001') . '/index.html');
         self::assertStringNotContainsString('<script', $h, 'a page without an island links no script');
+        self::assertStringNotContainsString('rel="stylesheet"', $h, 'a page without an island links no island stylesheet');
         self::assertStringNotContainsString('data-island', $h);
         self::assertDoesNotMatchRegularExpression('#(src|href)="https?://#', $h);
         self::assertDoesNotMatchRegularExpression('#(src|href)="//#', $h);
@@ -147,24 +152,57 @@ final class ShippedThemeTest extends TestCase
         self::assertCount(1, $data);
         self::assertCount(1, $module, 'no other inline script');
         self::assertMatchesRegularExpression('#^<script type="module" src="/assets/islands-[0-9a-f]{16}\.js">$#', $module[0]);
-        self::assertStringContainsString('<style>/*', $h);
-        self::assertStringContainsString('.yarl__', $h, 'islands.css is inlined');
-        self::assertSame(1, substr_count($h, '<style'));
+        self::assertSame(1, substr_count($h, '<style'), 'islands.css is a linked asset, not inlined');
+        self::assertSame(1, preg_match_all('#<link rel="stylesheet" href="(/assets/islands-[0-9a-f]{16}\.css)">#', $h, $links));
+        self::assertSame(1, substr_count($h, '<link'), 'no other link element');
+        self::assertFileExists($this->site->paths->rendered('r_0002') . $links[1][0], 'the linked stylesheet is in the release');
     }
 
     public function test_gallery_without_resolvable_images_renders_no_island(): void
     {
-        // The renderer refuses dangling media ids, so the block template is rendered with a media() that finds nothing.
-        $twig = new \Twig\Environment(new \Twig\Loader\FilesystemLoader(dirname(__DIR__, 2) . '/app/templates/blocks'), ['autoescape' => 'html', 'strict_variables' => true]);
-        $twig->addFunction(new \Twig\TwigFunction('media', static fn (mixed $id): ?array => null));
-        $twig->addFunction(new \Twig\TwigFunction('island', static fn (): string => '<ISLAND>', ['is_safe' => ['html']]));
-        $twig->addFunction(new \Twig\TwigFunction('end_island', static fn (): string => '</ISLAND>', ['is_safe' => ['html']]));
-
-        $h = $twig->render('gallery.html.twig', ['block' => ['images' => ['m_ffffffffffff']]]);
+        // The renderer refuses dangling media ids, so the block template is rendered with the production Twig
+        // environment over a snapshot in which media() finds nothing.
+        $h = $this->renderGallery([], ['m_ffffffffffff']);
 
         self::assertStringContainsString('block-gallery', $h);
-        self::assertStringNotContainsString('ISLAND', $h);
+        self::assertStringNotContainsString('data-island', $h);
         self::assertStringNotContainsString('<figure', $h);
+    }
+
+    public function test_gallery_with_a_dropped_middle_image_passes_a_json_list(): void
+    {
+        $h = $this->renderGallery(['m_000000000001', 'm_000000000003'], ['m_000000000001', 'm_000000000002', 'm_000000000003']);
+
+        self::assertSame(2, substr_count($h, '<figure'));
+        self::assertSame(1, preg_match('#<script type="application/json" id="i1">(.*?)</script>#s', $h, $m));
+        $props = json_decode($m[1], true, 512, JSON_THROW_ON_ERROR);
+        self::assertTrue(array_is_list($props['images']), 'images must be a JSON array, not an object keyed by position');
+        self::assertCount(2, $props['images']);
+        self::assertSame('/media/m_000000000003.jpg', $props['images'][1]['url']);
+    }
+
+    /**
+     * Renders the shipped gallery block with the production Twig environment.
+     *
+     * @param list<string> $existing media ids the snapshot knows
+     * @param list<string> $ids the gallery's image ids
+     */
+    private function renderGallery(array $existing, array $ids): string
+    {
+        $paths = $this->site->paths;
+        $store = new EntryStore($paths);
+        $manifest = new Manifest();
+        foreach ($existing as $id) {
+            $manifest->entries['media/' . $id] = $store->append('media', $id, [
+                'file' => $id . '.jpg', 'variants' => [], 'mime' => 'image/jpeg', 'width' => 1200, 'height' => 800,
+                'bytes' => 1234, 'sha256' => str_repeat('a', 64), 'alt' => 'x', 'caption' => '', 'hidden' => false,
+            ], new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
+        }
+        $schema = SchemaRegistry::fromFile($paths->schemaFile());
+        $snapshot = ContentSnapshot::load($manifest, $store, $schema, new ContentValidator($schema));
+        $twig = (new TwigFactory($paths))->create($snapshot, RenderMode::Live);
+
+        return $twig->render('blocks/gallery.html.twig', ['block' => ['images' => $ids]]);
     }
 
     /** @param list<string> $images */

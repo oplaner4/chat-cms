@@ -1,4 +1,4 @@
-{% set images = block.images|map(id => media(id))|filter(m => m) %}
+{% set images = block.images|map(id => media(id))|filter(m => m)|merge([]) %}
 {% if images %}{{ island('Lightbox', {images: images}) }}{% endif %}
 <section class="block block-gallery my-8 grid grid-cols-gallery gap-3">
 {% for image in images %}

@@ -48,6 +48,10 @@ export function Lightbox({ images, island }: IslandProps<{ images: Image[] }>) {
           setIndex(i);
         }
       };
+      // What was there before (or its absence), put back on cleanup.
+      const before = (["tabindex", "role", "aria-label"] as const).map(
+        (name) => [name, img.getAttribute(name)] as const,
+      );
       img.tabIndex = 0;
       img.setAttribute("role", "button");
       // The label becomes the accessible name, so it keeps the alt text.
@@ -58,9 +62,10 @@ export function Lightbox({ images, island }: IslandProps<{ images: Image[] }>) {
       return () => {
         img.removeEventListener("click", onClick);
         img.removeEventListener("keydown", onKeyDown);
-        img.removeAttribute("tabindex");
-        img.removeAttribute("role");
-        img.removeAttribute("aria-label");
+        for (const [name, value] of before) {
+          if (value === null) img.removeAttribute(name);
+          else img.setAttribute(name, value);
+        }
       };
     });
     return () => cleanups.forEach((cleanup) => cleanup());

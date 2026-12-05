@@ -30,6 +30,7 @@ final class HtaccessTest extends TestCase
         '/releases/', '/releases/current/', '/releases/current/.htaccess', '/releases/.live', '/.htaccess', '/.git/config',
         '/releases/current/about-us/', '/releases/r_0001/', '/releases/r_0001/about/', '/%72eleases/r_0001/',
         '//releases/r_0001/', '/releases', '/assets/', '/assets/.htaccess', '/assets/islands-0000000000000000.js',
+        '/assets/islands-0000000000000000.css',
     ];
 
     /** Release folders are never requested directly: an old release would keep unpublished pages reachable. */
@@ -230,6 +231,18 @@ final class HtaccessTest extends TestCase
         self::assertMatchesRegularExpression('#^(text|application)/javascript#', $r['headers']['content-type'] ?? '');
         self::assertSame('public, max-age=31536000, immutable', $r['headers']['cache-control'] ?? '');
         $this->assertLiveHeaders($r, 'GET islands bundle');
+    }
+
+    public function test_islands_stylesheet_is_served(): void
+    {
+        $hash = hash_file('sha256', $this->siteDir() . '/app/templates/islands.css');
+        self::assertNotFalse($hash);
+        $r = $this->request('GET', '/assets/islands-' . substr($hash, 0, 16) . '.css');
+
+        self::assertSame(200, $r['status']);
+        self::assertMatchesRegularExpression('#^text/css#', $r['headers']['content-type'] ?? '');
+        self::assertSame('public, max-age=31536000, immutable', $r['headers']['cache-control'] ?? '');
+        $this->assertLiveHeaders($r, 'GET islands stylesheet');
     }
 
     public function test_missing_islands_bundle_is_not_cached_immutable(): void

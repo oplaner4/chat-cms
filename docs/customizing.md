@@ -111,9 +111,9 @@ Add a component:
    start with a capital letter and use letters and digits only.
 3. Wrap the markup in a block template (`app/templates/blocks/*.html.twig`): `{{ island('Counter', {start: 3}) }}`,
    the markup, `{{ end_island() }}`. Props must be JSON-able; they go into the page as JSON, escaped. A layout of
-   your own must call `{{ islands_script() }}` before `</body>` (it links the bundle only on pages that use an
-   island) and inline `islands.css` with `inline_css('islands.css')` like the shipped layout does; without them the
-   islands stay plain markup and the lightbox has no styles, silently.
+   your own must call `{{ islands_script() }}` before `</body>`; on pages that use an island it links the bundle and
+   the stylesheet (`islands.css`, served as a release asset, never inlined). Without that call the islands stay plain
+   markup, silently.
 4. Build with `scripts/js` (it writes `app/templates/islands.js` and `islands.css`, each with a fingerprint on its first
    line), then `scripts/css`, because class names in island sources feed the stylesheet.
 5. Commit, or upload, `app/islands/` and `app/templates/` together: the server's check compares the fingerprints and

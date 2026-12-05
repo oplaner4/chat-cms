@@ -8,7 +8,7 @@ use Twig\Error\RuntimeError;
 
 /**
  * Template support for React islands: island() opens a mount point, end_island() closes it and emits the props
- * as an inert JSON data element, islands_script() links the bundle once per page. One instance serves all pages
+ * as an inert JSON data element, islands_script() links the stylesheet and bundle once per page. One instance serves all pages
  * of a render in sequence, so script() resets the per-page state.
  */
 final class Islands
@@ -21,7 +21,7 @@ final class Islands
     private ?string $openProps = null;
     private bool $used = false;
 
-    public function __construct(private ?string $scriptPath)
+    public function __construct(private ?string $scriptPath, private ?string $stylesheetPath = null)
     {
     }
 
@@ -64,7 +64,7 @@ final class Islands
     }
 
     /**
-     * The bundle link when this page opened an island, else ''; starts the next page afresh.
+     * The stylesheet link (when there is one) and bundle script when this page opened an island, else ''; starts the next page afresh.
      *
      * @throws RuntimeError when an island is still open (state is reset first)
      */
@@ -85,6 +85,8 @@ final class Islands
         if (!$used || $this->scriptPath === null) {
             return '';
         }
-        return '<script type="module" src="' . htmlspecialchars($this->scriptPath, ENT_QUOTES) . '"></script>';
+        $link = $this->stylesheetPath === null ? ''
+            : '<link rel="stylesheet" href="' . htmlspecialchars($this->stylesheetPath, ENT_QUOTES) . '">';
+        return $link . '<script type="module" src="' . htmlspecialchars($this->scriptPath, ENT_QUOTES) . '"></script>';
     }
 }

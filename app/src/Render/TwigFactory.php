@@ -32,7 +32,11 @@ final class TwigFactory
         $templates = $this->paths->templates();
         $twig->addFunction(new TwigFunction('inline_css', static fn (string $name): string => self::inlineCss($templates, $name), ['is_safe' => ['html']]));
         $bundle = IslandAssets::file($this->paths);
-        $islands = new Islands($bundle === null ? null : Links::withPrefix('/' . $bundle, $prefix));
+        $styles = IslandAssets::stylesheet($this->paths);
+        $islands = new Islands(
+            $bundle === null ? null : Links::withPrefix('/' . $bundle, $prefix),
+            $styles === null ? null : Links::withPrefix('/' . $styles, $prefix),
+        );
         $twig->addFunction(new TwigFunction('island', static fn (string $name, mixed $props = []): string => $islands->open($name, $props), ['is_safe' => ['html']]));
         $twig->addFunction(new TwigFunction('end_island', static fn (): string => $islands->close(), ['is_safe' => ['html']]));
         $twig->addFunction(new TwigFunction('islands_script', static fn (): string => $islands->script(), ['is_safe' => ['html']]));

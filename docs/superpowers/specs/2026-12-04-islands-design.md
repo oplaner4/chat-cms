@@ -162,6 +162,9 @@ author.
   outputs nothing when the bundle doesn't exist or the page used no island.
 - The layout inlines `islands.css` with the existing `inline_css('islands.css')` (which already returns `''`
   when the file is missing).
+  _Changed 2026-12-05: `islands.css` is no longer inlined. It is a release asset `assets/islands-<hash16>.css`
+  (same hashing as the script), and `islands_script()` emits `<link rel="stylesheet">` before the script on pages
+  that use an island._
 - The per-release `.htaccess` adds long caching for `assets/`
   (`Cache-Control: public, max-age=31536000, immutable`), since the name changes with the content.
 - `CodeHash` already covers `app/templates/**`, so a changed bundle counts as a template change.
