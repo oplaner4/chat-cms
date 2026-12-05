@@ -5,16 +5,8 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Render;
 
 use ChatCms\Error\RenderFailed;
-use ChatCms\Render\FixedRoutes;
 use ChatCms\Render\Islands;
-use ChatCms\Render\PageRoutes;
-use ChatCms\Render\Renderer;
-use ChatCms\Render\RenderMode;
 use ChatCms\Render\TwigFactory;
-use ChatCms\Schema\ContentValidator;
-use ChatCms\Schema\SchemaRegistry;
-use ChatCms\Store\EntryStore;
-use ChatCms\Store\Manifest;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -166,19 +158,10 @@ final class IslandsTest extends TestCase
     /** @param array<string, mixed> $vars */
     private function render(string $twig, array $vars = []): string
     {
-        $p = $this->site->paths;
-        $this->site->writeTemplate('404.html.twig', $twig);
-        $schema = SchemaRegistry::fromFile($p->schemaFile());
-        $renderer = new Renderer($p, $schema, new ContentValidator($schema), new EntryStore($p), new TwigFactory($p), [new PageRoutes(), new FixedRoutes()], 'https://example.com');
-        if ($vars !== []) {
-            $sets = '';
-            foreach ($vars as $k => $v) {
-                $sets .= "{% set $k = " . json_encode($v, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . ' %}';
-            }
-            $this->site->writeTemplate('404.html.twig', $sets . $twig);
+        $sets = '';
+        foreach ($vars as $k => $v) {
+            $sets .= "{% set $k = " . json_encode($v, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . ' %}';
         }
-        $out = $p->rendered('r_0001');
-        $renderer->render(new Manifest(), $out, RenderMode::Live);
-        return (string) file_get_contents("$out/404.html");
+        return (string) file_get_contents($this->site->render404($sets . $twig) . '/404.html');
     }
 }

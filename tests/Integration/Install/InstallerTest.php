@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Install;
 
 use ChatCms\App;
-use ChatCms\Config;
 use ChatCms\Install\SeedFile;
-use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
 use ChatCms\Error\AlreadyInstalled;
 use PHPUnit\Framework\TestCase;
@@ -20,7 +18,7 @@ final class InstallerTest extends TestCase
     protected function setUp(): void
     {
         $this->site = TempSite::createDemo();
-        $this->app = App::boot($this->site->paths, new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'));
+        $this->app = $this->site->boot();
     }
 
     protected function tearDown(): void
@@ -49,43 +47,37 @@ final class InstallerTest extends TestCase
 
     public function test_broken_seed_file_fails_install_and_leaves_nothing_behind(): void
     {
-        file_put_contents($this->site->paths->seedFile(), '<?php return [["type" => "page", "id" => "home"]];');
-        try {
-            $this->app->installer->install();
-            self::fail('install() must fail');
-        } catch (\RuntimeException $e) {
-            self::assertStringContainsString($this->site->paths->seedFile(), $e->getMessage());
-        }
+        $this->assertInstallFails('<?php return [["type" => "page", "id" => "home"]];');
         self::assertFileDoesNotExist($this->site->paths->data . '/installed');
-        $this->assertNothingCreated();
     }
 
     public function test_seed_entry_that_does_not_fit_the_schema_fails_install_before_anything_is_created(): void
     {
         $valid = SeedFile::load($this->site->paths->seedFile())[0];
         $invalid = ['type' => 'page', 'id' => 'home', 'data' => ['slug' => '', 'title' => 5, 'blocks' => []]];
-        file_put_contents($this->site->paths->seedFile(), '<?php return ' . var_export([$valid, $invalid], true) . ';');
-        try {
-            $this->app->installer->install();
-            self::fail('install() must fail');
-        } catch (\RuntimeException $e) {
-            self::assertStringContainsString($this->site->paths->seedFile(), $e->getMessage());
-            self::assertStringContainsString('page/home', $e->getMessage());
-            self::assertStringContainsString('/title', $e->getMessage());
-        }
+        $this->assertInstallFails('<?php return ' . var_export([$valid, $invalid], true) . ';', 'page/home', '/title');
         self::assertFalse($this->app->installer->isInstalled());
-        $this->assertNothingCreated();
     }
 
     public function test_seed_entry_of_an_unknown_type_fails_install_naming_the_file(): void
     {
-        file_put_contents($this->site->paths->seedFile(), '<?php return [["type" => "nope", "id" => "x", "data" => []]];');
+        $this->assertInstallFails('<?php return [["type" => "nope", "id" => "x", "data" => []]];', 'nope/x');
+    }
+
+    /**
+     * Installs with $seed as the seed file and asserts that it fails with an error naming the seed file and each of
+     * $mentions, before anything is created.
+     */
+    private function assertInstallFails(string $seed, string ...$mentions): void
+    {
+        file_put_contents($this->site->paths->seedFile(), $seed);
         try {
             $this->app->installer->install();
             self::fail('install() must fail');
         } catch (\RuntimeException $e) {
-            self::assertStringContainsString($this->site->paths->seedFile(), $e->getMessage());
-            self::assertStringContainsString('nope/x', $e->getMessage());
+            foreach ([$this->site->paths->seedFile(), ...$mentions] as $text) {
+                self::assertStringContainsString($text, $e->getMessage());
+            }
         }
         $this->assertNothingCreated();
     }

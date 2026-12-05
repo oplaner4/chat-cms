@@ -147,7 +147,7 @@ final class RendererTest extends TestCase
 
     public function test_preview_keeps_content_links_to_media_unprefixed(): void
     {
-        $this->addMedia();
+        $this->site->addMedia($this->manifests, self::MEDIA);
         $file = '/media/' . self::MEDIA . '.jpg';
         $this->put('page', 'home', $this->page('', 'Home', [
             ['type' => 'text', 'body' => "[pdf]($file)"],
@@ -161,7 +161,7 @@ final class RendererTest extends TestCase
 
     public function test_preview_prefixed_media_url_is_broken(): void
     {
-        $this->addMedia();
+        $this->site->addMedia($this->manifests, self::MEDIA);
         $this->site->writeTemplate('404.html.twig', '<img src="/_preview/media/' . self::MEDIA . '.jpg">');
         try {
             $this->renderer->render($this->manifest(), $this->site->paths->preview(), RenderMode::Preview);
@@ -247,7 +247,7 @@ final class RendererTest extends TestCase
 
     public function test_link_to_redirect_source_and_media_are_accepted(): void
     {
-        $this->addMedia();
+        $this->site->addMedia($this->manifests, self::MEDIA);
         $this->put('page', 'home', $this->page('', 'Home', [
             ['type' => 'hero', 'title' => 'Hi', 'image' => self::MEDIA],
             ['type' => 'cta', 'label' => 'Old', 'href' => '/old/?x=1#top'],
@@ -264,7 +264,7 @@ final class RendererTest extends TestCase
 
     public function test_preview_does_not_prefix_media_urls(): void
     {
-        $this->addMedia();
+        $this->site->addMedia($this->manifests, self::MEDIA);
         $this->put('page', 'home', $this->page('', 'Home', [['type' => 'hero', 'title' => 'Hi', 'image' => self::MEDIA]]));
         $this->renderer->render($this->manifest(), $out = $this->site->paths->preview(), RenderMode::Preview);
         self::assertStringContainsString('src="/media/' . self::MEDIA . '.jpg"', file_get_contents("$out/index.html"));
@@ -453,19 +453,6 @@ final class RendererTest extends TestCase
     private function put(string $type, string $id, array $data): void
     {
         $this->svc->save(Actors::editor(), $type, $id, $data, $this->manifests->draft()->version($type, $id));
-    }
-
-    private function addMedia(): void
-    {
-        $v = $this->entries->append('media', self::MEDIA, [
-            'file' => self::MEDIA . '.jpg',
-            'variants' => [480 => self::MEDIA . '-480.jpg'],
-            'mime' => 'image/jpeg', 'width' => 1200, 'height' => 800, 'bytes' => 1234,
-            'sha256' => str_repeat('a', 64), 'alt' => 'A "cat"', 'caption' => '', 'hidden' => false,
-        ], new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
-        $d = $this->manifests->draft();
-        $d->entries['media/' . self::MEDIA] = $v;
-        $this->manifests->saveDraft($d);
     }
 
     public function test_release_htaccess_has_live_headers(): void

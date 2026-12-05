@@ -4,8 +4,22 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Support;
 
+use ChatCms\App;
+use ChatCms\Config;
 use ChatCms\Fs;
 use ChatCms\Paths;
+use ChatCms\Render\FixedRoutes;
+use ChatCms\Render\PageRoutes;
+use ChatCms\Render\Renderer;
+use ChatCms\Render\RenderMode;
+use ChatCms\Render\RouteProvider;
+use ChatCms\Render\TwigFactory;
+use ChatCms\Schema\ContentValidator;
+use ChatCms\Schema\SchemaRegistry;
+use ChatCms\Store\EntryStore;
+use ChatCms\Store\Manifest;
+use ChatCms\Store\ManifestStore;
+use ChatCms\Store\VersionMeta;
 
 final class TempSite
 {
@@ -67,6 +81,47 @@ final class TempSite
             mkdir(dirname($file), 0777, true);
         }
         file_put_contents($file, $twig);
+    }
+
+    /** The app on this site, for https://example.com, with the clock fixed at 2026-12-03T10:00:00Z. */
+    public function boot(): App
+    {
+        return App::boot($this->paths, new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'));
+    }
+
+    /**
+     * Adds the JPEG media entry $id (1200x800, a 480w variant, alt 'A "cat"') to the draft. The image files are not
+     * written.
+     */
+    public function addMedia(ManifestStore $manifests, string $id): void
+    {
+        $v = (new EntryStore($this->paths))->append('media', $id, [
+            'file' => $id . '.jpg',
+            'variants' => [480 => $id . '-480.jpg'],
+            'mime' => 'image/jpeg', 'width' => 1200, 'height' => 800, 'bytes' => 1234,
+            'sha256' => str_repeat('a', 64), 'alt' => 'A "cat"', 'caption' => '', 'hidden' => false,
+        ], new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
+        $d = $manifests->draft();
+        $d->entries['media/' . $id] = $v;
+        $d->revision++;
+        $manifests->saveDraft($d);
+    }
+
+    /**
+     * Writes $twig as templates/404.html.twig and renders an empty manifest with the page and fixed routes (and
+     * $routes): into release r_0001 when live, else into the preview. Returns the output folder.
+     *
+     * @param list<RouteProvider> $routes
+     */
+    public function render404(string $twig, RenderMode $mode = RenderMode::Live, array $routes = []): string
+    {
+        $p = $this->paths;
+        $this->writeTemplate('404.html.twig', $twig);
+        $schema = SchemaRegistry::fromFile($p->schemaFile());
+        $renderer = new Renderer($p, $schema, new ContentValidator($schema), new EntryStore($p), new TwigFactory($p), [new PageRoutes(), new FixedRoutes(), ...$routes], 'https://example.com');
+        $out = $mode === RenderMode::Live ? $p->rendered('r_0001') : $p->preview();
+        $renderer->render(new Manifest(), $out, $mode);
+        return $out;
     }
 
     public function destroy(): void

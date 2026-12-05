@@ -18,6 +18,8 @@ use PHPUnit\Framework\TestCase;
 
 final class SiteRestorerTest extends TestCase
 {
+    private const string MANIFEST = '{"created_at":"2026-12-03T10:00:00Z","release":"r_0001","media_included":false}';
+
     /** @var list<TempSite|McpHarness> */
     private array $cleanup = [];
     private string $tmp;
@@ -37,26 +39,6 @@ final class SiteRestorerTest extends TestCase
             unlink($f);
         }
         rmdir($this->tmp);
-    }
-
-    /** @param array<string, string|array{string, int}> $entries name => content, or [content, unix mode] for a Unix mode */
-    private function zip(array $entries, bool $manifest = true): string
-    {
-        $file = $this->tmp . '/' . bin2hex(random_bytes(4)) . '.zip';
-        $z = new \ZipArchive();
-        self::assertTrue($z->open($file, \ZipArchive::CREATE));
-        if ($manifest) {
-            $z->addFromString('manifest.json', '{"created_at":"2026-12-03T10:00:00Z","release":"r_0001","media_included":false}');
-        }
-        foreach ($entries as $name => $content) {
-            [$data, $mode] = is_array($content) ? $content : [$content, null];
-            self::assertTrue($z->addFromString($name, $data));
-            if ($mode !== null) {
-                self::assertTrue($z->setExternalAttributesName($name, \ZipArchive::OPSYS_UNIX, $mode << 16));
-            }
-        }
-        self::assertTrue($z->close());
-        return $file;
     }
 
     /** The RuntimeException $fn throws (PHPUnit's own failures are RuntimeExceptions too, so this stays outside the try). */
@@ -86,8 +68,7 @@ final class SiteRestorerTest extends TestCase
 
     public function test_restore_rejects_crafted_zip(): void   // Review Focus 4
     {
-        $site = TempSite::createDemo();
-        $this->cleanup[] = $site;
+        $site = $this->demoSite();
         $before = self::listing($site->root());
         $restorer = new SiteRestorer($site->paths);
         $valid = ['data/installed' => "x\n", 'data/entries/page/home/v1.json' => '{}'];
@@ -126,7 +107,7 @@ final class SiteRestorerTest extends TestCase
         // Not a backup at all: no manifest.json, not a zip.
         $this->expectExceptionMessageMatches('/backup/i');
         try {
-            $restorer->restore($this->zip($valid, manifest: false));
+            $restorer->restore($this->zip($valid, manifest: null));
         } finally {
             self::assertSame($before, self::listing($site->root()));
         }
@@ -135,8 +116,7 @@ final class SiteRestorerTest extends TestCase
     /** Characterization: the exact message, and which check wins when an entry breaks several. */
     public function test_validation_messages_and_order(): void
     {
-        $site = TempSite::createDemo();
-        $this->cleanup[] = $site;
+        $site = $this->demoSite();
         $before = self::listing($site->root());
         $restorer = new SiteRestorer($site->paths);
         $valid = ['data/installed' => "x\n"];
@@ -162,24 +142,29 @@ final class SiteRestorerTest extends TestCase
             'folder entry clash' => [['media/m_000000000001' => 'x', 'media/m_000000000001/' => null], 'The backup has a path that is both a file and a folder: media/m_000000000001'],
         ];
         foreach ($cases as $label => [$bad, $message]) {
-            $e = self::refusal(fn () => $restorer->restore($this->rawZip($valid + $bad)), $label);
+            $e = self::refusal(fn () => $restorer->restore($this->zip($valid + $bad, '{}')), $label);
             self::assertSame($message, $e->getMessage(), $label);
             self::assertSame($before, self::listing($site->root()), "$label: something was written");
         }
-        $e = self::refusal(fn () => $restorer->restore($this->rawZip(['media/m_000000000001' => 'x', 'media/m_000000000001/a.png' => 'y'], manifest: false)), 'clash before manifest');
+        $e = self::refusal(fn () => $restorer->restore($this->zip(['media/m_000000000001' => 'x', 'media/m_000000000001/a.png' => 'y'], manifest: null)), 'clash before manifest');
         self::assertSame('The backup has a path that is both a file and a folder: media/m_000000000001', $e->getMessage());
-        $e = self::refusal(fn () => $restorer->restore($this->rawZip(['data/' => null, 'media/' => null, 'data' => 'x'], manifest: false)), 'no manifest');
+        $e = self::refusal(fn () => $restorer->restore($this->zip(['data/' => null, 'media/' => null, 'data' => 'x'], manifest: null)), 'no manifest');
         self::assertSame('The file is not a chat-cms backup (no manifest.json).', $e->getMessage());
     }
 
-    /** @param array<string, string|null|array{?string, int}> $entries null content: a folder entry */
-    private function rawZip(array $entries, bool $manifest = true): string
+    /**
+     * A backup zip with $manifest as manifest.json (none when null) and $entries: name => content, null for a folder
+     * entry, or [content, Unix mode].
+     *
+     * @param array<string, string|null|array{?string, int}> $entries
+     */
+    private function zip(array $entries, ?string $manifest = self::MANIFEST): string
     {
         $file = $this->tmp . '/' . bin2hex(random_bytes(4)) . '.zip';
         $z = new \ZipArchive();
         self::assertTrue($z->open($file, \ZipArchive::CREATE));
-        if ($manifest) {
-            $z->addFromString('manifest.json', '{}');
+        if ($manifest !== null) {
+            $z->addFromString('manifest.json', $manifest);
         }
         foreach ($entries as $name => $content) {
             [$data, $mode] = is_array($content) ? $content : [$content, null];
@@ -194,10 +179,17 @@ final class SiteRestorerTest extends TestCase
         return $file;
     }
 
-    public function test_not_a_zip_is_refused(): void
+    /** A demo site, destroyed after the test. */
+    private function demoSite(): TempSite
     {
         $site = TempSite::createDemo();
         $this->cleanup[] = $site;
+        return $site;
+    }
+
+    public function test_not_a_zip_is_refused(): void
+    {
+        $site = $this->demoSite();
         file_put_contents($this->tmp . '/nope.zip', 'not a zip');
         $this->expectException(\RuntimeException::class);
         (new SiteRestorer($site->paths))->restore($this->tmp . '/nope.zip');

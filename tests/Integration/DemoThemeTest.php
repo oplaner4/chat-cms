@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration;
 
 use ChatCms\App;
-use ChatCms\Config;
 use ChatCms\Install\SeedFile;
 use ChatCms\Render\ContentSnapshot;
 use ChatCms\Render\RenderMode;
@@ -16,8 +15,8 @@ use ChatCms\Store\EntryStore;
 use ChatCms\Store\Manifest;
 use ChatCms\Store\VersionMeta;
 use ChatCms\Tests\Support\Actors;
-use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
+use ChatCms\Tests\Support\TemplateRules;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -37,7 +36,7 @@ final class DemoThemeTest extends TestCase
     protected function setUp(): void
     {
         $this->site = TempSite::createDemo();
-        $this->app = App::boot($this->site->paths, new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'));
+        $this->app = $this->site->boot();
     }
 
     protected function tearDown(): void
@@ -67,7 +66,7 @@ final class DemoThemeTest extends TestCase
     public function test_every_block_type_renders_and_escapes(): void
     {
         $this->app->installer->install();
-        $this->addMedia();
+        $this->site->addMedia($this->app->manifests, self::MEDIA);
         $x = self::X;
         $this->app->draft->save(Actors::publisher(), 'page', 'all', [
             'slug' => 'all', 'title' => $x, 'description' => $x,
@@ -96,21 +95,7 @@ final class DemoThemeTest extends TestCase
 
     public function test_demo_templates_use_raw_only_after_markdown(): void
     {
-        $root = self::DEMO . '/templates';
-        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
-        $count = 0;
-        foreach ($files as $f) {
-            $count++;
-            if (!str_ends_with((string) $f, '.twig')) {
-                continue;
-            }
-            $src = (string) file_get_contents((string) $f);
-            preg_match_all('/\{\{[^}]*\|\s*raw[^}]*\}\}/', $src, $m);
-            foreach ($m[0] as $expr) {
-                self::assertMatchesRegularExpression('/\|\s*markdown\s*\|\s*raw\s*\}\}$/', $expr, (string) $f);
-            }
-            self::assertStringNotContainsString('autoescape false', $src, (string) $f);
-        }
+        $count = TemplateRules::assertRawOnlyAfterMarkdown(self::DEMO . '/templates');
         self::assertSame(12, $count, 'eight Twig templates, components/button.html.twig, site.css, islands.js and islands.css');
     }
 
@@ -135,7 +120,7 @@ final class DemoThemeTest extends TestCase
     public function test_gallery_is_wrapped_in_a_lightbox_island(): void
     {
         $this->app->installer->install();
-        $this->addMedia();
+        $this->site->addMedia($this->app->manifests, self::MEDIA);
         $this->publishGallery('g', [self::MEDIA]);
 
         $h = (string) file_get_contents($this->site->paths->rendered('r_0002') . '/g/index.html');
@@ -231,19 +216,5 @@ final class DemoThemeTest extends TestCase
         self::assertStringNotContainsString('preview-bar', $live);
         self::assertSame(RenderMode::Preview->prefix(), '/_preview');
         self::assertStringContainsString('href="/_preview/about/"', $h);
-    }
-
-    private function addMedia(): void
-    {
-        $v = (new EntryStore($this->site->paths))->append('media', self::MEDIA, [
-            'file' => self::MEDIA . '.jpg',
-            'variants' => [480 => self::MEDIA . '-480.jpg'],
-            'mime' => 'image/jpeg', 'width' => 1200, 'height' => 800, 'bytes' => 1234,
-            'sha256' => str_repeat('a', 64), 'alt' => 'A "cat"', 'caption' => '', 'hidden' => false,
-        ], new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
-        $d = $this->app->manifests->draft();
-        $d->entries['media/' . self::MEDIA] = $v;
-        $d->revision++;
-        $this->app->manifests->saveDraft($d);
     }
 }

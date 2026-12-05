@@ -5,16 +5,13 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration;
 
 use ChatCms\App;
-use ChatCms\Config;
 use ChatCms\Install\SeedFile;
 use ChatCms\Schema\ContentValidator;
 use ChatCms\Schema\SchemaRegistry;
-use ChatCms\Store\EntryStore;
-use ChatCms\Store\VersionMeta;
 use ChatCms\Tests\Support\Actors;
-use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\SampleContent;
 use ChatCms\Tests\Support\TempSite;
+use ChatCms\Tests\Support\TemplateRules;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -38,7 +35,7 @@ final class ShippedThemeTest extends TestCase
     protected function setUp(): void
     {
         $this->site = TempSite::createFromShipped();
-        $this->app = App::boot($this->site->paths, new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'));
+        $this->app = $this->site->boot();
     }
 
     protected function tearDown(): void
@@ -73,24 +70,13 @@ final class ShippedThemeTest extends TestCase
 
     public function test_templates_use_raw_only_after_markdown(): void
     {
-        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(self::APP . '/templates', \FilesystemIterator::SKIP_DOTS));
-        foreach ($files as $f) {
-            if (!str_ends_with((string) $f, '.twig')) {
-                continue;
-            }
-            $src = (string) file_get_contents((string) $f);
-            preg_match_all('/\{\{[^}]*\|\s*raw[^}]*\}\}/', $src, $m);
-            foreach ($m[0] as $expr) {
-                self::assertMatchesRegularExpression('/\|\s*markdown\s*\|\s*raw\s*\}\}$/', $expr, (string) $f);
-            }
-            self::assertStringNotContainsString('autoescape false', $src, (string) $f);
-        }
+        TemplateRules::assertRawOnlyAfterMarkdown(self::APP . '/templates');
     }
 
     public function test_every_block_renders_with_content_escaped(): void
     {
         $this->app->installer->install();
-        $this->addMedia();
+        $this->site->addMedia($this->app->manifests, self::MEDIA);
         $sample = new SampleContent($this->schemaArray(), self::X, self::MEDIA);
         $schema = SchemaRegistry::fromFile(self::APP . '/schema.php');
         $pages = [];
@@ -143,19 +129,5 @@ final class ShippedThemeTest extends TestCase
     private function schemaArray(): array
     {
         return (static fn (): array => require self::APP . '/schema.php')();
-    }
-
-    private function addMedia(): void
-    {
-        $v = (new EntryStore($this->site->paths))->append('media', self::MEDIA, [
-            'file' => self::MEDIA . '.jpg',
-            'variants' => [480 => self::MEDIA . '-480.jpg'],
-            'mime' => 'image/jpeg', 'width' => 1200, 'height' => 800, 'bytes' => 1234,
-            'sha256' => str_repeat('a', 64), 'alt' => 'A "cat"', 'caption' => '', 'hidden' => false,
-        ], new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
-        $d = $this->app->manifests->draft();
-        $d->entries['media/' . self::MEDIA] = $v;
-        $d->revision++;
-        $this->app->manifests->saveDraft($d);
     }
 }

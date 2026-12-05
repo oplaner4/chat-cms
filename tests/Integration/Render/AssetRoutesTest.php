@@ -6,15 +6,7 @@ namespace ChatCms\Tests\Integration\Render;
 
 use ChatCms\Error\RenderFailed;
 use ChatCms\Render\AssetRoutes;
-use ChatCms\Render\FixedRoutes;
-use ChatCms\Render\PageRoutes;
-use ChatCms\Render\Renderer;
 use ChatCms\Render\RenderMode;
-use ChatCms\Render\TwigFactory;
-use ChatCms\Schema\ContentValidator;
-use ChatCms\Schema\SchemaRegistry;
-use ChatCms\Store\EntryStore;
-use ChatCms\Store\Manifest;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
 
@@ -145,12 +137,6 @@ final class AssetRoutesTest extends TestCase
 
     private function render(string $twig, RenderMode $mode): string
     {
-        $p = $this->site->paths;
-        $this->site->writeTemplate('404.html.twig', $twig);
-        $schema = SchemaRegistry::fromFile($p->schemaFile());
-        $renderer = new Renderer($p, $schema, new ContentValidator($schema), new EntryStore($p), new TwigFactory($p), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($p)], 'https://example.com');
-        $out = $mode === RenderMode::Live ? $p->rendered('r_0001') : $p->preview();
-        $renderer->render(new Manifest(), $out, $mode);
-        return $out;
+        return $this->site->render404($twig, $mode, [new AssetRoutes($this->site->paths)]);
     }
 }
