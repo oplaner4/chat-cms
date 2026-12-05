@@ -31,6 +31,10 @@ final class TwigFactory
         $twig->addFunction(new TwigFunction('media', static fn (mixed $id): ?array => is_string($id) ? $c->media($id) : null));
         $templates = $this->paths->templates();
         $twig->addFunction(new TwigFunction('inline_css', static fn (string $name): string => self::inlineCss($templates, $name), ['is_safe' => ['html']]));
+        $islands = new Islands(null);
+        $twig->addFunction(new TwigFunction('island', static fn (string $name, mixed $props = []): string => $islands->open($name, $props), ['is_safe' => ['html']]));
+        $twig->addFunction(new TwigFunction('end_island', static fn (): string => $islands->close(), ['is_safe' => ['html']]));
+        $twig->addFunction(new TwigFunction('islands_script', static fn (): string => $islands->script(), ['is_safe' => ['html']]));
         $twig->addGlobal('settings', $c->singleton('settings') ?? []);
         $twig->addGlobal('preview', $mode === RenderMode::Preview);
         $twig->addGlobal('release', $c->releaseId);
