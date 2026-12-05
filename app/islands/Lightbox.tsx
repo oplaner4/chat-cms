@@ -50,7 +50,9 @@ export function Lightbox({ images, island }: IslandProps<{ images: Image[] }>) {
       };
       img.tabIndex = 0;
       img.setAttribute("role", "button");
-      img.setAttribute("aria-label", `Open image ${i + 1} of ${images.length}`);
+      // The label becomes the accessible name, so it keeps the alt text.
+      const label = `Open image ${i + 1} of ${images.length}`;
+      img.setAttribute("aria-label", img.alt === "" ? label : `${label}: ${img.alt}`);
       img.addEventListener("click", onClick);
       img.addEventListener("keydown", onKeyDown);
       return () => {

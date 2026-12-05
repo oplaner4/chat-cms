@@ -9,8 +9,6 @@
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-# Node 25+ no longer ships corepack, so the container fetches this pinned one; it runs the pnpm of packageManager.
-corepack=corepack@0.37.0
 
 if command -v sha256sum >/dev/null 2>&1; then sha=sha256sum; else sha="shasum -a 256"; fi
 
@@ -70,29 +68,30 @@ cd "$repo"
 pinned="$(sed -n 's/^ *"packageManager": *"pnpm@\([^"]*\)".*$/\1/p' package.json)"
 [ -n "$pinned" ] || { echo "js: package.json has no \"packageManager\": \"pnpm@<version>\"" >&2; exit 1; }
 
-if [ -n "${CHATCMS_IN_NODE:-}" ]; then
-    pnpm="npx --yes $corepack pnpm"
-else
-    pnpm=pnpm
-    found="$(pnpm --version 2>/dev/null || true)"
-    if [ "$found" != "$pinned" ]; then
-        echo "js: pnpm $pinned is required by packageManager in package.json (found: ${found:-none})" >&2
-        exit 1
+found="$(pnpm --version 2>/dev/null || true)"
+if [ "$found" != "$pinned" ]; then
+    if [ -n "${CHATCMS_IN_NODE:-}" ] && [ -f /.dockerenv ]; then
+        echo "js: the node image has pnpm ${found:-none}, pnpm $pinned is required (packageManager in package.json); rebuild it: docker compose build node" >&2
+    elif [ -n "$found" ]; then
+        echo "js: pnpm $pinned is required by packageManager in package.json, found pnpm $found; install it: npm install -g pnpm@$pinned (or install Docker, and scripts/js uses the node service)" >&2
+    else
+        echo "js: pnpm $pinned is required by packageManager in package.json, and pnpm was not found; install it: npm install -g pnpm@$pinned (or install Docker, and scripts/js uses the node service)" >&2
     fi
+    exit 1
 fi
 
-$pnpm install --frozen-lockfile ${PNPM_STORE_DIR:+--store-dir "$PNPM_STORE_DIR"}
-$pnpm exec tsc
+pnpm install --frozen-lockfile ${PNPM_STORE_DIR:+--store-dir "$PNPM_STORE_DIR"}
+pnpm exec tsc
 
 if [ "${1:-}" = "--watch" ]; then
     echo "js: watch output has no fingerprint; run scripts/js before committing" >&2
-    ISLANDS_OUT_DIR=app/templates exec $pnpm exec vite build --watch
+    ISLANDS_OUT_DIR=app/templates exec pnpm exec vite build --watch
 fi
 
 # Vite writes outside app/ (.islands-build/, see vite.config.ts); the final files are moved into place.
 out=.islands-build
 rm -rf "$out"
-$pnpm exec vite build
+pnpm exec vite build
 files="$(cd "$out" && find . ! -name . | LC_ALL=C sort | tr '\n' ' ')"
 case "$files" in
     "./islands.js " | "./islands.css ./islands.js ") ;;

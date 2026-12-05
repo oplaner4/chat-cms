@@ -11,7 +11,9 @@ services:
       CHATCMS_IN_DOCKER: "1"
   node:
     # Builds the islands bundle (scripts/js). Node and pnpm exist only here, never on the host or the server.
-    image: node:26.14.0-bookworm-slim
+    build:
+      context: .
+      dockerfile: Dockerfile.node
     volumes:
       - .:/repo
       # The image's /var/tmp is world-writable (1777); a new named volume copies that mode, so any UID can use it.
@@ -21,9 +23,9 @@ services:
     environment:
       CHATCMS_IN_NODE: "1"
       HOME: /tmp
-      COREPACK_HOME: /tmp/corepack
-      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       PNPM_STORE_DIR: /var/tmp/pnpm-store
+      # pnpm's metadata cache (default $HOME/.cache) on the volume too, so a warmed volume installs offline.
+      XDG_CACHE_HOME: /var/tmp/cache
       npm_config_update_notifier: "false"
   web:
     build:
