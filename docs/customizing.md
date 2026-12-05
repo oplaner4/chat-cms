@@ -79,7 +79,10 @@ An opening-hours block, for example. Four edits:
    <caption class="mb-2 text-left text-lg font-bold">Opening hours</caption>
    <tbody>
    {% for row in block.rows %}
-   <tr class="border-b border-border"><th scope="row" class="py-2 text-left font-normal">{{ row.day }}</th><td class="py-2 text-right">{{ row.time }}</td></tr>
+   <tr class="border-b border-border">
+     <th scope="row" class="py-2 text-left font-normal">{{ row.day }}</th>
+     <td class="py-2 text-right">{{ row.time }}</td>
+   </tr>
    {% endfor %}
    </tbody>
    </table>
@@ -105,7 +108,8 @@ Leave it out of `required` and a site that is already live keeps working. Show i
 (`settings` is available in every template), for example inside the footer after the markdown:
 
 ```twig
-{% if settings.phone ?? '' %}<p class="mt-2"><a href="tel:{{ settings.phone|replace({' ': ''}) }}">{{ settings.phone }}</a></p>
+{% if settings.phone ?? '' %}
+<p class="mt-2"><a href="tel:{{ settings.phone|replace({' ': ''}) }}">{{ settings.phone }}</a></p>
 {% endif %}
 ```
 
@@ -146,8 +150,17 @@ alt text is the one stored with the image in the media library.
 
 ```twig
 {% set logo = (settings.logo ?? null) ? media(settings.logo) : null %}
-<a class="text-lg font-bold text-foreground no-underline" href="{{ url('/') }}">{% if logo %}<img class="h-8 w-auto" src="{{ logo.url }}" alt="{{ logo.alt }}">{% else %}{{ settings.siteName ?? '' }}{% endif %}</a>
+<a class="text-lg font-bold text-foreground no-underline" href="{{ url('/') }}">
+  {% if logo %}
+    <img class="h-8 w-auto" src="{{ logo.url }}" alt="{{ logo.alt }}">
+  {% else %}
+    {{ settings.siteName ?? '' }}
+  {% endif %}
+</a>
 ```
+
+The header shows the logo instead of the site name, so the logo needs real alt text when it is uploaded through the
+chat, for example the bakery's name.
 
 Then ask the agent to set the logo from the chat. Run `scripts/css` if you used classes that are new.
 
@@ -164,7 +177,9 @@ translate them there.
 ```php
 return [
     ['type' => 'settings', 'id' => 'settings', 'data' => ['siteName' => 'My shop', 'menu' => [], 'footer' => '…']],
-    ['type' => 'page', 'id' => 'home', 'data' => ['slug' => '', 'title' => 'Home', 'description' => '…', 'blocks' => []]],
+    ['type' => 'page', 'id' => 'home', 'data' => [
+        'slug' => '', 'title' => 'Home', 'description' => '…', 'blocks' => [],
+    ]],
 ];
 ```
 
@@ -219,12 +234,12 @@ scripts/css --watch       # rebuild while you edit; writes no fingerprint
 scripts/css --fingerprint # print the hash of the built stylesheet
 ```
 
-`scripts/css` uses Docker when it is available, unless `TAILWINDCSS=/path/to/tailwindcss` is set: then that executable is
-used and Docker is skipped. Without Docker it uses a host `tailwindcss` executable. Either way its version must match
-`app/styles/tailwind.lock`. After pulling a change to `app/styles/tailwind.lock`, run `docker compose build dev`
-(the dev image holds the pinned Tailwind). Run `scripts/css` (without `--watch`) before you commit, and commit
-`app/styles/` and `app/templates/` together (the server's check fingerprints both; build the zip with
-`scripts/release`). `cms check` reports `styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
+`scripts/css` uses Docker when it is available, unless `TAILWINDCSS=/path/to/tailwindcss` is set: then that executable
+is used and Docker is skipped. Without Docker it uses a host `tailwindcss` executable. Either way its version must match
+`app/styles/tailwind.lock`. After pulling a change to `app/styles/tailwind.lock`, run `docker compose build dev` (the
+dev image holds the pinned Tailwind). Run `scripts/css` (without `--watch`) before you commit, and commit `app/styles/`
+and `app/templates/` together (the server's check fingerprints both; build the zip with `scripts/release`). `cms check`
+reports `styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
 
 To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used" and
 `ShippedStylesTest` skips itself. Also remove the Tailwind-specific assertions in
@@ -254,10 +269,10 @@ The type is decided from the file's content, never its name; SVG and every other
   twice is stored once.
 
 **Limits.** `'media' => ['max_bytes' => …, 'max_pixels' => …]` in `app/config.php` (defaults 10 MB and 25 megapixels;
-see `app/config.example.php`). PHP caps them further: the size limit is the smallest of `max_bytes`, `post_max_size`
-and `upload_max_filesize` from `php.ini`, and the pixel limit is lowered to fit `memory_limit` (12 bytes per pixel
-above 48 MB). With PHP's default `memory_limit = 128M` that is about 7 megapixels, so a 12-megapixel phone photo is
-refused; **use `memory_limit = 256M` or more** (256M allows about 18 megapixels, 384M the full 25). PHP's defaults
+see `app/config.example.php`). PHP caps them further: the size limit is the smallest of `max_bytes`, `post_max_size` and
+`upload_max_filesize` from `php.ini`, and the pixel limit is lowered to fit `memory_limit` (12 bytes per pixel above 48
+MB). With PHP's default `memory_limit = 128M` that is about 7 megapixels, so a 12-megapixel phone photo is refused;
+**use `memory_limit = 256M` or more** (256M allows about 18 megapixels, 384M the full 25). PHP's defaults
 (`upload_max_filesize = 2M`) are often lower than you want: raise both `php.ini` values to allow larger files.
 `describe_site` reports the limits in effect.
 
@@ -299,8 +314,8 @@ Add a component:
    markup, silently.
 4. Build with `scripts/js` (it writes `app/templates/islands.js` and `islands.css`, each with a fingerprint on its first
    line), then `scripts/css`, because class names in island sources feed the stylesheet.
-5. Commit `app/islands/` and `app/templates/` together (the zip comes from `scripts/release`): the server's check compares the
-   fingerprints and `scripts/release` refuses a stale bundle.
+5. Commit `app/islands/` and `app/templates/` together (the zip comes from `scripts/release`): the server's check
+   compares the fingerprints and `scripts/release` refuses a stale bundle.
 
 `scripts/js --watch` rebuilds while you edit (without the fingerprint). Building needs Node tooling, but only on
 your machine. With Docker, `scripts/js` runs in the `node` service, which has pnpm preinstalled; after a change of

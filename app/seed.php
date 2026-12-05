@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
-/** The content a fresh site starts with: a list of ['type' => ..., 'id' => ..., 'data' => [...]]; it must fit schema.php. */
+/**
+ * The content a fresh site starts with: a list of ['type' => ..., 'id' => ..., 'data' => [...]]; it must fit
+ * schema.php.
+ */
 return [
     ['type' => 'settings', 'id' => 'settings', 'data' => [
         'siteName' => 'My new site',

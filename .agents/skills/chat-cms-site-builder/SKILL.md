@@ -9,6 +9,8 @@ You build the creator's own site: what its pages can hold and how it looks. The 
 come later, written by the creator through the chat. The shipped demo theme shows the conventions; it is not the
 plan, so build the site the creator describes instead of extending the demo.
 
+Not for: writing the site's content (the chat does that) or changing chat-cms itself.
+
 ## Before you start
 
 1. **Is this a fork?** Look for a `scripts/` folder in the project root.
