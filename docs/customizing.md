@@ -92,6 +92,42 @@ clean-up after 7 days.
 without it they are kept as stored and the upload reports `orientation_not_checked`.
 
 
+## Interactive islands
+
+Pages are static HTML. An *island* is a small React component that a template mounts into one spot of a page; the
+rest of the page stays plain HTML, and the server needs nothing new (no Node, no build: the built bundle is committed
+and served as a file). The shipped gallery block uses one: a lightbox that opens the images of a gallery.
+
+What islands are: progressive enhancement. The island's own markup stays in the page, so with JavaScript off, or
+before the script has loaded, the page looks and works as it did. What they are not: an app framework. There is no
+server rendering, no routing and no data fetching; an island gets its props as JSON from the template, and only
+pages that use an island load the script (one same-origin file, `/assets/islands-<hash>.js`, cached for a year).
+
+Add a component:
+
+1. Write it in `app/islands/`, for example `app/islands/Counter.tsx`. It receives its props plus `island`, the
+   element it is placed on.
+2. Register it in `app/islands/registry.ts`: `Counter` in the imports and in the `registry` object. The name must
+   start with a capital letter and use letters and digits only.
+3. Wrap the markup in a block template (`app/templates/blocks/*.html.twig`): `{{ island('Counter', {start: 3}) }}`,
+   the markup, `{{ end_island() }}`. Props must be JSON-able; they go into the page as JSON, escaped.
+4. Build with `scripts/js` (it writes `app/templates/islands.js` and `islands.css`, each with a fingerprint on its first
+   line), then `scripts/css`, because class names in island sources feed the stylesheet.
+5. Commit, or upload, `app/islands/` and `app/templates/` together: the server's check compares the fingerprints and
+   `scripts/release` refuses a stale bundle.
+
+`scripts/js --watch` rebuilds while you edit (without the fingerprint). Building needs Node tooling, but only on
+your machine. With Docker, `scripts/js` runs in the `node` service, which has pnpm preinstalled; after a change of
+`packageManager` in `package.json`, run `docker compose build node`. Without Docker, install pnpm yourself with
+`npm install -g pnpm@<the version in package.json's packageManager>`; `scripts/js` uses the host's pnpm and wants
+exactly that version. `package.json` uses caret ranges; `pnpm-lock.yaml` pins the exact versions. The release zip holds
+`app/islands/` and the two built files, never `node_modules/`, `package.json` or the lockfile.
+
+To remove islands entirely, delete `app/islands/`, `app/templates/islands.js` and `app/templates/islands.css`, and
+take the `island()` / `end_island()` lines out of `blocks/gallery.html.twig` (the gallery then renders as a plain
+grid). Without those files no page links a script, `cms check` reports the islands as "not used", and nothing needs
+Node. Also drop the island assertions in `tests/Integration/ShippedThemeTest.php`.
+
 ## Local preview with Docker
 
 The local preview runs in Docker (it needs Apache). You need neither PHP nor Node on your computer.

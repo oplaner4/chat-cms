@@ -8,7 +8,7 @@
 {% if preview %}<meta name="robots" content="noindex">
 {% endif %}
 <meta name="color-scheme" content="light dark">
-<style>{{ inline_css('site.css') }}</style>
+<style>{{ inline_css('site.css') }}{{ inline_css('islands.css') }}</style>
 </head>
 <body>
 {% set wrap = 'mx-auto max-w-content px-4' %}
@@ -41,5 +41,6 @@
 </div>
 </footer>
 {% endif %}
+{{ islands_script() }}
 </body>
 </html>

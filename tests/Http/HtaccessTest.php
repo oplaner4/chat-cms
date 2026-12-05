@@ -29,7 +29,7 @@ final class HtaccessTest extends TestCase
         '/app/vendor/autoload.php', '/app/bin/cms', '/app/schema.php', '/releases/../app/config.php', '/releases/../app',
         '/releases/', '/releases/current/', '/releases/current/.htaccess', '/releases/.live', '/.htaccess', '/.git/config',
         '/releases/current/about-us/', '/releases/r_0001/', '/releases/r_0001/about/', '/%72eleases/r_0001/',
-        '//releases/r_0001/', '/releases',
+        '//releases/r_0001/', '/releases', '/assets/', '/assets/.htaccess',
     ];
 
     /** Release folders are never requested directly: an old release would keep unpublished pages reachable. */
@@ -218,6 +218,18 @@ final class HtaccessTest extends TestCase
         }
         // Other dotfiles there stay hidden.
         self::assertSame(404, $this->request('GET', '/.well-known/acme-challenge/.hidden')['status']);
+    }
+
+    public function test_islands_bundle_is_served(): void
+    {
+        $hash = hash_file('sha256', $this->siteDir() . '/app/templates/islands.js');
+        self::assertNotFalse($hash);
+        $r = $this->request('GET', '/assets/islands-' . substr($hash, 0, 16) . '.js');
+
+        self::assertSame(200, $r['status']);
+        self::assertMatchesRegularExpression('#^(text|application)/javascript#', $r['headers']['content-type'] ?? '');
+        self::assertSame('public, max-age=31536000, immutable', $r['headers']['cache-control'] ?? '');
+        $this->assertLiveHeaders($r, 'GET islands bundle');
     }
 
     public function test_page_whose_path_contains_releases_is_served(): void

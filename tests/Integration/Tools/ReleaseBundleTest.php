@@ -58,6 +58,24 @@ final class ReleaseBundleTest extends TestCase
         ], array_keys($this->entries()));
     }
 
+    public function test_bundle_ships_the_island_sources_and_built_files_but_no_node_tooling(): void
+    {
+        foreach (['app/islands/main.tsx', 'app/templates/islands.js', 'app/templates/islands.css', 'package.json', 'pnpm-lock.yaml', 'node_modules/react/index.js'] as $rel) {
+            $this->put($rel);
+        }
+
+        ReleaseBundle::assemble($this->src, $this->out);
+        ReleaseBundle::zip($this->out, $this->zip);
+
+        $names = array_keys($this->entries());
+        foreach (['app/islands/main.tsx', 'app/templates/islands.js', 'app/templates/islands.css'] as $rel) {
+            self::assertContains($rel, $names);
+        }
+        foreach ($names as $name) {
+            self::assertDoesNotMatchRegularExpression('#(^|/)(package\.json|pnpm-lock\.yaml|node_modules/)#', $name);
+        }
+    }
+
     public function test_a_source_without_docs_still_builds(): void
     {
         Fs::removeTree("$this->src/docs");

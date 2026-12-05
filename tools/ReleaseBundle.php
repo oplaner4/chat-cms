@@ -9,7 +9,9 @@ namespace ChatCms\Tools;
  * export of the repository and writes the zip. Used by scripts/release through tools/release-bundle.php.
  *
  * Shipped: app/ (without config.php), public_html/index.php and the two .htaccess files, README.md, LICENSE and
- * the top-level docs/*.md files (the webmaster guide; a source without docs/ still builds).
+ * the top-level docs/*.md files (the webmaster guide; a source without docs/ still builds). app/ includes
+ * app/islands/ and the built app/templates/islands.js and islands.css; the build tooling (node_modules/,
+ * package.json, pnpm-lock.yaml) lives at the repo root, outside app/, and never ships.
  * Never: data/, tests/, scripts/, CONTRIBUTING.md, docs/superpowers/ or any other docs/ subfolder, releases or
  * media, or a dotfile other than .htaccess.
  */

@@ -109,7 +109,8 @@ final class ShippedThemeTest extends TestCase
     {
         $this->app->installer->install();
         $h = (string) file_get_contents($this->site->paths->rendered('r_0001') . '/index.html');
-        self::assertStringNotContainsString('<script', $h);
+        self::assertStringNotContainsString('<script', $h, 'a page without an island links no script');
+        self::assertStringNotContainsString('data-island', $h);
         self::assertDoesNotMatchRegularExpression('#(src|href)="https?://#', $h);
         self::assertDoesNotMatchRegularExpression('#(src|href)="//#', $h);
         self::assertStringNotContainsString('@import', $h);
@@ -119,6 +120,61 @@ final class ShippedThemeTest extends TestCase
         self::assertMatchesRegularExpression('/prefers-color-scheme:\s*dark/', $h);
         self::assertStringContainsString('chat-cms-styles', $h);
         self::assertStringContainsString('.prose', $h);
+    }
+
+    public function test_gallery_is_wrapped_in_a_lightbox_island(): void
+    {
+        $this->app->installer->install();
+        $this->addMedia();
+        $this->publishGallery('g', [self::MEDIA]);
+
+        $h = (string) file_get_contents($this->site->paths->rendered('r_0002') . '/g/index.html');
+        self::assertMatchesRegularExpression('#<div data-island="Lightbox" data-island-id="i1">\s*<section class="block block-gallery#', $h);
+        self::assertMatchesRegularExpression('#</section>\s*</div><script type="application/json" id="i1">#', $h);
+        self::assertStringContainsString('"url":"\\/media\\/' . self::MEDIA . '.jpg"', $h, 'the data element holds the image URL');
+        self::assertStringContainsString('src="/media/' . self::MEDIA . '.jpg"', $h);
+
+        preg_match_all('#<script\b[^>]*>#', $h, $tags);
+        $module = [];
+        $data = [];
+        foreach ($tags[0] as $tag) {
+            if (str_contains($tag, 'type="application/json"')) {
+                $data[] = $tag;
+            } else {
+                $module[] = $tag;
+            }
+        }
+        self::assertCount(1, $data);
+        self::assertCount(1, $module, 'no other inline script');
+        self::assertMatchesRegularExpression('#^<script type="module" src="/assets/islands-[0-9a-f]{16}\.js">$#', $module[0]);
+        self::assertStringContainsString('<style>/*', $h);
+        self::assertStringContainsString('.yarl__', $h, 'islands.css is inlined');
+        self::assertSame(1, substr_count($h, '<style'));
+    }
+
+    public function test_gallery_without_resolvable_images_renders_no_island(): void
+    {
+        // The renderer refuses dangling media ids, so the block template is rendered with a media() that finds nothing.
+        $twig = new \Twig\Environment(new \Twig\Loader\FilesystemLoader(dirname(__DIR__, 2) . '/app/templates/blocks'), ['autoescape' => 'html', 'strict_variables' => true]);
+        $twig->addFunction(new \Twig\TwigFunction('media', static fn (mixed $id): ?array => null));
+        $twig->addFunction(new \Twig\TwigFunction('island', static fn (): string => '<ISLAND>', ['is_safe' => ['html']]));
+        $twig->addFunction(new \Twig\TwigFunction('end_island', static fn (): string => '</ISLAND>', ['is_safe' => ['html']]));
+
+        $h = $twig->render('gallery.html.twig', ['block' => ['images' => ['m_ffffffffffff']]]);
+
+        self::assertStringContainsString('block-gallery', $h);
+        self::assertStringNotContainsString('ISLAND', $h);
+        self::assertStringNotContainsString('<figure', $h);
+    }
+
+    /** @param list<string> $images */
+    private function publishGallery(string $slug, array $images): void
+    {
+        $this->app->draft->save(Actors::publisher(), 'page', $slug, [
+            'slug' => $slug, 'title' => 'G', 'description' => 'G',
+            'blocks' => [['type' => 'gallery', 'images' => $images]],
+        ], null);
+        $this->app->releases->publish(Actors::publisher(), 'Gallery', $this->app->manifests->draft()->revision);
     }
 
     public function test_preview_shows_the_preview_bar(): void

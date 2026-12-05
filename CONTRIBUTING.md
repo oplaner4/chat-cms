@@ -22,12 +22,14 @@ without them a few tests are skipped.
 scripts/test              # the test suite (PHPUnit; local PHP or the dev container)
 scripts/test-http         # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
 scripts/css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
+scripts/js                # build the islands bundle (see Interactive islands; Docker or pnpm)
 scripts/lint              # complexity check (phpcs.xml): fails at cyclomatic complexity 20, warns from 15
 scripts/release [version] # dist/chat-cms-<version>.zip from the committed HEAD
 scripts/deploy [--dry-run] [--yes] # the committed HEAD to an SSH host (docs/operating.md, Deploy from a fork)
 ```
 
-`scripts/css` and `scripts/release` are described in [Customizing](docs/customizing.md#styling) and
+`scripts/css`, `scripts/js` and `scripts/release` are described in [Customizing](docs/customizing.md#styling),
+[Interactive islands](docs/customizing.md#interactive-islands) and
 [Build your own release zip](docs/customizing.md#build-your-own-release-zip). A local site for trying changes is in
 [Local preview with Docker](docs/customizing.md#local-preview-with-docker).
 

@@ -1,10 +1,10 @@
+{% set images = block.images|map(id => media(id))|filter(m => m) %}
+{% if images %}{{ island('Lightbox', {images: images}) }}{% endif %}
 <section class="block block-gallery my-8 grid grid-cols-gallery gap-3">
-{% for id in block.images %}
-{% set image = media(id) %}
-{% if image %}
+{% for image in images %}
 <figure>
 <img class="aspect-4/3 w-full rounded-sm object-cover" src="{{ image.url }}" alt="{{ image.alt }}" loading="lazy"{% if image.width %} width="{{ image.width }}"{% endif %}{% if image.height %} height="{{ image.height }}"{% endif %}{% if image.variants %} srcset="{% for w, u in image.variants %}{{ u }} {{ w }}w{{ loop.last ? '' : ', ' }}{% endfor %}" sizes="(min-width: 40rem) 33vw, 100vw"{% endif %}>
 </figure>
-{% endif %}
 {% endfor %}
 </section>
+{% if images %}{{ end_island() }}{% endif %}
