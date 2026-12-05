@@ -53,6 +53,11 @@ final class Renderer
         }
         if ($problems === []) {
             $media = $snapshot->mediaUrls();
+            foreach (array_keys($out) as $file) {
+                if (str_starts_with($file, 'assets/')) {
+                    $media['/' . $file] = true;
+                }
+            }
             foreach ($out as $file => $html) {
                 if (str_ends_with($file, '.html')) {
                     foreach ($this->brokenLinks($html, $snapshot, $media, $mode) as $href) {
