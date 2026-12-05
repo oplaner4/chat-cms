@@ -15,7 +15,7 @@ final class HttpProbesTest extends TestCase
 {
     private const BASE = 'https://cms.example';
     private const IDS = ['reachable', 'live_page', 'https', 'private_dirs', 'media_folder', 'live_headers', 'authorization_header', 'upstream'];
-    private const HEADERS = ['Content-Type' => 'text/html', 'Content-Security-Policy' => "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", 'X-Content-Type-Options' => 'nosniff',
+    private const HEADERS = ['Content-Type' => 'text/html', 'Content-Security-Policy' => "default-src 'self'; script-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", 'X-Content-Type-Options' => 'nosniff',
         'X-Frame-Options' => 'DENY', 'Strict-Transport-Security' => 'max-age=1'];
 
     /** @var list<array{string,string,array<string,string>}> */

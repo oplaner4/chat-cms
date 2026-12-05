@@ -43,7 +43,7 @@ final class FixedRoutes implements RouteProvider
     public static function csp(array $cspOrigins): string
     {
         $extra = $cspOrigins === [] ? '' : ' ' . implode(' ', $cspOrigins);
-        return "default-src 'self'$extra; img-src 'self' data:$extra; style-src 'self' 'unsafe-inline'$extra; "
+        return "default-src 'self'$extra; script-src 'self'; img-src 'self' data:$extra; style-src 'self' 'unsafe-inline'$extra; "
             . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
     }
 

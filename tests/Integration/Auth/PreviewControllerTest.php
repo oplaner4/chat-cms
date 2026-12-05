@@ -87,7 +87,7 @@ final class PreviewControllerTest extends TestCase
         self::assertSame(200, $res->getStatusCode());
         self::assertSame('noindex', $res->getHeaderLine('X-Robots-Tag'));
         self::assertSame('no-store', $res->getHeaderLine('Cache-Control'));
-        self::assertSame("default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", $res->getHeaderLine('Content-Security-Policy'));
+        self::assertSame("default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", $res->getHeaderLine('Content-Security-Policy'));
         self::assertSame('DENY', $res->getHeaderLine('X-Frame-Options'));
         self::assertSame('no-referrer', $res->getHeaderLine('Referrer-Policy'));
         self::assertSame('nosniff', $res->getHeaderLine('X-Content-Type-Options'));

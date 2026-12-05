@@ -479,7 +479,7 @@ final class RendererTest extends TestCase
         $renderer->render($m, $out = $p->rendered('r_0002'), RenderMode::Live);
         $ht = file_get_contents("$out/.htaccess");
         self::assertStringContainsString('<IfModule mod_headers.c>', $ht);
-        self::assertStringContainsString("default-src 'self' https://cdn.example; img-src 'self' data: https://cdn.example; style-src 'self' 'unsafe-inline' https://cdn.example; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", $ht);
+        self::assertStringContainsString("default-src 'self' https://cdn.example; script-src 'self'; img-src 'self' data: https://cdn.example; style-src 'self' 'unsafe-inline' https://cdn.example; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", $ht);
         self::assertStringContainsString('Header always set X-Content-Type-Options "nosniff"', $ht);
         self::assertStringContainsString('Header always set Referrer-Policy "strict-origin-when-cross-origin"', $ht);
         self::assertStringContainsString('Header always set X-Frame-Options "DENY"', $ht);
@@ -490,6 +490,6 @@ final class RendererTest extends TestCase
         // Without configured origins the policy is the plain one.
         $renderer = new Renderer($p, $schema, $validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes()], 'https://example.com');
         $renderer->render($m, $out2 = $p->rendered('r_0003'), RenderMode::Live);
-        self::assertStringContainsString("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors", file_get_contents("$out2/.htaccess"));
+        self::assertStringContainsString("default-src 'self'; script-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors", file_get_contents("$out2/.htaccess"));
     }
 }

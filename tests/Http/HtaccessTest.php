@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class HtaccessTest extends TestCase
 {
-    private const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+    private const CSP = "default-src 'self'; script-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
         . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
     private const MEDIA = 'media/m_000000000000';
     private const PHP_PAYLOAD = '<?php echo "R" . "AN";';
