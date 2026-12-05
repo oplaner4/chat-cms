@@ -22,9 +22,10 @@ The loop:
 
 1. Edit the schema, the templates, the styles or the seed.
 2. Build: `scripts/css` for styles (and `scripts/js` if you changed an island).
-3. `scripts/test`. The Shipped* tests (`ShippedThemeTest`, `ShippedStylesTest` and `ShippedIslandsTest` in
-   `tests/Integration/`) check your `app/` and are yours to change with it. The rest of the suite runs against a
-   frozen copy of the demo site in `tests/fixtures/demo/` and needs no changes.
+3. `scripts/test`. You don't edit tests: the Shipped* tests (`ShippedThemeTest`, `ShippedStylesTest` and
+   `ShippedIslandsTest` in `tests/Integration/`) check whatever site is in your `app/` (the seed fits the schema,
+   every block has a template and renders with its content escaped, no outside or inline scripts, built files
+   current). The rest of the suite runs against a frozen copy of the demo site in `tests/fixtures/demo/`.
 4. Look at it in the [local preview](#local-preview-with-docker).
 5. Commit.
 6. Ship it: `scripts/release`, upload the zip and ask the agent to **`rerender`** (that builds a new release from the
@@ -91,10 +92,8 @@ An opening-hours block, for example. Four edits:
 
 3. Put one into `app/seed.php`, on a page's `blocks`, if the starter site should show it:
    `['type' => 'hours', 'rows' => [['day' => 'Monday to Friday', 'time' => '9:00 to 17:00']]]`.
-4. Update `tests/Integration/ShippedThemeTest.php`: the block list in `test_shipped_schema_loads`, the block in
-   `test_every_block_type_renders_and_escapes` (and its list of `block-…` classes), and the template count in
-   `test_shipped_templates_use_raw_only_after_markdown` (one more). No other test changes: the rest of the suite
-   uses the frozen demo in `tests/fixtures/demo/`.
+4. `scripts/css` and `scripts/test`: `ShippedThemeTest` finds the new block in the schema, checks that its template
+   exists and renders it with sample content. No test changes.
 
 ### Add a settings field
 
@@ -138,9 +137,8 @@ Fonts come in two ways that work:
   `app/config.php` too, before the `rerender` (or, on a new site, before the setup). Otherwise the font stays blocked
   and `site_health` reports a CSP mismatch until the next render.
 
-Hosting font files with the site is not supported yet. The shipped theme loads nothing from other sites, and its test
-(`test_layout_has_no_external_requests_or_scripts`) checks that: if you add a font link, change both its `https?://`
-assertion and its `rel="stylesheet"` one.
+Hosting font files with the site is not supported yet. A font link needs no test change: the tests forbid outside
+and inline scripts, not stylesheets.
 
 ### Add a logo
 
@@ -185,9 +183,8 @@ return [
 
 The `slug` of a page is its address; the home page has the empty one. Seed content cannot refer to uploaded images,
 since a new install has none: add those from the chat. The seed only runs on a new install (`cms init`, or the setup
-page); `scripts/test` checks it against the schema (`ShippedThemeTest`), and that test also pins the list of entries
-(`settings/settings`, `guidelines/guidelines`, `page/home`, `page/about`): update the list in
-`test_seed_content_is_valid_against_shipped_schema` to match yours. Content that is already live is never touched.
+page); `scripts/test` checks it against the schema and that it has a home page (`ShippedThemeTest`). Content that is
+already live is never touched.
 
 ### Add a favicon
 
@@ -242,9 +239,7 @@ and `app/templates/` together (the server's check fingerprints both; build the z
 reports `styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
 
 To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used" and
-`ShippedStylesTest` skips itself. Also remove the Tailwind-specific assertions in
-`tests/Integration/ShippedThemeTest.php` (`chat-cms-styles` and `.prose` in
-`test_layout_has_no_external_requests_or_scripts`, and the `prefers-color-scheme` one if your CSS has none).
+`ShippedStylesTest` skips itself.
 Agents that style templates should use the `tailwind-design-system` skill in `.agents/skills`
 (linked from `.claude/skills`).
 
@@ -328,8 +323,8 @@ To remove islands entirely, delete `app/islands/`, `app/templates/islands.js` an
 take the `island()` / `end_island()` lines out of `blocks/gallery.html.twig` (the gallery then renders as a plain
 grid). Without those files no page links a script, `cms check` reports the islands as "not used", and nothing needs
 Node. Then run `scripts/css`: the stylesheet's fingerprint covers `app/islands/`, so `app/templates/site.css` is
-stale until rebuilt, and `cms check` and `scripts/release` refuse it. Also drop the island assertions in
-`tests/Integration/ShippedThemeTest.php` (its template count drops from 12 to 10). The Node tooling in the project
+stale until rebuilt, and `cms check` and `scripts/release` refuse it. No test changes are needed. The Node tooling
+in the project
 root (`package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `vite.config.ts`, `Dockerfile.node` and the `node` service
 in `compose.yaml`) can go too; keep `@source "../islands"` in the stylesheet source, Tailwind accepts a missing folder.
 

@@ -65,12 +65,11 @@ In this order, each step with its checks from [checks.md](checks.md). How-to for
    [Styling](../../../docs/customizing.md#styling)). Use the `tailwind-design-system` skill for tokens and classes.
 5. **Islands**, only where the plan has an interactive part that plain HTML can't do (an FAQ is `<details>`, no
    script): [Add an island](../../../docs/customizing.md#add-an-island), then `scripts/js` and `scripts/css`.
-6. **Theme tests**: rewrite `tests/Integration/ShippedThemeTest.php` for the new theme (it pins the demo).
-7. **Fresh install (required):** the starter site installed into `dist/fresh/` and every page checked against the
+6. **Fresh install (required):** the starter site installed into `dist/fresh/` and every page checked against the
    plan ([checks.md](checks.md#fresh-install-required)). Can't run it? Say so in the hand-over; never claim it.
-8. **Full `scripts/test` and `scripts/lint` on the final state**, as the last commands after your last edit (not
+7. **Full `scripts/test` and `scripts/lint` on the final state**, as the last commands after your last edit (not
    just the test you fixed); report the result as run ([checks.md](checks.md#done)).
-9. **Commit** the sources together with the rebuilt `app/templates/site.css` (and `islands.*`), following the
+8. **Commit** the sources together with the rebuilt `app/templates/site.css` (and `islands.*`), following the
    `commit-messages` skill.
 
 ## Phase 3: hand over
@@ -102,8 +101,8 @@ Tell the creator, in plain words:
 - Seed and schema agree (`scripts/test` checks it). On a live site, never ship a schema the live content doesn't fit.
 - Images come only through the chat's media library: JPEG, PNG, WebP or GIF, never SVG, always with alt text.
 - Rebuilt `site.css` and `islands.*` are committed with their sources. `app/config.php` is never committed.
-- Change only the site: `app/schema.php`, `app/seed.php`, `app/templates/`, `app/styles/`, `app/islands/`, the
-  theme tests and the local `app/config.php` (git-ignored).
+- Change only the site: `app/schema.php`, `app/seed.php`, `app/templates/`, `app/styles/`, `app/islands/` and
+  the local `app/config.php` (git-ignored). Never edit tests: the Shipped* tests check any site in `app/` by themselves.
   Leave `app/src/`, `scripts/`, `public_html/` and `docs/` as they are.
 
 ## Red flags
@@ -116,7 +115,7 @@ Tell the creator, in plain words:
 | "We could change chat-cms to support it" | Name it as outside the site, offer what the site can do. |
 | "An SVG logo file in the theme" | A `media` field in settings; the creator uploads a PNG or WebP in the chat. |
 | "Small change, tests and preview can wait" | The checks in [checks.md](checks.md) for that change. |
-| "The theme test passes now, that's enough" | A full `scripts/test` and `scripts/lint` last, then report. |
+| "One test passes now, that's enough" | A full `scripts/test` and `scripts/lint` last, then report. |
 | "I'll skip the fresh install" | Run it, or say plainly that it couldn't run. |
 | "Upload the changed files by FTP" | `scripts/release` + upload + `rerender`, or `scripts/deploy`. |
 | "I'll document my new block in docs/" | The fork's docs stay as they are; tell the creator instead. |

@@ -50,11 +50,11 @@ print `media(id).alt`. Use `variants` for `srcset` as the gallery template does.
 site's language, with room to spare, and so the design still holds at the limit. Make a field `required` only when
 the section makes no sense without it. Optional fields keep a live site valid when added.
 
-## The theme tests
+## The tests
 
-`tests/Integration/ShippedThemeTest.php` pins the demo: block list, template count, the seed's entry list, layout
-checks. The fork owns it: rewrite the pins for the new theme, and keep the intent of the escaping, the `|raw` and the
-no-outside-scripts checks.
+Don't edit tests. `ShippedThemeTest` reads your schema and seed: it needs a home page in the seed, a template for
+every page type and block, content escaped in every block (no `|raw` except after `|markdown`), and no outside or
+inline scripts. When it fails, fix the site, not the test ([checks.md](checks.md#failures-and-fixes)).
 
 ## Page language
 

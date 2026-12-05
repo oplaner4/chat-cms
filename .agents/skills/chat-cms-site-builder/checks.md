@@ -6,8 +6,8 @@ Commands and their options are in [Development](../../../CONTRIBUTING.md#develop
 
 | You changed | Run | Passing means |
 |---|---|---|
-| `app/schema.php` | `scripts/test` | the schema loads, the seed fits it, the theme tests match |
-| `app/seed.php` | `scripts/test` | `test_seed_content_is_valid_against_shipped_schema` passes with your entry list |
+| `app/schema.php` | `scripts/test` | the schema loads, the seed fits it and has a home page, every block has a template and renders escaped |
+| `app/seed.php` | `scripts/test` | `test_seed_fits_the_schema_and_has_a_home_page` passes |
 | `app/templates/` | `scripts/css`, then `scripts/test` | stylesheet current, every block renders and escapes |
 | `app/styles/` | `scripts/css`, then `scripts/test` | `ShippedStylesTest` passes |
 | `app/islands/` | `scripts/js`, `scripts/css`, then `scripts/test` | `ShippedIslandsTest` and `ShippedStylesTest` pass |
@@ -27,10 +27,7 @@ island change) next to their sources, and no `app/config.php`.
 | `ShippedStylesTest` fails, `cms check` reports `styles_built` fail, `scripts/release` refuses | the stylesheet is older than the templates, styles or islands | `scripts/css`, commit `app/templates/site.css` |
 | `ShippedIslandsTest` fails, `islands_built` fail | the islands bundle is stale | `scripts/js`, then `scripts/css` |
 | the seed test reports a field path | the seed doesn't fit the schema | fix the entry in `app/seed.php` (or the limit, if real content needs it) |
-| the seed test lists different keys | the test pins the demo's entries | update the expected list to your entries |
-| `test_shipped_schema_loads`, the block list or template count differs | the theme test pins the demo | rewrite those assertions for your theme ([Add a block type](../../../docs/customizing.md#add-a-block-type), step 4) |
-| `test_shipped_templates_use_raw_only_after_markdown`, `templates_raw` | a template uses `\|raw` on content | remove it; use `\|markdown` for formatted text |
-| `test_layout_has_no_external_requests_or_scripts` after a font `<link>` | the test forbids outside addresses and any `rel="stylesheet"` link | change both assertions: allow exactly your font service's address and its stylesheet link; scripts stay forbidden |
+| `test_templates_use_raw_only_after_markdown`, `templates_raw` | a template uses `\|raw` on content | remove it; use `\|markdown` for formatted text |
 | a Twig error about a missing key | an optional field isn't set | `{{ settings.phone ?? '' }}`, `{% if … %}` around optional parts |
 | the fresh install fails with a validation message | the seed doesn't fit the schema | as for the seed test |
 | on a live site: `rerender` fails, `site_health` reports `content_valid: fail` | live content no longer fits the schema | [pitfalls.md](pitfalls.md#a-site-that-is-already-live) |

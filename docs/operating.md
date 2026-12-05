@@ -84,7 +84,7 @@ How to upgrade depends on how you got the site.
   [Fork path](getting-started.md#fork-path)), and put them back afterwards. Then run `rerender` once.
 - **Fork:** merge upstream into your fork, build the zip with `scripts/release` and upload it as for a new site, or
   deploy with `scripts/deploy`. Then run `rerender` once. In a conflict, the files that belong to your site keep your
-  side: `app/schema.php`, `app/seed.php`, `app/templates/`, `app/styles/`, `app/islands/` and the `Shipped*` tests. If
+  side: `app/schema.php`, `app/seed.php`, `app/templates/`, `app/styles/`, `app/islands/`. If
   your fork changed `app/src/Install/SeedContent.php` in an earlier version (the seed now lives in `app/seed.php`),
   move your entries into `app/seed.php` and accept the deletion of `SeedContent.php`; otherwise your starter content
   silently becomes the demo.

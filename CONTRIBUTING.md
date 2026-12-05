@@ -37,8 +37,10 @@ The core tests do not use the site in `app/`, which a fork rewrites. Tests that 
 (`TempSite::createDemo()`, the MCP and OAuth harnesses, `scripts/test-http`) use the demo site frozen in
 `tests/fixtures/demo/`: its `schema.php`, `seed.php` and `templates/` (with the built `site.css` and islands bundle).
 Only the Shipped* tests (`ShippedThemeTest`, `ShippedStylesTest`, `ShippedIslandsTest`) and the packaging and
-deploy tests (`DeployScriptTest` installs and renders the fork's own `app/`, seed included) check `app/`. A change
-to the demo in `app/` leaves the fixture as it is, unless a core test needs the change.
+deploy tests (`DeployScriptTest` installs and renders the fork's own `app/`, seed included) check `app/`, and they
+name no demo block or page, so a fork never edits them (`ShippedThemeTest` builds sample content from the schema with
+`tests/Support/SampleContent.php`). The demo theme itself is tested by `DemoThemeTest` on the fixture. A change to the
+demo in `app/` leaves the fixture as it is, unless a core test needs the change.
 
 `scripts/test-http` starts its own throw-away hosts on ports 18080 and 18081 (`CHATCMS_HTTP_PORT_PHP`,
 `CHATCMS_HTTP_PORT_FPM`) with a copy of the code and the demo site. It never touches your `data/`, `app/config.php`
