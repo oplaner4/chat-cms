@@ -115,8 +115,18 @@ Change the light value in `@theme` and the dark one in the `prefers-color-scheme
 ```
 
 (and `--color-primary: oklch(78% 0.13 155);` in the dark block). Keep enough contrast between a colour and the one drawn
-on it (`primary` and `primary-foreground`, `background` and `foreground`). Run `scripts/css`. The shipped theme loads nothing
-from other sites (its test checks it), so name fonts the visitor's system has, or keep that test true if you add one.
+on it (`primary` and `primary-foreground`, `background` and `foreground`). Run `scripts/css`.
+
+Fonts come in two ways that work:
+
+- **A system font stack:** fonts the visitor already has, as in the example above. Nothing else to do.
+- **A web font from an outside service**, such as Google Fonts: add its origins (for Google Fonts
+  `https://fonts.googleapis.com` and `https://fonts.gstatic.com`) to `csp_origins` in `app/config.php`, and add a
+  `<link rel="stylesheet" href="…">` to `layout.html.twig`. The render accepts links to other sites. Visitors'
+  browsers then contact that service, which can matter for privacy rules such as the GDPR.
+
+Hosting font files with the site is not supported yet. The shipped theme loads nothing from other sites, and its test
+(`test_layout_has_no_external_requests_or_scripts`) checks that: change its `https?://` assertion if you add a link.
 
 ### Add a logo
 
@@ -150,7 +160,9 @@ return [
 
 The `slug` of a page is its address; the home page has the empty one. Seed content cannot refer to uploaded images,
 since a new install has none: add those from the chat. The seed only runs on a new install (`cms init`, or the setup
-page); `scripts/test` checks it against the schema (`ShippedThemeTest`). Content that is already live is never touched.
+page); `scripts/test` checks it against the schema (`ShippedThemeTest`), and that test also pins the list of entries
+(`settings/settings`, `guidelines/guidelines`, `page/home`, `page/about`): update the list in
+`test_seed_content_is_valid_against_shipped_schema` to match yours. Content that is already live is never touched.
 
 ### Add an island
 
