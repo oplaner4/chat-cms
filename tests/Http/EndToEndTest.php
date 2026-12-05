@@ -285,10 +285,14 @@ final class EndToEndTest extends TestCase
             'follow_location' => 0,
             'timeout' => 20,
         ]]);
-        $text = @file_get_contents($this->base . $path, false, $context);
+        $stream = @fopen($this->base . $path, 'r', false, $context);
+        self::assertNotFalse($stream, "no response for $method $path");
+        $responseHeaders = stream_get_meta_data($stream)['wrapper_data'];
+        $text = stream_get_contents($stream);
+        fclose($stream);
         self::assertNotFalse($text, "no response for $method $path");
         $out = ['status' => 0, 'headers' => [], 'cookies' => [], 'body' => $text];
-        foreach ($http_response_header as $i => $line) {
+        foreach ($responseHeaders as $i => $line) {
             if ($i === 0) {
                 $out['status'] = (int) explode(' ', $line)[1];
             } elseif (str_contains($line, ':')) {
