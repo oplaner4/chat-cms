@@ -33,9 +33,15 @@ scripts/deploy [--dry-run] [--yes] # the committed HEAD to an SSH host (docs/ope
 [Build your own release zip](docs/customizing.md#build-your-own-release-zip). A local site for trying changes is in
 [Local preview with Docker](docs/customizing.md#local-preview-with-docker).
 
+The core tests do not use the site in `app/`, which a fork rewrites. Tests that need an installed site
+(`TempSite::createDemo()`, the MCP and OAuth harnesses, `scripts/test-http`) use the demo site frozen in
+`tests/fixtures/demo/`: its `schema.php`, `seed.php` and `templates/` (with the built `site.css` and islands bundle).
+Only the Shipped* tests (`ShippedThemeTest`, `ShippedStylesTest`, `ShippedIslandsTest`) check `app/`. A change to the
+demo in `app/` leaves the fixture as it is, unless a core test needs the change.
+
 `scripts/test-http` starts its own throw-away hosts on ports 18080 and 18081 (`CHATCMS_HTTP_PORT_PHP`,
-`CHATCMS_HTTP_PORT_FPM`) with a copy of the site. It never touches your `data/`, `app/config.php` or the `web`
-container. Its end-to-end test signs in with the dev provider, on those throw-away hosts only.
+`CHATCMS_HTTP_PORT_FPM`) with a copy of the code and the demo site. It never touches your `data/`, `app/config.php`
+or the `web` container. Its end-to-end test signs in with the dev provider, on those throw-away hosts only.
 
 ## Continuous integration
 

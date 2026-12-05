@@ -36,7 +36,7 @@ final class UploadControllerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->site = TempSite::createFromShipped();
+        $this->site = TempSite::createDemo();
         $this->clock = new FixedClock('2026-12-04T10:00:00Z');
         $config = new Config('https://cms.example.com', false, 20, [
             ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],

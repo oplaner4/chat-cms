@@ -134,7 +134,7 @@ final class MediaToolsTest extends TestCase
 
     public function test_request_upload_uses_claims(): void
     {
-        $site = TempSite::createFromShipped();
+        $site = TempSite::createDemo();
         try {
             $users = [['provider' => 'my:idp', 'id' => 'u:1', 'name' => 'colon', 'role' => 'editor']];
             file_put_contents($site->paths->app . '/config.php', '<?php return ' . var_export(['base_url' => 'http://localhost:8080', 'users' => $users], true) . ';');

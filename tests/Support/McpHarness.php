@@ -63,7 +63,7 @@ final class McpHarness
     /** @param ?SafeFetcher $fetcher for import_media_from_url; tests pass one with fake resolver/transport */
     public static function create(?SafeFetcher $fetcher = null): self
     {
-        $site = TempSite::createFromShipped();
+        $site = TempSite::createDemo();
         $users = [
             ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'],
             ['provider' => 'github', 'id' => 8, 'name' => 'bob', 'role' => 'editor'],

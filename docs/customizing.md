@@ -22,7 +22,9 @@ The loop:
 
 1. Edit the schema, the templates, the styles or the seed.
 2. Build: `scripts/css` for styles (and `scripts/js` if you changed an island).
-3. `scripts/test`. The theme test pins the demo theme and is yours to change with it.
+3. `scripts/test`. The Shipped* tests (`ShippedThemeTest`, `ShippedStylesTest` and `ShippedIslandsTest` in
+   `tests/Integration/`) check your `app/` and are yours to change with it. The rest of the suite runs against a
+   frozen copy of the demo site in `tests/fixtures/demo/` and needs no changes.
 4. Look at it in the [local preview](#local-preview-with-docker).
 5. Commit.
 6. Ship it: `scripts/release`, upload the zip and ask the agent to **`rerender`** (that builds a new release from the
@@ -88,7 +90,8 @@ An opening-hours block, for example. Four edits:
    `['type' => 'hours', 'rows' => [['day' => 'Monday to Friday', 'time' => '9:00 to 17:00']]]`.
 4. Update `tests/Integration/ShippedThemeTest.php`: the block list in `test_shipped_schema_loads`, the block in
    `test_every_block_type_renders_and_escapes` (and its list of `block-…` classes), and the template count in
-   `test_shipped_templates_use_raw_only_after_markdown` (one more).
+   `test_shipped_templates_use_raw_only_after_markdown` (one more). No other test changes: the rest of the suite
+   uses the frozen demo in `tests/fixtures/demo/`.
 
 ### Add a settings field
 

@@ -29,13 +29,17 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# The site copy, laid out the hard way: app/ and data/ inside the web root (hosting without a folder above it), so
+# The site copy (the code of app/ with the demo site of tests/fixtures/demo/), laid out the hard way: app/ and data/ inside the web root (hosting without a folder above it), so
 # app/.htaccess and the data/.htaccess written by setup are exercised. No media, releases or config of the developer.
 pub="$CHATCMS_HTTP_TMP/site/public_html"
 mkdir -p "$pub/media"
 cp public_html/index.php public_html/.htaccess "$pub/"
 cp public_html/media/.htaccess "$pub/media/"
 tar -C "$repo" --exclude=app/config.php -cf - app | tar -C "$pub" -xf -
+# The site itself is the frozen demo in tests/fixtures/demo/ (the tests request its pages), not the fork's own: its
+# schema, seed and templates replace those of app/, without the fork's styles/ and islands/ (as in TempSite).
+rm -rf "$pub/app/schema.php" "$pub/app/seed.php" "$pub/app/templates" "$pub/app/styles" "$pub/app/islands"
+cp -R tests/fixtures/demo/. "$pub/app/"
 : > "$pub/app/config.php"   # mount point for the per-host config (created by us, not by Docker as root)
 for host in php fpm; do
     port_var="CHATCMS_HTTP_PORT_${host^^}"

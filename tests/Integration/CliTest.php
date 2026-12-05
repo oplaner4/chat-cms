@@ -13,7 +13,7 @@ use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Runs a copy of app/bin/cms in a temp app/ (shipped schema and templates, its own config.php,
+ * Runs a copy of app/bin/cms in a temp app/ (the demo schema and templates, its own config.php,
  * vendor/ linked to the repository's) with CHATCMS_DATA/CHATCMS_PUBLIC pointing into the temp site.
  */
 final class CliTest extends TestCase
@@ -25,7 +25,7 @@ final class CliTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->site = TempSite::createFromShipped();
+        $this->site = TempSite::createDemo();
         $app = $this->site->paths->app;
         $repoApp = dirname(__DIR__, 2) . '/app';
         mkdir("$app/bin");

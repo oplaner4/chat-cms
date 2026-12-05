@@ -47,7 +47,7 @@ final class OAuthHarness
      */
     public static function create(array $config = [], bool $devAuth = false, bool $fakeUpstream = true): self
     {
-        $site = TempSite::createFromShipped();
+        $site = TempSite::createDemo();
         // The system pages ship with the code under app/templates-system.
         mkdir($site->paths->app . '/templates-system');
         foreach (glob(dirname(__DIR__, 2) . '/app/templates-system/*.twig') ?: [] as $t) {

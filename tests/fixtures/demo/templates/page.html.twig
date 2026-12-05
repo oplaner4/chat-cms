@@ -1,0 +1,14 @@
+{% extends 'layout.html.twig' %}
+{% set current_path = page.slug == '' ? '/' : '/' ~ page.slug ~ '/' %}
+{% block title %}{{ page.title }}{% if settings.siteName ?? '' %} | {{ settings.siteName }}{% endif %}{% endblock %}
+{% block meta %}<meta name="description" content="{{ page.description }}">
+{% endblock %}
+{% block content %}
+{# The page title is the h1, unless the page opens with a hero: then the hero's title is. #}
+{% set hero_first = blocks is not empty and blocks|first.type == 'hero' %}
+{% if not hero_first %}<h1 class="mt-10 mb-4 text-4xl font-bold tracking-tight sm:text-5xl">{{ page.title }}</h1>
+{% endif %}
+{% for block in blocks %}
+{% include 'blocks/' ~ block.type ~ '.html.twig' with {block: block, heading: loop.first and hero_first ? 'h1' : 'h2'} only %}
+{% endfor %}
+{% endblock %}

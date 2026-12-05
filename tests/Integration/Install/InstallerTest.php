@@ -18,7 +18,7 @@ final class InstallerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->site = TempSite::createFromShipped();
+        $this->site = TempSite::createDemo();
         $this->app = App::boot($this->site->paths, new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'));
     }
 

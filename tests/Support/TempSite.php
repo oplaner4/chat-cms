@@ -23,14 +23,27 @@ final class TempSite
         return new self(new Paths("$root/app", "$root/data", "$root/public_html"), $root);
     }
 
-    /** Like create(), but with the shipped app/schema.php and app/templates/ instead of the fixtures. */
+    /**
+     * Like create(), but with the demo site frozen in tests/fixtures/demo/ (schema.php, seed.php and templates/ with
+     * the built site.css and islands bundle): a seeded site for the core tests, whatever site the fork ships in app/.
+     */
+    public static function createDemo(): self
+    {
+        return self::createFrom(dirname(__DIR__) . '/fixtures/demo');
+    }
+
+    /** Like createDemo(), but with the fork's own app/schema.php, app/seed.php and app/templates/ (the Shipped* tests). */
     public static function createFromShipped(): self
+    {
+        return self::createFrom(dirname(__DIR__, 2) . '/app');
+    }
+
+    private static function createFrom(string $app): self
     {
         $root = sys_get_temp_dir() . '/chatcms-' . bin2hex(random_bytes(8));
         foreach (['app/templates', 'data', 'public_html'] as $d) {
             mkdir("$root/$d", 0777, true);
         }
-        $app = dirname(__DIR__, 2) . '/app';
         copy("$app/schema.php", "$root/app/schema.php");
         copy("$app/seed.php", "$root/app/seed.php");
         self::copyTree("$app/templates", "$root/app/templates");

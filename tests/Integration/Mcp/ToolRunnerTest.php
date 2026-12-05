@@ -33,7 +33,7 @@ final class ToolRunnerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->site = TempSite::createFromShipped();
+        $this->site = TempSite::createDemo();
         $this->writeConfig([
             ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'],
             ['provider' => 'github', 'id' => 8, 'name' => 'bob', 'role' => 'editor'],

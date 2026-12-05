@@ -86,7 +86,7 @@ final class SiteRestorerTest extends TestCase
 
     public function test_restore_rejects_crafted_zip(): void   // Review Focus 4
     {
-        $site = TempSite::createFromShipped();
+        $site = TempSite::createDemo();
         $this->cleanup[] = $site;
         $before = self::listing($site->root());
         $restorer = new SiteRestorer($site->paths);
@@ -135,7 +135,7 @@ final class SiteRestorerTest extends TestCase
     /** Characterization: the exact message, and which check wins when an entry breaks several. */
     public function test_validation_messages_and_order(): void
     {
-        $site = TempSite::createFromShipped();
+        $site = TempSite::createDemo();
         $this->cleanup[] = $site;
         $before = self::listing($site->root());
         $restorer = new SiteRestorer($site->paths);
@@ -196,7 +196,7 @@ final class SiteRestorerTest extends TestCase
 
     public function test_not_a_zip_is_refused(): void
     {
-        $site = TempSite::createFromShipped();
+        $site = TempSite::createDemo();
         $this->cleanup[] = $site;
         file_put_contents($this->tmp . '/nope.zip', 'not a zip');
         $this->expectException(\RuntimeException::class);

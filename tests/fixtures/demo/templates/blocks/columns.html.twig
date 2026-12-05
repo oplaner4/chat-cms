@@ -1,0 +1,12 @@
+{% set grid_cols = {2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3'} %}
+<section class="block block-columns my-8 grid gap-6 {{ grid_cols[block.columns|length] ?? '' }}">
+{% for column in block.columns %}
+<div>
+{% if column.heading ?? '' %}<h3 class="mb-2 text-lg font-bold">{{ column.heading }}</h3>
+{% endif %}
+<div class="prose dark:prose-invert max-w-none">
+{{ column.body|markdown }}
+</div>
+</div>
+{% endfor %}
+</section>

@@ -25,8 +25,8 @@ final class SmokeTest extends TestCase
 
     protected function setUp(): void
     {
-        // The shipped schema and theme, so the site can be installed and previewed.
-        $this->site = TempSite::createFromShipped();
+        // The demo schema and theme, so the site can be installed and previewed.
+        $this->site = TempSite::createDemo();
         $root = $this->site->root();
         $repo = dirname(__DIR__, 2);
 

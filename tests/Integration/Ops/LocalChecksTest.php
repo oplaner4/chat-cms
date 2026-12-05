@@ -27,7 +27,7 @@ final class LocalChecksTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->site = TempSite::createFromShipped();
+        $this->site = TempSite::createDemo();
         symlink(dirname(__DIR__, 3) . '/app/templates-system', $this->site->paths->app . '/templates-system');
     }
 
