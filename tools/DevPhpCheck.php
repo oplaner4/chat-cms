@@ -10,9 +10,11 @@ namespace ChatCms\Tools;
  */
 final class DevPhpCheck
 {
-    public const int MIN_VERSION_ID = 80300;
+    // Untyped constants and no other PHP 8.3+ syntax in this file: an older PHP must parse it to say it is too old.
+    public const MIN_VERSION_ID = 80300;
 
-    public const array REQUIRED = ['json', 'mbstring', 'openssl', 'curl', 'gd', 'fileinfo'];
+    /** The app's extensions, zip (export, restore, release bundle) and what PHPUnit and phpcs need. */
+    public const REQUIRED = ['json', 'mbstring', 'openssl', 'curl', 'gd', 'fileinfo', 'zip', 'dom', 'xmlwriter', 'tokenizer'];
 
     /**
      * What keeps this PHP from running the tests; empty when nothing does.

@@ -7,14 +7,15 @@ This page is for people who work on chat-cms itself. To run a site with it, star
 
 ## Development
 
-You need either PHP 8.3 or newer with the extensions `json`, `mbstring`, `openssl`, `curl`, `gd` (with JPEG and WebP)
-and `fileinfo`, plus Composer, or Docker. Install the dependencies with `composer install`, or without a local PHP with
+You need either PHP 8.3 or newer with the extensions `json`, `mbstring`, `openssl`, `curl`, `gd` (with JPEG and WebP),
+`fileinfo`, `zip`, `dom`, `xmlwriter` and `tokenizer` (on Debian and Ubuntu: the `php-xml` and `php-zip` packages, among
+others), plus Composer, or Docker. Install the dependencies with `composer install`, or without a local PHP with
 `docker compose run --rm dev composer install`.
 
 `scripts/test` and `scripts/lint` use your local PHP when it has all of that, and otherwise the dev container (PHP 8.3);
 the first line they print says which, and why. `--docker` as the first argument, or `CHATCMS_DOCKER=1`, always uses the
 container. `scripts/test-http` and `scripts/release` always need Docker, and so does `scripts/css` unless you set
-`TAILWINDCSS` (see Styling). Optional: `exif` and `rsync`; without them a few tests are skipped.
+`TAILWINDCSS` (see Styling). Optional: the `exif` extension and the `rsync` program; without them a few tests are skipped.
 
 ```bash
 scripts/test              # the test suite (PHPUnit; local PHP or the dev container)

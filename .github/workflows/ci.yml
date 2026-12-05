@@ -35,6 +35,11 @@ jobs:
           tools: composer
           coverage: none
 
+      # Fails the job if this PHP lacks something: otherwise scripts/test would fall back to the PHP 8.3 dev image
+      # and the PHP ${{ matrix.php }} job would quietly test 8.3.
+      - name: Check that this PHP can run the tests
+        run: php tools/dev-php-check.php
+
       - name: Install dependencies
         run: composer install --no-interaction --no-progress
 

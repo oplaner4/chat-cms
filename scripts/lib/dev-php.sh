@@ -30,7 +30,7 @@ dev_php_exec() {
             why="no local PHP"
         fi
         if ! command -v "$docker" >/dev/null 2>&1; then
-            echo "$label: needs PHP 8.3+ with json, mbstring, openssl, curl, gd (JPEG, WebP) and fileinfo, or Docker ($why)" >&2
+            echo "$label: needs PHP 8.3+ with json, mbstring, openssl, curl, gd (JPEG, WebP), fileinfo, zip, dom, xmlwriter and tokenizer, or Docker ($why)" >&2
             exit 2
         fi
         echo "$label: $why; using Docker" >&2

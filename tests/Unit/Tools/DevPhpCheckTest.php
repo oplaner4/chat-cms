@@ -30,6 +30,32 @@ final class DevPhpCheckTest extends TestCase
         );
     }
 
+    /** @return array<string, array{string}> */
+    public static function neededByTheSuiteOrTools(): array
+    {
+        return ['zip (export, restore, release bundle)' => ['zip'], 'dom (PHPUnit)' => ['dom'],
+            'xmlwriter (PHPUnit)' => ['xmlwriter'], 'tokenizer (PHPUnit, phpcs)' => ['tokenizer']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('neededByTheSuiteOrTools')]
+    public function test_extensions_the_suite_or_tools_need_are_required(string $ext): void
+    {
+        $loaded = fn(string $e) => $e !== $ext;
+        self::assertSame(
+            ["PHP 8.6.0 lacks the extensions $ext"],
+            DevPhpCheck::problems(80600, '8.6.0', $loaded, self::GD_OK),
+        );
+    }
+
+    public function test_class_parses_on_php_older_than_8_3(): void
+    {
+        // Typed class constants are PHP 8.3 syntax: on PHP 8.2 the check would die with a parse error instead of
+        // saying "older than 8.3".
+        foreach ((new \ReflectionClass(DevPhpCheck::class))->getReflectionConstants() as $const) {
+            self::assertFalse($const->hasType(), $const->getName() . ' must not be typed');
+        }
+    }
+
     public function test_gd_without_webp(): void
     {
         $gd = ['JPEG Support' => true, 'WebP Support' => false];
