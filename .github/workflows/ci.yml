@@ -57,27 +57,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # compose.yaml runs the dev container as the calling user, so files it writes (app/vendor) stay ours.
-      - name: Pass the runner's user to Docker Compose
-        run: |
-          echo "UID=$(id -u)" >> "$GITHUB_ENV"
-          echo "GID=$(id -g)" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-buildx-action@v4
-
-      # The dev image (PHP, Composer, pinned Tailwind), cached between runs; compose finds it as chat-cms-dev.
-      - name: Build the dev image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.dev
-          tags: chat-cms-dev
-          load: true
-          cache-from: type=gha,scope=dev
-          cache-to: type=gha,scope=dev,mode=max
-
-      - name: Install dependencies
-        run: docker compose run --rm -T dev composer install --no-interaction --no-progress
+      # The cached dev image (compose finds it as chat-cms-dev) and the Composer dependencies.
+      - uses: ./.github/actions/dev-image
 
       - name: HTTP tests
         run: scripts/test-http

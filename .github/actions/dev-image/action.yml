@@ -1,0 +1,37 @@
+# The dev image for scripts/test, scripts/lint, scripts/test-http and scripts/release on a runner: builds it (PHP,
+# Composer, pinned Tailwind), cached between runs, where compose finds it as chat-cms-dev, and passes the runner's
+# user to Docker Compose (compose.yaml runs the dev container as the calling user, so files it writes, app/vendor
+# and dist/, stay the runner's). Run actions/checkout first.
+name: Dev image
+description: Build the cached chat-cms dev image and pass the runner's user to Docker Compose.
+
+inputs:
+  composer-install:
+    description: Also install the Composer dependencies in the dev container ('true' or 'false').
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Pass the runner's user to Docker Compose
+      shell: bash
+      run: |
+        echo "UID=$(id -u)" >> "$GITHUB_ENV"
+        echo "GID=$(id -g)" >> "$GITHUB_ENV"
+
+    - uses: docker/setup-buildx-action@v4
+
+    - name: Build the dev image
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        file: Dockerfile.dev
+        tags: chat-cms-dev
+        load: true
+        cache-from: type=gha,scope=dev
+        cache-to: type=gha,scope=dev,mode=max
+
+    - name: Install dependencies
+      if: inputs.composer-install == 'true'
+      shell: bash
+      run: docker compose run --rm -T dev composer install --no-interaction --no-progress

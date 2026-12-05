@@ -44,27 +44,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # compose.yaml runs the dev container as the calling user, so files it writes (app/vendor, dist/) stay ours.
-      - name: Pass the runner's user to Docker Compose
+      # The cached dev image (compose finds it as chat-cms-dev); scripts/release, which scripts/deploy runs,
+      # installs the production dependencies itself.
+      - uses: ./.github/actions/dev-image
         if: steps.configured.outputs.skip != 'true'
-        run: |
-          echo "UID=$(id -u)" >> "$GITHUB_ENV"
-          echo "GID=$(id -g)" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-buildx-action@v4
-        if: steps.configured.outputs.skip != 'true'
-
-      # The dev image (PHP, Composer, pinned Tailwind), cached between runs; compose finds it as chat-cms-dev.
-      - name: Build the dev image
-        if: steps.configured.outputs.skip != 'true'
-        uses: docker/build-push-action@v7
         with:
-          context: .
-          file: Dockerfile.dev
-          tags: chat-cms-dev
-          load: true
-          cache-from: type=gha,scope=dev
-          cache-to: type=gha,scope=dev,mode=max
+          composer-install: 'false'
 
       # The deploy key and the server's host key. Never StrictHostKeyChecking=no or ssh-keyscan: the host key is
       # checked against DEPLOY_KNOWN_HOSTS, set once by a person who verified its fingerprint.
