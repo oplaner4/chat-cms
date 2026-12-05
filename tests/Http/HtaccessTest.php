@@ -29,7 +29,7 @@ final class HtaccessTest extends TestCase
         '/app/vendor/autoload.php', '/app/bin/cms', '/app/schema.php', '/releases/../app/config.php', '/releases/../app',
         '/releases/', '/releases/current/', '/releases/current/.htaccess', '/releases/.live', '/.htaccess', '/.git/config',
         '/releases/current/about-us/', '/releases/r_0001/', '/releases/r_0001/about/', '/%72eleases/r_0001/',
-        '//releases/r_0001/', '/releases', '/assets/', '/assets/.htaccess',
+        '//releases/r_0001/', '/releases', '/assets/', '/assets/.htaccess', '/assets/islands-0000000000000000.js',
     ];
 
     /** Release folders are never requested directly: an old release would keep unpublished pages reachable. */
@@ -230,6 +230,13 @@ final class HtaccessTest extends TestCase
         self::assertMatchesRegularExpression('#^(text|application)/javascript#', $r['headers']['content-type'] ?? '');
         self::assertSame('public, max-age=31536000, immutable', $r['headers']['cache-control'] ?? '');
         $this->assertLiveHeaders($r, 'GET islands bundle');
+    }
+
+    public function test_missing_islands_bundle_is_not_cached_immutable(): void
+    {
+        $r = $this->request('GET', '/assets/islands-0000000000000000.js');
+        self::assertSame(404, $r['status']);
+        self::assertStringNotContainsString('immutable', $r['headers']['cache-control'] ?? '');
     }
 
     public function test_page_whose_path_contains_releases_is_served(): void

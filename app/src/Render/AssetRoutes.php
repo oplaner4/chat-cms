@@ -31,7 +31,7 @@ final class AssetRoutes implements RouteProvider
         });
         if ($mode === RenderMode::Live) {
             yield new Route('assets/.htaccess', static fn (): string => "<IfModule mod_headers.c>\n"
-                . "Header always set Cache-Control \"public, max-age=31536000, immutable\"\n"
+                . "Header set Cache-Control \"public, max-age=31536000, immutable\"\n"
                 . "</IfModule>\n");
         }
     }

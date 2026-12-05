@@ -17,6 +17,7 @@ final class Islands
 
     private int $count = 0;
     private ?string $open = null;
+    private ?string $openName = null;
     private ?string $openProps = null;
     private bool $used = false;
 
@@ -31,7 +32,7 @@ final class Islands
             throw new RuntimeError("island: '$name' is not an island name like Lightbox");
         }
         if ($this->open !== null) {
-            throw new RuntimeError("island: '$name' can't be opened inside the island '{$this->open}'");
+            throw new RuntimeError("island: '$name' can't be opened inside the island '$this->openName'");
         }
         if (!is_array($props)) {
             throw new RuntimeError("island: the props of '$name' must be a mapping");
@@ -44,6 +45,7 @@ final class Islands
         $this->count++;
         $this->used = true;
         $this->open = "i$this->count";
+        $this->openName = $name;
         $this->openProps = $json;
         return "<div data-island=\"$name\" data-island-id=\"$this->open\">";
     }
@@ -56,13 +58,27 @@ final class Islands
         }
         $html = "</div><script type=\"application/json\" id=\"$this->open\">$this->openProps</script>";
         $this->open = null;
+        $this->openName = null;
         $this->openProps = null;
         return $html;
     }
 
-    /** The bundle link when this page opened an island, else ''; starts the next page afresh. */
+    /**
+     * The bundle link when this page opened an island, else ''; starts the next page afresh.
+     *
+     * @throws RuntimeError when an island is still open (state is reset first)
+     */
     public function script(): string
     {
+        $unclosed = $this->openName;
+        $this->open = null;
+        $this->openName = null;
+        $this->openProps = null;
+        if ($unclosed !== null) {
+            $this->used = false;
+            $this->count = 0;
+            throw new RuntimeError("island '$unclosed' was not closed with end_island()");
+        }
         $used = $this->used;
         $this->used = false;
         $this->count = 0;

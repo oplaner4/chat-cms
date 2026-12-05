@@ -125,6 +125,31 @@ final class IslandsTest extends TestCase
         $this->render('{{ end_island() }}');
     }
 
+    public function test_unclosed_island_fails_the_page_naming_it(): void
+    {
+        try {
+            $this->render("{{ island('Demo') }}<p>x</p>{{ islands_script() }}");
+            self::fail('expected RenderFailed');
+        } catch (RenderFailed $e) {
+            self::assertStringContainsString("island 'Demo' was not closed with end_island()", implode("\n", $e->problems));
+        }
+    }
+
+    public function test_script_with_an_open_island_throws_and_resets(): void
+    {
+        $islands = new Islands('/assets/x.js');
+        $islands->open('A', []);
+        try {
+            $islands->script();
+            self::fail('expected RuntimeError');
+        } catch (RuntimeError $e) {
+            self::assertStringContainsString("island 'A' was not closed with end_island()", $e->getMessage());
+        }
+        self::assertSame('', $islands->script(), 'the next page starts clean');
+        self::assertStringContainsString('data-island-id="i1"', $islands->open('B', []));
+        $islands->close();
+    }
+
     public function test_class_throws_runtime_errors(): void
     {
         $islands = new Islands(null);

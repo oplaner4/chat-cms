@@ -41,7 +41,8 @@ final class AssetRoutesTest extends TestCase
 
         self::assertSame(self::BUNDLE, file_get_contents("$out/" . $this->bundleFile()));
         $htaccess = (string) file_get_contents("$out/assets/.htaccess");
-        self::assertStringContainsString('Header always set Cache-Control "public, max-age=31536000, immutable"', $htaccess);
+        self::assertStringContainsString('Header set Cache-Control "public, max-age=31536000, immutable"', $htaccess);
+        self::assertStringNotContainsString('always', $htaccess, 'error responses must not be cached immutable');
     }
 
     public function test_page_with_island_links_bundle_and_renders(): void

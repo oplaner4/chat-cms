@@ -110,7 +110,10 @@ Add a component:
 2. Register it in `app/islands/registry.ts`: `Counter` in the imports and in the `registry` object. The name must
    start with a capital letter and use letters and digits only.
 3. Wrap the markup in a block template (`app/templates/blocks/*.html.twig`): `{{ island('Counter', {start: 3}) }}`,
-   the markup, `{{ end_island() }}`. Props must be JSON-able; they go into the page as JSON, escaped.
+   the markup, `{{ end_island() }}`. Props must be JSON-able; they go into the page as JSON, escaped. A layout of
+   your own must call `{{ islands_script() }}` before `</body>` (it links the bundle only on pages that use an
+   island) and inline `islands.css` with `inline_css('islands.css')` like the shipped layout does; without them the
+   islands stay plain markup and the lightbox has no styles, silently.
 4. Build with `scripts/js` (it writes `app/templates/islands.js` and `islands.css`, each with a fingerprint on its first
    line), then `scripts/css`, because class names in island sources feed the stylesheet.
 5. Commit, or upload, `app/islands/` and `app/templates/` together: the server's check compares the fingerprints and
@@ -126,7 +129,11 @@ exactly that version. `package.json` uses caret ranges; `pnpm-lock.yaml` pins th
 To remove islands entirely, delete `app/islands/`, `app/templates/islands.js` and `app/templates/islands.css`, and
 take the `island()` / `end_island()` lines out of `blocks/gallery.html.twig` (the gallery then renders as a plain
 grid). Without those files no page links a script, `cms check` reports the islands as "not used", and nothing needs
-Node. Also drop the island assertions in `tests/Integration/ShippedThemeTest.php`.
+Node. Then run `scripts/css`: the stylesheet's fingerprint covers `app/islands/`, so `app/templates/site.css` is
+stale until rebuilt, and `cms check` and `scripts/release` refuse it. Also drop the island assertions in
+`tests/Integration/ShippedThemeTest.php` (its template count drops from 12 to 10). The Node tooling in the project
+root (`package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `vite.config.ts`, `Dockerfile.node` and the `node` service
+in `compose.yaml`) can go too; keep `@source "../islands"` in the stylesheet source, Tailwind accepts a missing folder.
 
 ## Local preview with Docker
 
