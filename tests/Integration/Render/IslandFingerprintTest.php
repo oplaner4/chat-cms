@@ -179,4 +179,17 @@ final class IslandFingerprintTest extends TestCase
         $this->expectException(\RuntimeException::class);
         IslandFingerprint::src($this->paths);
     }
+
+    public function test_shell_rejects_a_path_with_a_backslash_like_php(): void
+    {
+        $dir = $this->root . '/app/islands/a\\b';
+        if (!@mkdir($dir, 0777, true) || @file_put_contents($dir . '/x.ts', 'x') === false) {
+            self::markTestSkipped('This file system refuses backslashes in names.');
+        }
+        [$code, $out] = $this->shellFingerprint();
+        self::assertNotSame(0, $code);
+        self::assertStringContainsString('backslash', $out);
+        $this->expectException(\RuntimeException::class);
+        IslandFingerprint::src($this->paths);
+    }
 }
