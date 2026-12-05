@@ -1,0 +1,77 @@
+# Lint and tests on every push and pull request: on the oldest supported PHP (8.3) and the newest release (8.6),
+# with a local PHP from setup-php, so scripts/test and scripts/lint take their local path; and the .htaccess and
+# end-to-end tests on real Apache (mod_php and PHP-FPM) in Docker.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.6']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: json, mbstring, openssl, curl, gd, fileinfo, exif, zip
+          tools: composer
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress
+
+      - name: Lint
+        run: scripts/lint
+
+      - name: Tests
+        run: scripts/test
+
+  test-http:
+    name: HTTP tests (mod_php and PHP-FPM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # compose.yaml runs the dev container as the calling user, so files it writes (app/vendor) stay ours.
+      - name: Pass the runner's user to Docker Compose
+        run: |
+          echo "UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "GID=$(id -g)" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      # The dev image (PHP, Composer, pinned Tailwind), cached between runs; compose finds it as chat-cms-dev.
+      - name: Build the dev image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.dev
+          tags: chat-cms-dev
+          load: true
+          cache-from: type=gha,scope=dev
+          cache-to: type=gha,scope=dev,mode=max
+
+      - name: Install dependencies
+        run: docker compose run --rm -T dev composer install --no-interaction --no-progress
+
+      - name: HTTP tests
+        run: scripts/test-http

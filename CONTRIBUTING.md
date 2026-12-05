@@ -33,6 +33,11 @@ scripts/deploy [--dry-run] [--yes] # the committed HEAD to an SSH host (docs/ope
 `CHATCMS_HTTP_PORT_FPM`) with a copy of the site. It never touches your `data/`, `app/config.php` or the `web`
 container. Its end-to-end test signs in with the dev provider, on those throw-away hosts only.
 
+## Continuous integration
+
+Every push and pull request runs `.github/workflows/ci.yml`: lint and the test suite on PHP 8.3 (the oldest supported)
+and 8.6 (the newest release), and `scripts/test-http` in Docker.
+
 ## Releasing
 
 Pushing a tag `v*` (e.g. `git tag -a v1.2.0 -m v1.2.0 && git push origin v1.2.0`) runs `.github/workflows/release.yml`:
