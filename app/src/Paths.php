@@ -57,4 +57,5 @@ final readonly class Paths
     public function styles(): string { return $this->app . '/styles'; }
     public function islands(): string { return $this->app . '/islands'; }
     public function schemaFile(): string { return $this->app . '/schema.php'; }
+    public function seedFile(): string { return $this->app . '/seed.php'; }
 }

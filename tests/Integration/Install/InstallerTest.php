@@ -46,6 +46,20 @@ final class InstallerTest extends TestCase
         self::assertSame([], $this->app->draft->changes()->changes);
     }
 
+    public function test_broken_seed_file_fails_install_and_leaves_nothing_behind(): void
+    {
+        file_put_contents($this->site->paths->seedFile(), '<?php return [["type" => "page", "id" => "home"]];');
+        try {
+            $this->app->installer->install();
+            self::fail('install() must fail');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString($this->site->paths->seedFile(), $e->getMessage());
+        }
+        self::assertFileDoesNotExist($this->site->paths->data . '/installed');
+        self::assertSame([], glob($this->site->paths->entries() . '/*') ?: []);
+        self::assertSame([], $this->app->draft->changes()->changes);
+    }
+
     public function test_seed_entries_use_system_actor(): void
     {
         $this->app->installer->install();

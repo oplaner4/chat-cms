@@ -32,6 +32,7 @@ final class TempSite
         }
         $app = dirname(__DIR__, 2) . '/app';
         copy("$app/schema.php", "$root/app/schema.php");
+        copy("$app/seed.php", "$root/app/seed.php");
         self::copyTree("$app/templates", "$root/app/templates");
         return new self(new Paths("$root/app", "$root/data", "$root/public_html"), $root);
     }

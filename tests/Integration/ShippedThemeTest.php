@@ -6,7 +6,7 @@ namespace ChatCms\Tests\Integration;
 
 use ChatCms\App;
 use ChatCms\Config;
-use ChatCms\Install\SeedContent;
+use ChatCms\Install\SeedFile;
 use ChatCms\Render\ContentSnapshot;
 use ChatCms\Render\RenderMode;
 use ChatCms\Render\TwigFactory;
@@ -52,7 +52,7 @@ final class ShippedThemeTest extends TestCase
         $schema = SchemaRegistry::fromFile(dirname(__DIR__, 2) . '/app/schema.php');
         $validator = new \ChatCms\Schema\ContentValidator($schema);
         $keys = [];
-        foreach (SeedContent::entries() as $e) {
+        foreach (SeedFile::load(dirname(__DIR__, 2) . '/app/seed.php') as $e) {
             self::assertSame([], $validator->validate($e['type'], $e['data'], static fn (): bool => false), "{$e['type']}/{$e['id']}");
             $keys[] = "{$e['type']}/{$e['id']}";
         }

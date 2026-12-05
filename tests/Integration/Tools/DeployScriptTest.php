@@ -294,6 +294,7 @@ final class DeployScriptTest extends TestCase
             self::assertSame(0, $code);
         }
         copy("$repo/schema.php", "$to/schema.php");
+        copy("$repo/seed.php", "$to/seed.php");
         copy("$repo/.htaccess", "$to/.htaccess");
         symlink("$repo/vendor", "$to/vendor");
     }

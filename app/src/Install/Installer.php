@@ -58,6 +58,7 @@ final class Installer
         if ($this->isInstalled() || $this->hasReadyRelease()) {
             throw new AlreadyInstalled();
         }
+        $seed = SeedFile::load($this->p->seedFile()); // a broken file must leave nothing behind
         foreach ([$this->p->data, $this->p->entries(), $this->p->releases(), $this->p->locks(), $this->p->cache(), $this->p->public . '/releases'] as $dir) {
             if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
                 throw new \RuntimeException("Cannot create directory $dir");
@@ -71,7 +72,7 @@ final class Installer
         }
 
         $system = self::actor();
-        foreach (SeedContent::entries() as $e) {
+        foreach ($seed as $e) {
             // Base on the current version so a retry after a failed first publish works.
             $base = $this->manifests->draft()->version($e['type'], $e['id']);
             $this->draft->save($system, $e['type'], $e['id'], $e['data'], $base, 'Initial content');
