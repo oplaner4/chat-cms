@@ -62,9 +62,10 @@ In this order, each step with its checks from [checks.md](checks.md). How-to for
 5. **Islands**, only where the plan has an interactive part that plain HTML can't do (an FAQ is `<details>`, no
    script): [Add an island](../../../docs/customizing.md#add-an-island), then `scripts/js` and `scripts/css`.
 6. **Theme tests**: rewrite `tests/Integration/ShippedThemeTest.php` for the new theme (it pins the demo).
-7. **`scripts/test` and `scripts/lint`**, both passing.
-8. **Local preview**: `cms init` on a fresh local install, then every page checked against the plan
-   ([checks.md](checks.md#local-preview)).
+7. **Fresh install (required):** the starter site installed into `dist/fresh/` and every page checked against the
+   plan ([checks.md](checks.md#fresh-install-required)). Can't run it? Say so in the hand-over; never claim it.
+8. **Full `scripts/test` and `scripts/lint` on the final state**, as the last commands after your last edit (not
+   just the test you fixed); report the result as run ([checks.md](checks.md#done)).
 9. **Commit** the sources together with the rebuilt `app/templates/site.css` (and `islands.*`), following the
    `commit-messages` skill.
 
@@ -72,7 +73,8 @@ In this order, each step with its checks from [checks.md](checks.md). How-to for
 
 Tell the creator, in plain words:
 
-- **What was built**, page by page against the plan, and anything that differs.
+- **What was built**, page by page against the plan, and anything that differs; the fresh install and the full
+  `scripts/test` and `scripts/lint` results as run.
 - **How to put it online:** `scripts/release`, upload the zip as in
   [Deploy on FTP-only hosting](../../../docs/getting-started.md#deploy-on-ftp-only-hosting), then ask the chat to
   `rerender`; or, with SSH, `scripts/deploy` ([Deploy from a fork](../../../docs/operating.md#deploy-from-a-fork)).
@@ -105,13 +107,15 @@ Tell the creator, in plain words:
 | "We could change chat-cms to support it" | Name it as outside the site, offer what the site can do. |
 | "An SVG logo file in the theme" | A `media` field in settings; the creator uploads a PNG or WebP in the chat. |
 | "Small change, tests and preview can wait" | The checks in [checks.md](checks.md) for that change. |
+| "The theme test passes now, that's enough" | A full `scripts/test` and `scripts/lint` last, then report. |
+| "I'll skip the fresh install" | Run it, or say plainly that it couldn't run. |
 | "Upload the changed files by FTP" | `scripts/release` + upload + `rerender`, or `scripts/deploy`. |
 | "I'll document my new block in docs/" | The fork's docs stay as they are; tell the creator instead. |
 
 ## Read more
 
 - [interview.md](interview.md): what to find out, how to ask, the word list, the site plan.
-- [checks.md](checks.md): what to run after each change, what a failure means, the local preview.
+- [checks.md](checks.md): what to run after each change, what a failure means, the fresh install.
 - [pitfalls.md](pitfalls.md): the traps, live-site changes, and what a site can't do with the alternatives.
 - Docs: [Customizing](../../../docs/customizing.md), [Getting started](../../../docs/getting-started.md),
   [Operating](../../../docs/operating.md), [Configuration](../../../docs/configuration.md),

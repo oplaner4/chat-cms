@@ -59,7 +59,9 @@ After the last answer, send the plan in plain words, in this shape:
    products, a button 'Visit us'").
 2. **New kinds of sections**, each with what it holds and how much ("Opening hours: up to 7 rows, a day and a time").
 3. **On every page:** menu items, footer contents, logo.
-4. **Look:** colours, font, light and dark, the overall mood.
+4. **Look:** colours, font, light and dark, the overall mood. A named font says how it reaches visitors: one
+   already on their device (a system font), or from an outside font service (the server's settings need it added,
+   and visitors' browsers then contact that service, which matters for privacy rules).
 5. **Interactive parts**, if any.
 6. **What the site starts with:** the pages above with sample text in the site's language that says what to fill in;
    nothing invented as fact.
