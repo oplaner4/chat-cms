@@ -1,20 +1,21 @@
-# Lint and tests on every push and pull request: on the oldest supported PHP (8.3) and the newest release (8.6),
+# Lint and tests on every push to main and every pull request (a pushed branch is tested through its pull request,
+# so each push runs once): on the oldest supported PHP (8.3) and the newest release (8.6),
 # with a local PHP from setup-php, so scripts/test and scripts/lint take their local path; and the .htaccess and
 # end-to-end tests on real Apache (mod_php and PHP-FPM) in Docker.
 name: CI
 
 on:
   push:
-    branches: ['**']
-    tags-ignore: ['**']
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run; runs on main always finish.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:

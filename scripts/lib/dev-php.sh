@@ -1,6 +1,6 @@
 # Sourced by scripts/test and scripts/lint: runs a PHP tool from app/vendor/bin on the local PHP when it can run the
 # tests (tools/dev-php-check.php), otherwise in the dev container. --docker as the first argument, or
-# CHATCMS_DOCKER=1, forces the container. The caller has already changed to the repository root.
+# CHATCMS_DOCKER=1 (or true, yes), forces the container. The caller has already changed to the repository root.
 #
 # Internal test overrides (DevScriptsTest), not for users: CHATCMS_PHP_BIN (default php) and CHATCMS_DOCKER_BIN
 # (default docker).
@@ -17,15 +17,20 @@ dev_php_exec() {
         force=1
         shift
     fi
-    [ "${CHATCMS_DOCKER:-}" = "1" ] && force=1
+    case "$(printf '%s' "${CHATCMS_DOCKER:-}" | tr '[:upper:]' '[:lower:]')" in
+        1 | true | yes) force=1 ;;
+    esac
 
     if [ -z "$force" ]; then
         if command -v "$php" >/dev/null 2>&1; then
-            if found="$("$php" tools/dev-php-check.php 2>&1)"; then
-                echo "$label: local PHP $found" >&2
+            # Only the check's last line of output counts: PHP startup warnings (stderr, or stdout with
+            # display_startup_errors) stay out of the message.
+            if out="$("$php" tools/dev-php-check.php 2>/dev/null)"; then
+                echo "$label: local PHP $(printf '%s\n' "$out" | tail -n 1)" >&2
                 exec "$php" "$tool" "$@"
             fi
-            why="local $found"
+            found="$(printf '%s\n' "$out" | tail -n 1)"
+            why="local ${found:-PHP cannot run tools/dev-php-check.php}"
         else
             why="no local PHP"
         fi

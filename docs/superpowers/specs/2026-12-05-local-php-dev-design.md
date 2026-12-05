@@ -63,7 +63,8 @@ behaviour: tests that need `exif` or `rsync` skip.
 `app/vendor/bin/captainhook install -f --only-enabled --run-mode=shell`. The commit-messages skill gets the local
 validation command next to the Docker one.
 
-**CI:** a new workflow `.github/workflows/ci.yml` on push and pull_request:
+**CI:** a new workflow `.github/workflows/ci.yml` on push to `main` and on pull_request (after review: a branch push is
+tested through its pull request, so it does not run twice):
 
 - job `test`, matrix PHP 8.3 and 8.6, `shivammathur/setup-php` with the required extensions plus `exif` and `zip`:
   a step that fails unless `php tools/dev-php-check.php` accepts the PHP, then `composer install`, `scripts/lint`,

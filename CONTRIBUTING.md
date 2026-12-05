@@ -13,9 +13,10 @@ others), plus Composer, or Docker. Install the dependencies with `composer insta
 `docker compose run --rm dev composer install`.
 
 `scripts/test` and `scripts/lint` use your local PHP when it has all of that, and otherwise the dev container (PHP 8.3);
-the first line they print says which, and why. `--docker` as the first argument, or `CHATCMS_DOCKER=1`, always uses the
-container. `scripts/test-http` and `scripts/release` always need Docker, and so does `scripts/css` unless you set
-`TAILWINDCSS` (see Styling). Optional: the `exif` extension and the `rsync` program; without them a few tests are skipped.
+the first line they print says which, and why. `--docker` as the first argument, or `CHATCMS_DOCKER=1` (also `true` or
+`yes`), always uses the container. `scripts/test-http` and `scripts/release` always need Docker, and so does
+`scripts/css` unless you set `TAILWINDCSS` (see Styling). Optional: the `exif` extension and the `rsync` program;
+without them a few tests are skipped.
 
 ```bash
 scripts/test              # the test suite (PHPUnit; local PHP or the dev container)
@@ -36,8 +37,8 @@ container. Its end-to-end test signs in with the dev provider, on those throw-aw
 
 ## Continuous integration
 
-Every push and pull request runs `.github/workflows/ci.yml`: lint and the test suite on PHP 8.3 (the oldest supported)
-and 8.6 (the newest release), and `scripts/test-http` in Docker.
+Every push to `main` and every pull request runs `.github/workflows/ci.yml`: lint and the test suite on PHP 8.3 (the
+oldest supported) and 8.6 (the newest release), and `scripts/test-http` in Docker.
 
 ## Releasing
 

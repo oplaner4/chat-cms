@@ -96,6 +96,46 @@ final class DevScriptsTest extends TestCase
         self::assertStringContainsString('test: Docker was requested but is not installed', $err);
     }
 
+    public function test_check_warnings_stay_out_of_the_status_line(): void
+    {
+        $env = $this->localPhp() + ['FAKE_PHP_CHECK_STDERR' => 'PHP Warning:  PHP Startup: Unable to load nosuch',
+            'FAKE_PHP_CHECK_PREFIX' => 'Warning: PHP Startup: Unable to load nosuch'];
+        [$code, , $err] = $this->runScript('test', [], $env);
+        self::assertSame(0, $code, $err);
+        self::assertStringStartsWith("test: local PHP 8.6.0\n", $err);
+        self::assertStringNotContainsString('nosuch', $err);
+    }
+
+    public function test_failing_check_without_output_still_falls_back(): void
+    {
+        $env = ['FAKE_PHP_CHECK_OUT' => '', 'FAKE_PHP_CHECK_STATUS' => '255'];
+        [$code, $log, $err] = $this->runScript('test', [], $env);
+        self::assertSame(0, $code, $err);
+        self::assertStringStartsWith("docker\n", $log);
+        self::assertStringContainsString('test: local PHP cannot run tools/dev-php-check.php; using Docker', $err);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function dockerEnvValues(): array
+    {
+        return ['1' => ['1', 'docker'], 'true' => ['true', 'docker'], 'yes' => ['yes', 'docker'],
+            'TRUE' => ['TRUE', 'docker'], '0' => ['0', 'php'], 'false' => ['false', 'php'], 'empty' => ['', 'php']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('dockerEnvValues')]
+    public function test_docker_env_values(string $value, string $runs): void
+    {
+        [$code, $log, $err] = $this->runScript('test', [], $this->localPhp() + ['CHATCMS_DOCKER' => $value]);
+        self::assertSame(0, $code, $err);
+        self::assertStringStartsWith("$runs\n", $log);
+    }
+
+    public function test_docker_exit_code_is_kept(): void
+    {
+        [$code] = $this->runScript('test', ['--docker'], ['FAKE_DOCKER_EXIT' => '4']);
+        self::assertSame(4, $code);
+    }
+
     public function test_tool_exit_code_is_kept(): void
     {
         [$code] = $this->runScript('test', [], $this->localPhp() + ['FAKE_PHP_EXIT' => '3']);

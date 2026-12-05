@@ -75,6 +75,10 @@ final class DevPhpCheckTest extends TestCase
 
     public function test_script_prints_the_version_on_this_php(): void
     {
+        $problems = DevPhpCheck::problems(PHP_VERSION_ID, PHP_VERSION, 'extension_loaded', function_exists('gd_info') ? gd_info() : []);
+        if ($problems !== []) {
+            self::markTestSkipped('this PHP cannot run the tests: ' . implode('; ', $problems));
+        }
         exec(PHP_BINARY . ' ' . escapeshellarg(__DIR__ . '/../../../tools/dev-php-check.php'), $out, $code);
         self::assertSame(0, $code, implode("\n", $out));
         self::assertSame([PHP_VERSION], $out);
