@@ -9,6 +9,7 @@ use ChatCms\Config;
 use ChatCms\Ops\Health\CheckResult;
 use ChatCms\Ops\Health\LocalChecks;
 use ChatCms\Ops\Setup;
+use ChatCms\Render\IslandFingerprint;
 use ChatCms\Render\StyleFingerprint;
 use ChatCms\Store\AuditLog;
 use ChatCms\Store\LockFile;
@@ -20,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 final class LocalChecksTest extends TestCase
 {
     private const IDS = ['php_version', 'ext_required', 'ext_zip', 'ext_exif', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
-        'pointer', 'keys', 'allow_setup', 'signin', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built'];
+        'pointer', 'keys', 'allow_setup', 'signin', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built', 'islands_built'];
 
     private TempSite $site;
 
@@ -196,6 +197,31 @@ final class LocalChecksTest extends TestCase
         $r = self::byId($this->checks())['styles_built'];
         self::assertSame('fail', $r->status);
         self::assertStringContainsString('run scripts/css', $r->message);
+    }
+
+    public function test_islands_built_ok_when_not_used(): void
+    {
+        $r = self::byId($this->checks())['islands_built'];
+        self::assertSame('ok', $r->status);
+        self::assertSame('Islands are not used (no app/islands/)', $r->message);
+    }
+
+    public function test_islands_built_ok_when_current_and_fails_when_stale(): void
+    {
+        $p = $this->site->paths;
+        mkdir($p->islands());
+        file_put_contents($p->islands() . '/main.tsx', 'a');
+        $banner = '/*! chat-cms-islands src=' . IslandFingerprint::src($p) . ' build=' . str_repeat('0', 64) . " */\n";
+        file_put_contents($p->templates() . '/islands.js', $banner . 'x');
+        file_put_contents($p->templates() . '/islands.css', $banner . '.x{}');
+        $r = self::byId($this->checks())['islands_built'];
+        self::assertSame('ok', $r->status, $r->message);
+        self::assertSame('The islands bundle matches app/islands/', $r->message);
+
+        file_put_contents($p->islands() . '/main.tsx', 'edited');
+        $r = self::byId($this->checks())['islands_built'];
+        self::assertSame('fail', $r->status);
+        self::assertSame('app/templates/islands.js or islands.css is out of date or was built by scripts/js --watch: run scripts/js and upload app/islands/ and app/templates/ together', $r->message);
     }
 
     public function test_pointer_repair_is_reported(): void

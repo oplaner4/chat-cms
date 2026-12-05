@@ -17,19 +17,22 @@ if [ "${1:-}" = "--fingerprint" ]; then
     app="${2:-$repo/app}"
     cd "$app"
     [ -f styles/site.css ] || { echo "css: $app/styles/site.css does not exist" >&2; exit 1; }
+    # islands/ is optional (an app without islands has none); find would fail on a missing folder.
+    dirs="styles templates"
+    [ -d islands ] && dirs="$dirs islands"
     # Files are regular files and symlinks to regular files (symlinked folders are not followed), like PHP.
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT INT TERM
     # Each step is its own command, so a failure anywhere stops the script before a fingerprint is printed.
-    find styles templates -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) \
-        ! -path templates/site.css \( -path '*\\*' -o -path '*
+    find $dirs -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) \
+        ! -path templates/site.css ! -path templates/islands.js ! -path templates/islands.css \( -path '*\\*' -o -path '*
 *' \) -print > "$work/bad"
     if [ -s "$work/bad" ]; then
         echo "css: a path may not contain a backslash or a newline: $(head -n 1 "$work/bad")" >&2
         exit 1
     fi
-    find styles templates -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) \
-        ! -path templates/site.css -print0 > "$work/list"
+    find $dirs -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) \
+        ! -path templates/site.css ! -path templates/islands.js ! -path templates/islands.css -print0 > "$work/list"
     LC_ALL=C sort -z < "$work/list" > "$work/sorted"
     xargs -0 $sha < "$work/sorted" > "$work/lines"
     $sha < "$work/lines" | cut -d ' ' -f 1

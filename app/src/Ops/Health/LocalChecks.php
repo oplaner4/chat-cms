@@ -10,6 +10,7 @@ use ChatCms\Error\Busy;
 use ChatCms\Error\ContentInvalid;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Render\ContentSnapshot;
+use ChatCms\Render\IslandFingerprint;
 use ChatCms\Render\StyleFingerprint;
 use ChatCms\Role;
 use ChatCms\Schema\ContentValidator;
@@ -60,6 +61,7 @@ final class LocalChecks
             $this->contentValid(),
             $this->templatesRaw(),
             $this->stylesBuilt(),
+            $this->islandsBuilt(),
         ];
     }
 
@@ -326,6 +328,20 @@ final class LocalChecks
                 : new CheckResult('styles_built', 'fail', 'app/templates/site.css is out of date or was built by scripts/css --watch: run scripts/css and upload app/styles/ and app/templates/');
         } catch (\RuntimeException $e) {
             return new CheckResult('styles_built', 'fail', $e->getMessage());
+        }
+    }
+
+    private function islandsBuilt(): CheckResult
+    {
+        try {
+            if (IslandFingerprint::src($this->app->paths) === null) {
+                return new CheckResult('islands_built', 'ok', 'Islands are not used (no app/islands/)');
+            }
+            return IslandFingerprint::isCurrent($this->app->paths)
+                ? new CheckResult('islands_built', 'ok', 'The islands bundle matches app/islands/')
+                : new CheckResult('islands_built', 'fail', 'app/templates/islands.js or islands.css is out of date or was built by scripts/js --watch: run scripts/js and upload app/islands/ and app/templates/ together');
+        } catch (\RuntimeException $e) {
+            return new CheckResult('islands_built', 'fail', $e->getMessage());
         }
     }
 }

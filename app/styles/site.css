@@ -6,9 +6,12 @@
 @import "tailwindcss" source(none);
 @plugin "@tailwindcss/typography";
 
-/* Only the templates are scanned, not the built stylesheet itself. */
+/* The templates and the island sources are scanned, not the built files themselves. */
 @source "../templates";
+@source "../islands";
 @source not "../templates/site.css";
+@source not "../templates/islands.css";
+@source not "../templates/islands.js";
 
 /* `block` is a marker class on every block (for tests and forkers), not Tailwind's display utility. */
 @source not inline("block");

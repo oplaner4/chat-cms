@@ -66,6 +66,23 @@ final class StyleFingerprintTest extends TestCase
         self::assertNotSame($before, StyleFingerprint::current($this->paths));
     }
 
+    public function test_islands_sources_count_and_the_built_island_files_do_not(): void
+    {
+        $this->put('styles/site.css', 'a');
+        $this->put('templates/layout.html.twig', 'b');
+        $before = StyleFingerprint::current($this->paths);
+
+        $this->put('templates/islands.js', 'js');
+        $this->put('templates/islands.css', 'css');
+        self::assertSame($before, StyleFingerprint::current($this->paths));
+
+        $this->put('islands/x.tsx', 'tsx');
+        $withIsland = StyleFingerprint::current($this->paths);
+        self::assertNotSame($before, $withIsland);
+        $this->put('islands/x.tsx', 'tsx2');
+        self::assertNotSame($withIsland, StyleFingerprint::current($this->paths));
+    }
+
     public function test_built_reads_the_banner_and_is_null_without_it(): void
     {
         self::assertNull(StyleFingerprint::built($this->paths));
@@ -112,6 +129,11 @@ final class StyleFingerprintTest extends TestCase
         $this->put('templates/sub dir/deep file.twig', 'nested');
         $this->put('templates/sub dir/Zed.twig', 'upper');
         $this->put('templates/site.css', 'ignored');
+        $this->put('templates/islands.js', 'ignored');
+        $this->put('templates/islands.css', 'ignored');
+        $this->put('islands/main.tsx', 'island');
+        $this->put('islands/sub dir/a b.tsx', 'nested');
+        $this->put('islands/.hidden', 'ignored');
         $this->put('templates/.hidden', 'ignored');
         $this->put('templates/blocks/.cache/x', 'ignored');
         $this->put('shared/x.twig', 'linked');

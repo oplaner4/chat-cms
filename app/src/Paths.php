@@ -55,5 +55,6 @@ final readonly class Paths
     public function mediaStaging(): string { return $this->public . '/media/.staging'; }
     public function templates(): string { return $this->app . '/templates'; }
     public function styles(): string { return $this->app . '/styles'; }
+    public function islands(): string { return $this->app . '/islands'; }
     public function schemaFile(): string { return $this->app . '/schema.php'; }
 }

@@ -46,12 +46,16 @@ git archive --format=tar HEAD | tar -C "$build/src" -xf -
 docker compose run --rm -T --no-deps dev sh -c "cd '$build/src' && composer install --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader --classmap-authoritative --quiet"
 
 # 2b. The committed stylesheet must match the templates (app/styles/ stays in the bundle: `cms check` uses it).
-# Exit 0 = current, 1 = stale, anything else = the check itself failed (its error is printed instead).
+# Exit 0 = current, 1 = stylesheet stale, 3 = islands bundle stale, anything else = the check itself failed (its error is printed instead).
 status=0
 docker compose run --rm -T --no-deps dev php -r '
     require $argv[1] . "/app/vendor/autoload.php";
     try {
-        exit(\ChatCms\Render\StyleFingerprint::isCurrent(\ChatCms\Paths::fromApp($argv[1] . "/app")) ? 0 : 1);
+        $paths = \ChatCms\Paths::fromApp($argv[1] . "/app");
+        if (!\ChatCms\Render\StyleFingerprint::isCurrent($paths)) {
+            exit(1);
+        }
+        exit(\ChatCms\Render\IslandFingerprint::isCurrent($paths, $argv[1]) ? 0 : 3);
     } catch (\RuntimeException $e) {
         fwrite(STDERR, "release: cannot check the stylesheet: " . $e->getMessage() . "\n");
         exit(2);
@@ -59,6 +63,9 @@ docker compose run --rm -T --no-deps dev php -r '
 ' "$build/src" || status=$?
 if [ "$status" -eq 1 ]; then
     echo "release: app/templates/site.css is out of date; run scripts/css and commit it" >&2
+fi
+if [ "$status" -eq 3 ]; then
+    echo "release: app/templates/islands.js is out of date; run scripts/js and commit it" >&2
 fi
 if [ "$status" -ne 0 ]; then
     exit 1

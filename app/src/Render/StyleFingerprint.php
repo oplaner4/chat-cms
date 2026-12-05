@@ -7,13 +7,15 @@ namespace ChatCms\Render;
 use ChatCms\Paths;
 
 /**
- * Fingerprint of everything the built stylesheet depends on: styles/** and templates/** (dotfiles and
- * templates/site.css, the build output, ignored). scripts/css writes it as the first line of templates/site.css;
+ * Fingerprint of everything the built stylesheet depends on: styles/**, templates/** and islands/** (the class
+ * names in island sources count; dotfiles and the build outputs templates/site.css, islands.js and islands.css ignored). scripts/css writes it as the first line of templates/site.css;
  * the same algorithm is implemented in the css shell script.
  */
 final class StyleFingerprint
 {
     public const string BANNER_PATTERN = '#^/\*! chat-cms-styles ([0-9a-f]{64}) \*/#';
+
+    private const array BUILD_OUTPUTS = ['templates/site.css', 'templates/islands.js', 'templates/islands.css'];
 
     /** The fingerprint of the sources, or null when styles/site.css does not exist (Tailwind not in use). */
     public static function current(Paths $p): ?string
@@ -22,7 +24,7 @@ final class StyleFingerprint
             return null;
         }
         $files = [];
-        foreach (['styles' => $p->styles(), 'templates' => $p->templates()] as $name => $root) {
+        foreach (['styles' => $p->styles(), 'templates' => $p->templates(), 'islands' => $p->islands()] as $name => $root) {
             if (!is_dir($root)) {
                 continue;
             }
@@ -38,7 +40,7 @@ final class StyleFingerprint
                     continue;
                 }
                 $rel = $name . '/' . substr($f->getPathname(), strlen($root) + 1);
-                if ($rel === 'templates/site.css') {
+                if (in_array($rel, self::BUILD_OUTPUTS, true)) {
                     continue;
                 }
                 if (str_contains($rel, '\\') || str_contains($rel, "\n")) {
