@@ -3,7 +3,9 @@
 ## Escaping
 
 Twig escapes `{{ … }}`; keep autoescape on. Formatted text is `{{ block.body|markdown }}` (Markdown escapes raw HTML).
-Never `|raw` on content, never build HTML from content in a string. Attributes get `{{ … }}` too.
+Never `|raw` on content, never build HTML from content in a string. Attributes get `{{ … }}` too. A link from content
+needs `'format' => 'url'` on its schema field and `href="{{ url(block.href) }}"` in the template: a raw
+`href="{{ block.href }}"` lets the chat save a `javascript:` link and sends preview links to the live site.
 
 ## Scripts and outside resources
 
@@ -11,19 +13,16 @@ The live pages run only scripts from the site itself
 ([Security notes](../../../docs/reference.md#security-notes)). So: no inline `<script>`, no `onclick=` and similar,
 no script tags pointing at another site. `csp_origins` in `app/config.php`
 ([Configuration](../../../docs/configuration.md)) adds origins for images, styles, fonts and frames, never scripts.
-Each origin added there must also be in the server's `app/config.php`, which is not in Git: tell the creator.
+Each origin must also be in the server's `app/config.php` (not in Git), added **before** the `rerender` or deploy
+that ships the link (on a new site, before the setup): a release keeps the policy it was rendered with, so a late
+edit leaves the font blocked and `site_health` reports a CSP mismatch until the next render. Tell the creator.
 
-## Fonts and files of your own
+## Fonts
 
-A fork can't host font files, a favicon or other static files yet; only the islands bundle and the media library are
-served. Two ways that work ([Change colours and fonts](../../../docs/customizing.md#change-colours-and-fonts)):
-
-- a system font stack that resembles the wanted font (for Inter: `Inter, system-ui, "Segoe UI", Roboto, sans-serif`
-  shows Inter where it is installed);
-- the font from an outside service (Google Fonts) via `csp_origins` and a `<link>` in the layout, with the privacy
-  note for the creator.
-
-Ask which one they want (one question), then build it.
+A fork can't host font files or other static files of its own; the two ways that work are in
+[Change colours and fonts](../../../docs/customizing.md#change-colours-and-fonts). Ask the creator which one they want
+(one question, in plain words: "a similar font every device already has, or the exact font from Google, which
+visitors' browsers then contact"), then build it.
 
 ## Interactive parts
 
@@ -41,6 +40,9 @@ print `media(id).alt`. Use `variants` for `srcset` as the gallery template does.
 - **The logo** is an optional `media` field in `settings` plus the header markup
   ([Add a logo](../../../docs/customizing.md#add-a-logo)). The creator uploads it through the chat after the release:
   a PNG or WebP (an SVG logo has to be exported first). Never put a logo file into the theme.
+- **A favicon** works the same way: an optional `favicon` media field in `settings`, and in the layout's `<head>`
+  `{% set favicon = (settings.favicon ?? null) ? media(settings.favicon) : null %}` and, when set,
+  `<link rel="icon" href="{{ favicon.url }}">`. The creator uploads a square PNG through the chat.
 - **The seed can't refer to images**: a new install has none. Media fields in the seed stay unset, so every template
   must look right without its images.
 
@@ -67,9 +69,8 @@ Live content must keep fitting the schema, or `rerender`/`publish` fails and not
 ([Schema changes on a live site](../../../docs/customizing.md#schema-changes-on-a-live-site)). If you don't know
 whether the site is live, ask.
 
-- **Additive by default:** new optional fields, new block types, new templates. Ship, then fill in through the chat.
-- **Breaking changes in two releases:** first a schema that accepts the old and the new shape; the creator moves the
-  content through the chat; then the release that drops the old shape.
+Follow that section's two rules (additive first, breaking changes in two releases). What the skill adds:
+
 - **Tell the creator** in one or two lines what to ask the chat between the releases ("ask the chat to move the
   opening hours on the home page into the new hours section, then publish"), and to check `site_health` after each
   upload or deploy.
@@ -85,7 +86,7 @@ Say: "That needs changes to chat-cms itself, so it isn't part of building your s
 | a contact or order form | a contact section with email (`mailto:`) and phone (`tel:`) links; or a form from an outside form service in a frame, its origin in `csp_origins` |
 | analytics, chat widgets, outside scripts | the hosting's own visitor statistics; no scripts from other sites |
 | a map | a link to the map; or an embedded map frame, its origin in `csp_origins` |
-| font files, a favicon or other files of its own | a system font stack or an outside font service; images and PDFs through the chat |
+| font files or other files of its own | a system font stack or an outside font service; images, a logo, a favicon and PDFs through the chat |
 | a shop, payments, member log-in, search | a link to an outside service that does it |
 
 Leave these out of the plan and list them under "Not included". Don't offer to change chat-cms, and don't change

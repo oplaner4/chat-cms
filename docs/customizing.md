@@ -67,7 +67,9 @@ An opening-hours block, for example. Four edits:
    ```
 
 2. Add the template `app/templates/blocks/hours.html.twig`. The block's fields are under `block`. Keep the
-   `block block-hours` classes on the outer element, and output text with plain `{{ … }}` (Twig escapes it).
+   `block block-hours` classes on the outer element, and output text with plain `{{ … }}` (Twig escapes it). A link
+   field gets `'format' => 'url'` in the schema and is printed with `url(…)`, as in `href="{{ url(block.href) }}"`:
+   the schema then refuses links such as `javascript:`, and `url()` keeps links in the preview inside the preview.
 
    ```twig
    <section class="block block-hours my-8">
@@ -125,8 +127,13 @@ Fonts come in two ways that work:
   `<link rel="stylesheet" href="…">` to `layout.html.twig`. The render accepts links to other sites. Visitors'
   browsers then contact that service, which can matter for privacy rules such as the GDPR.
 
+  Each release carries the Content-Security-Policy it was rendered with, so add the origins to the server's
+  `app/config.php` too, before the `rerender` (or, on a new site, before the setup). Otherwise the font stays blocked
+  and `site_health` reports a CSP mismatch until the next render.
+
 Hosting font files with the site is not supported yet. The shipped theme loads nothing from other sites, and its test
-(`test_layout_has_no_external_requests_or_scripts`) checks that: change its `https?://` assertion if you add a link.
+(`test_layout_has_no_external_requests_or_scripts`) checks that: if you add a font link, change both its `https?://`
+assertion and its `rel="stylesheet"` one.
 
 ### Add a logo
 

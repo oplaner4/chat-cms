@@ -79,7 +79,8 @@ Tell the creator, in plain words:
   [Deploy on FTP-only hosting](../../../docs/getting-started.md#deploy-on-ftp-only-hosting), then ask the chat to
   `rerender`; or, with SSH, `scripts/deploy` ([Deploy from a fork](../../../docs/operating.md#deploy-from-a-fork)).
   A new site installs from the zip and shows the starter content. If you added origins to `csp_origins`, the
-  server's own `app/config.php` needs them too (it is not in Git).
+  creator adds them to the server's own `app/config.php` (it is not in Git) **before** the `rerender` or deploy (on
+  a new site, before the setup): each release carries the policy it was rendered with.
 - **What to ask the chat next:** the content is theirs from now on (for example "set the logo", "fill in the
   opening hours"); the `guidelines` entry tells the chat how to write for this site.
 - **What was left out** because it needs chat-cms changes, with what the site does instead.
@@ -89,6 +90,8 @@ Tell the creator, in plain words:
 ## Always
 
 - Output content with `{{ … }}`; markdown fields with `|markdown`. Never `|raw` on content.
+- Link fields get `'format' => 'url'` in the schema and are printed with `url(…)`, never as a raw `href="{{ … }}"`
+  ([Add a block type](../../../docs/customizing.md#add-a-block-type), step 2).
 - No inline scripts, no `on…=` attributes, no script from another site. `csp_origins` is for images, styles, fonts
   and frames only.
 - Seed and schema agree (`scripts/test` checks it). On a live site, never ship a schema the live content doesn't fit.

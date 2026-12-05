@@ -30,7 +30,7 @@ island change) next to their sources, and no `app/config.php`.
 | the seed test lists different keys | the test pins the demo's entries | update the expected list to your entries |
 | `test_shipped_schema_loads`, the block list or template count differs | the theme test pins the demo | rewrite those assertions for your theme ([Add a block type](../../../docs/customizing.md#add-a-block-type), step 4) |
 | `test_shipped_templates_use_raw_only_after_markdown`, `templates_raw` | a template uses `\|raw` on content | remove it; use `\|markdown` for formatted text |
-| `test_layout_has_no_external_requests_or_scripts` after a font `<link>` | the test forbids outside addresses | allow exactly your font service's address in that assertion; scripts stay forbidden |
+| `test_layout_has_no_external_requests_or_scripts` after a font `<link>` | the test forbids outside addresses and any `rel="stylesheet"` link | change both assertions: allow exactly your font service's address and its stylesheet link; scripts stay forbidden |
 | a Twig error about a missing key | an optional field isn't set | `{{ settings.phone ?? '' }}`, `{% if … %}` around optional parts |
 | the fresh install fails with a validation message | the seed doesn't fit the schema | as for the seed test |
 | on a live site: `rerender` fails, `site_health` reports `content_valid: fail` | live content no longer fits the schema | [pitfalls.md](pitfalls.md#a-site-that-is-already-live) |
