@@ -11,9 +11,11 @@ rollback is just as quick.
 
 ## Where to start
 
-- **I want a website:** [Getting started](docs/getting-started.md). It covers the zip and the fork path. Then
-  [Configuration](docs/configuration.md), [Customizing](docs/customizing.md), [Operating](docs/operating.md) and
-  [Reference](docs/reference.md). The release zip contains the same guide in `docs/`.
+- **I want to try it, or run it with the stock look:** the release zip, with all content through the chat.
+  [Getting started](docs/getting-started.md) covers it.
+- **I want my own look and structure:** a fork, see [Customizing](docs/customizing.md). Then
+  [Configuration](docs/configuration.md), [Operating](docs/operating.md) and [Reference](docs/reference.md). The
+  release zip contains the same guide in `docs/`.
 - **I want to work on chat-cms:** [CONTRIBUTING.md](https://github.com/oplaner4/chat-cms/blob/main/CONTRIBUTING.md).
 
 ## Requirements

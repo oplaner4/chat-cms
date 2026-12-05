@@ -4,8 +4,10 @@
 
 There are two ways to get a site, and both are supported:
 
-- **Zip:** download the release, edit files on your computer, upload them by FTP. No Git and no Docker.
-- **Fork:** fork or clone the repository, customize in Git, build with Docker and make your own zips.
+- **Zip:** to try chat-cms, or to run it with the stock look. Download the release and upload it by FTP; no Git and
+  no Docker. All content comes through the chat.
+- **Fork:** for your own look and structure. Fork or clone the repository, change the schema, templates and styles in
+  Git, build with Docker and make your own zips.
 
 Both end in the same place: files on FTP-only hosting. The steps below start with the zip; the fork path comes after
 them.
@@ -76,7 +78,9 @@ With a shell on the server, `php app/bin/cms init` installs without `allow_setup
 1. **Fork or clone** the repository. Your fork holds the same `app/` and `public_html/` as the zip, plus the tests
    and scripts.
 2. **Customize** in Git: edit `app/schema.php`, the templates and the styles, and preview them locally in Docker. See
-   [Customizing](customizing.md). Keep your `app/config.php` out of Git (it holds secrets).
+   [Customizing](customizing.md) and its [recipes](customizing.md#recipes). `app/seed.php` holds the starter content
+   a new install gets. AI agents that build the site follow the `chat-cms-site-builder` skill in `.agents/skills`.
+   Keep your `app/config.php` out of Git (it holds secrets).
 3. **Build your own zip** with `scripts/release`, from the committed HEAD. See
    [Build your own release zip](customizing.md#build-your-own-release-zip).
 4. **Deploy the same way:** follow [Deploy on FTP-only hosting](#deploy-on-ftp-only-hosting) above with your zip, then

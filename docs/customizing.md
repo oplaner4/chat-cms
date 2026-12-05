@@ -12,14 +12,162 @@ The agent reads the schema through `describe_site` and must keep to it, because 
 Templates are Twig files in `app/templates/`: `layout.html.twig`, one template per page type (`page.html.twig`),
 one per block in `blocks/`, and `404.html.twig`. Twig escapes output by default. Keep it that way.
 
-To customise, edit `schema.php` and the templates on your computer, upload them by FTP, and then ask the agent
-to **`rerender`**. That builds a new release from the same content with the new templates and makes it live.
+Customizing means a fork. The release zip is for trying chat-cms or running the stock look: all its content comes
+through the chat, and its templates, schema and styles stay as shipped. To change the look or the content model, fork
+the repository (see [Fork path](getting-started.md#fork-path)); the fork owns `app/schema.php`, `app/seed.php`,
+`app/templates/`, `app/styles/` and `app/islands/`. `app/seed.php` is the starter content of a new install: a list of
+`['type' => …, 'id' => …, 'data' => […]]` entries that must fit the schema.
+
+The loop:
+
+1. Edit the schema, the templates, the styles or the seed.
+2. Build: `scripts/css` for styles (and `scripts/js` if you changed an island).
+3. `scripts/test`. The theme test pins the demo theme and is yours to change with it.
+4. Look at it in the [local preview](#local-preview-with-docker).
+5. Commit.
+6. Ship it: `scripts/release`, upload the zip and ask the agent to **`rerender`** (that builds a new release from the
+   same content with the new templates and makes it live), or run `scripts/deploy` on a host with SSH, which
+   re-renders by itself.
+
 `site_health` reports when the code has changed since the live release was rendered, and when content no longer
-fits a changed schema.
+fits a changed schema (see [Schema changes on a live site](#schema-changes-on-a-live-site)).
+
+Agents that build or reshape a fork follow the `chat-cms-site-builder` skill in `.agents/skills` (linked from
+`.claude/skills`). Writing content is not part of it: that is the chat's job.
 
 The live site is a draft-and-release system. Saves go to the draft, `preview` renders the draft at
 `{base_url}/_preview/` (for signed-in users), and `publish` makes it the live release. Each entry keeps its version
 history (`entry_history`, `restore_entry_version`), and `rollback` makes an earlier release live again.
+
+
+## Recipes
+
+Each recipe is a small change in a fork. After any of them run `scripts/css` (when classes changed) and
+`scripts/test`, then follow the loop above.
+
+### Add a block type
+
+An opening-hours block, for example. Four edits:
+
+1. Declare it in `app/schema.php`: add `'hours'` to the page's list of `blocks`, and define the block at the end of
+   `'blocks'` (the order there is the order `describe_site` lists them in).
+
+   ```php
+   'hours' => [
+       'fields' => ['rows' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 7, 'items' => [
+           'type' => 'object',
+           'fields' => [
+               'day' => ['type' => 'string', 'maxLength' => 40],
+               'time' => ['type' => 'string', 'maxLength' => 40],
+           ],
+           'required' => ['day', 'time'],
+       ]]],
+       'required' => ['rows'],
+   ],
+   ```
+
+2. Add the template `app/templates/blocks/hours.html.twig`. The block's fields are under `block`. Keep the
+   `block block-hours` classes on the outer element, and output text with plain `{{ … }}` (Twig escapes it).
+
+   ```twig
+   <section class="block block-hours my-8">
+   <table class="w-full">
+   <caption class="mb-2 text-left text-lg font-bold">Opening hours</caption>
+   <tbody>
+   {% for row in block.rows %}
+   <tr class="border-b border-border"><th scope="row" class="py-2 text-left font-normal">{{ row.day }}</th><td class="py-2 text-right">{{ row.time }}</td></tr>
+   {% endfor %}
+   </tbody>
+   </table>
+   </section>
+   ```
+
+3. Put one into `app/seed.php`, on a page's `blocks`, if the starter site should show it:
+   `['type' => 'hours', 'rows' => [['day' => 'Monday to Friday', 'time' => '9:00 to 17:00']]]`.
+4. Update `tests/Integration/ShippedThemeTest.php`: the block list in `test_shipped_schema_loads`, the block in
+   `test_every_block_type_renders_and_escapes` (and its list of `block-…` classes), and the template count in
+   `test_shipped_templates_use_raw_only_after_markdown` (one more).
+
+### Add a settings field
+
+A phone number in the footer, for example. Add the field to `settings` in `app/schema.php`:
+
+```php
+'phone' => ['type' => 'string', 'maxLength' => 40],
+```
+
+Leave it out of `required` and a site that is already live keeps working. Show it in `app/templates/layout.html.twig`
+(`settings` is available in every template), for example inside the footer after the markdown:
+
+```twig
+{% if settings.phone ?? '' %}<p class="mt-2"><a href="tel:{{ settings.phone|replace({' ': ''}) }}">{{ settings.phone }}</a></p>
+{% endif %}
+```
+
+### Change colours and fonts
+
+Colours and fonts are tokens in the `@theme` block of `app/styles/site.css`, so one edit restyles every template.
+Change the light value in `@theme` and the dark one in the `prefers-color-scheme: dark` block below it:
+
+```css
+--color-primary: oklch(45% 0.12 155);   /* in @theme */
+--font-sans: Georgia, "Times New Roman", serif;
+```
+
+(and `--color-primary: oklch(78% 0.13 155);` in the dark block). Keep enough contrast between a colour and the one drawn
+on it (`primary` and `primary-foreground`, `background` and `foreground`). Run `scripts/css`. The shipped theme loads nothing
+from other sites (its test checks it), so name fonts the visitor's system has, or keep that test true if you add one.
+
+### Add a logo
+
+A `logo` field of type `media` in `settings` (`'logo' => ['type' => 'media']` in `app/schema.php`; optional), and the
+header link in `layout.html.twig` shows it when it is set. `media()` gives `url`, `alt`, `width` and `height`; the
+alt text is the one stored with the image in the media library.
+
+```twig
+{% set logo = (settings.logo ?? null) ? media(settings.logo) : null %}
+<a class="text-lg font-bold text-foreground no-underline" href="{{ url('/') }}">{% if logo %}<img class="h-8 w-auto" src="{{ logo.url }}" alt="{{ logo.alt }}">{% else %}{{ settings.siteName ?? '' }}{% endif %}</a>
+```
+
+Then ask the agent to set the logo from the chat. Run `scripts/css` if you used classes that are new.
+
+### Change the page language
+
+Change `<html lang="en">` in `app/templates/layout.html.twig` to your language, for example `lang="cs"`. Screen readers
+and search engines use it. The words of the layout itself ("Skip to content", the preview bar) are in the template:
+translate them there.
+
+### Write the starter content
+
+`app/seed.php` returns the entries a new install starts with, and must fit `app/schema.php`:
+
+```php
+return [
+    ['type' => 'settings', 'id' => 'settings', 'data' => ['siteName' => 'My shop', 'menu' => [], 'footer' => '…']],
+    ['type' => 'page', 'id' => 'home', 'data' => ['slug' => '', 'title' => 'Home', 'description' => '…', 'blocks' => []]],
+];
+```
+
+The `slug` of a page is its address; the home page has the empty one. Seed content cannot refer to uploaded images,
+since a new install has none: add those from the chat. The seed only runs on a new install (`cms init`, or the setup
+page); `scripts/test` checks it against the schema (`ShippedThemeTest`). Content that is already live is never touched.
+
+### Add an island
+
+An interactive widget on a page: see [Interactive islands](#interactive-islands).
+
+## Schema changes on a live site
+
+Rendering refuses content that does not fit the schema: `rerender` or `publish` fails, the old release stays live,
+and `site_health` reports `content_valid: fail`. Nothing visitors see breaks, but
+nothing new goes live until the content and the schema agree again.
+
+- **Additive changes first.** A new optional field, a new block type or a new template is safe: existing content still
+  fits. Ship it, then use it from the chat.
+- **Breaking changes in two releases.** To rename or remove a field or block, or to make one required: first ship a
+  schema that allows both the old and the new shape, then move the content through the chat (the agent edits the
+  entries, `publish`), and only then ship the release that drops the old shape.
+- Check with `site_health` after every upload or deploy.
 
 
 ## Styling
