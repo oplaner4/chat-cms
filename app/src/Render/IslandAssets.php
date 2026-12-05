@@ -6,7 +6,7 @@ namespace ChatCms\Render;
 
 use ChatCms\Paths;
 
-/** The React islands bundle (script and stylesheet) as release assets: content-hashed file names, so they can be cached forever. */
+/** The islands bundle (script and stylesheet) as release assets: content-hashed names, cacheable forever. */
 final class IslandAssets
 {
     /** 'assets/islands-<hash16>.js', or null when the site has no committed templates/islands.js. */

@@ -8,8 +8,8 @@ use Twig\Error\RuntimeError;
 
 /**
  * Template support for React islands: island() opens a mount point, end_island() closes it and emits the props
- * as an inert JSON data element, islands_script() links the stylesheet and bundle once per page. One instance serves all pages
- * of a render in sequence, so script() resets the per-page state.
+ * as an inert JSON data element, islands_script() links the stylesheet and bundle once per page. One instance
+ * serves all pages of a render in sequence, so script() resets the per-page state.
  */
 final class Islands
 {
@@ -64,7 +64,8 @@ final class Islands
     }
 
     /**
-     * The stylesheet link (when there is one) and bundle script when this page opened an island, else ''; starts the next page afresh.
+     * The stylesheet link (when there is one) and bundle script when this page opened an island, else '';
+     * starts the next page afresh.
      *
      * @throws RuntimeError when an island is still open (state is reset first)
      */

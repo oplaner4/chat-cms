@@ -12,7 +12,7 @@ use ChatCms\Paths;
  *   src   = islands/** (paths relative to app/), the part a host can check;
  *   build = app/islands/**, package.json, pnpm-lock.yaml, vite.config.ts and tsconfig.json (paths relative to the
  *           repo root), the part only a checkout can check.
- * The algorithm is StyleFingerprint's: sorted relative paths, sha256 over lines "<sha256 of file>  <path>\n",
+ * The algorithm is FileFingerprint's: sorted relative paths, sha256 over lines "<sha256 of file>  <path>\n",
  * dotfiles ignored.
  */
 final class IslandFingerprint
@@ -27,7 +27,7 @@ final class IslandFingerprint
         if (!is_dir($p->islands())) {
             return null;
         }
-        return self::hash(self::collect($p->islands(), 'islands'));
+        return FileFingerprint::hash(FileFingerprint::collect($p->islands(), 'islands', 'An island path'));
     }
 
     /** The fingerprint of everything the bundle is built from, or null without $repoRoot/app/islands. */
@@ -37,13 +37,13 @@ final class IslandFingerprint
         if (!is_dir($repoRoot . '/app/islands')) {
             return null;
         }
-        $files = self::collect($repoRoot . '/app/islands', 'app/islands');
+        $files = FileFingerprint::collect($repoRoot . '/app/islands', 'app/islands', 'An island path');
         foreach (self::BUILD_FILES as $name) {
             if (is_file($repoRoot . '/' . $name)) {
                 $files[$name] = $repoRoot . '/' . $name;
             }
         }
-        return self::hash($files);
+        return FileFingerprint::hash($files);
     }
 
     /** The banner hashes when islands.js and islands.css both exist and carry the same banner, else null. */
@@ -80,44 +80,5 @@ final class IslandFingerprint
         $line = fgets($h, 200);
         fclose($h);
         return $line !== false && preg_match(self::BANNER_PATTERN, $line, $m) === 1 ? ['src' => $m[1], 'build' => $m[2]] : null;
-    }
-
-    /** @return array<string, string> relative path (with $prefix) => absolute path, dotfiles skipped */
-    private static function collect(string $root, string $prefix): array
-    {
-        $files = [];
-        $it = new \RecursiveIteratorIterator(
-            new \RecursiveCallbackFilterIterator(
-                new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
-                static fn (\SplFileInfo $f): bool => !str_starts_with($f->getFilename(), '.'),
-            ),
-        );
-        foreach ($it as $f) {
-            /** @var \SplFileInfo $f */
-            if (!$f->isFile()) {
-                continue;
-            }
-            $rel = $prefix . '/' . substr($f->getPathname(), strlen($root) + 1);
-            if (str_contains($rel, '\\') || str_contains($rel, "\n")) {
-                throw new \RuntimeException('An island path may not contain a backslash or a newline: ' . json_encode($rel));
-            }
-            $files[$rel] = $f->getPathname();
-        }
-        return $files;
-    }
-
-    /** @param array<string, string> $files */
-    private static function hash(array $files): string
-    {
-        ksort($files, SORT_STRING);
-        $ctx = hash_init('sha256');
-        foreach ($files as $rel => $abs) {
-            $hash = @hash_file('sha256', $abs);
-            if ($hash === false) {
-                throw new \RuntimeException("Cannot read $abs");
-            }
-            hash_update($ctx, $hash . '  ' . $rel . "\n");
-        }
-        return hash_final($ctx);
     }
 }

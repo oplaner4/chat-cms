@@ -8,8 +8,9 @@ use ChatCms\Paths;
 
 /**
  * Fingerprint of everything the built stylesheet depends on: styles/**, templates/** and islands/** (the class
- * names in island sources count; dotfiles and the build outputs templates/site.css, islands.js and islands.css ignored). scripts/css writes it as the first line of templates/site.css;
- * the same algorithm is implemented in the css shell script.
+ * names in island sources count; dotfiles and the build outputs templates/site.css, islands.js and islands.css
+ * ignored). scripts/css writes it as the first line of templates/site.css; the same algorithm is implemented in the
+ * css shell script (see FileFingerprint).
  */
 final class StyleFingerprint
 {
@@ -24,41 +25,13 @@ final class StyleFingerprint
             return null;
         }
         $files = [];
-        foreach (['styles' => $p->styles(), 'templates' => $p->templates(), 'islands' => $p->islands()] as $name => $root) {
-            if (!is_dir($root)) {
-                continue;
-            }
-            $it = new \RecursiveIteratorIterator(
-                new \RecursiveCallbackFilterIterator(
-                    new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
-                    static fn (\SplFileInfo $f): bool => !str_starts_with($f->getFilename(), '.'),
-                ),
-            );
-            foreach ($it as $f) {
-                /** @var \SplFileInfo $f */
-                if (!$f->isFile()) {
-                    continue;
-                }
-                $rel = $name . '/' . substr($f->getPathname(), strlen($root) + 1);
-                if (in_array($rel, self::BUILD_OUTPUTS, true)) {
-                    continue;
-                }
-                if (str_contains($rel, '\\') || str_contains($rel, "\n")) {
-                    throw new \RuntimeException('A style or template path may not contain a backslash or a newline: ' . json_encode($rel));
-                }
-                $files[$rel] = $f->getPathname();
+        $roots = ['styles' => $p->styles(), 'templates' => $p->templates(), 'islands' => $p->islands()];
+        foreach ($roots as $name => $root) {
+            if (is_dir($root)) {
+                $files += FileFingerprint::collect($root, $name, 'A style or template path', self::BUILD_OUTPUTS);
             }
         }
-        ksort($files, SORT_STRING);
-        $ctx = hash_init('sha256');
-        foreach ($files as $rel => $abs) {
-            $hash = @hash_file('sha256', $abs);
-            if ($hash === false) {
-                throw new \RuntimeException("Cannot read $abs");
-            }
-            hash_update($ctx, $hash . '  ' . $rel . "\n");
-        }
-        return hash_final($ctx);
+        return FileFingerprint::hash($files);
     }
 
     /** The hash in the banner on the first line of templates/site.css, or null without the file or the banner. */
