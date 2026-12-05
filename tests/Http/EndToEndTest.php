@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Http;
 
 use ChatCms\Render\FixedRoutes;
+use ChatCms\Tests\Support\HttpClient;
 use ChatCms\Tests\Support\ImageFixtures;
 use PHPUnit\Framework\TestCase;
 
@@ -266,52 +267,14 @@ final class EndToEndTest extends TestCase
     }
 
     /**
-     * Redirects are not followed. 'headers' keeps the last value of each header; Set-Cookie lines go to 'cookies'
-     * (name => [value, expired]).
+     * HttpClient::request() on Apache, $path under its base URL.
+     *
      * @param array<string, string> $headers
      * @return array{status:int, headers:array<string,string>, cookies:array<string,array{0:string,1:bool}>, body:string}
      */
     private function request(string $method, string $path, ?string $body = null, array $headers = []): array
     {
-        $lines = [];
-        foreach ($headers as $k => $v) {
-            $lines[] = "$k: $v";
-        }
-        $context = stream_context_create(['http' => [
-            'method' => $method,
-            'header' => implode("\r\n", $lines),
-            'content' => $body ?? '',
-            'ignore_errors' => true,
-            'follow_location' => 0,
-            'timeout' => 20,
-        ]]);
-        $stream = @fopen($this->base . $path, 'r', false, $context);
-        self::assertNotFalse($stream, "no response for $method $path");
-        $responseHeaders = stream_get_meta_data($stream)['wrapper_data'];
-        $text = stream_get_contents($stream);
-        fclose($stream);
-        self::assertNotFalse($text, "no response for $method $path");
-        $out = ['status' => 0, 'headers' => [], 'cookies' => [], 'body' => $text];
-        foreach ($responseHeaders as $i => $line) {
-            if ($i === 0) {
-                $out['status'] = (int) explode(' ', $line)[1];
-            } elseif (str_contains($line, ':')) {
-                [$k, $v] = explode(':', $line, 2);
-                $out['headers'][strtolower($k)] = trim($v);
-                if (strtolower($k) === 'set-cookie') {
-                    $parts = array_map('trim', explode(';', trim($v)));
-                    [$name, $value] = explode('=', (string) array_shift($parts), 2);
-                    $expired = false;
-                    foreach ($parts as $p) {
-                        if (stripos($p, 'Max-Age=') === 0 && (int) substr($p, 8) <= 0) {
-                            $expired = true;
-                        }
-                    }
-                    $out['cookies'][$name] = [$value, $expired];
-                }
-            }
-        }
-        return $out;
+        return HttpClient::request($this->base . $path, $method, $body, $headers);
     }
 
     private static function csrf(string $html): string

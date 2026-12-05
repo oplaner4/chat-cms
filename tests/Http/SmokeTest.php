@@ -9,6 +9,7 @@ use ChatCms\Auth\AuthStore;
 use ChatCms\Config;
 use ChatCms\Media\UploadTickets;
 use ChatCms\SystemClock;
+use ChatCms\Tests\Support\HttpClient;
 use ChatCms\Tests\Support\ImageFixtures;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
@@ -104,45 +105,14 @@ final class SmokeTest extends TestCase
     }
 
     /**
-     * Redirects are not followed. Set-Cookie lines are collected in 'cookies' (name => value).
-     * @param array<string,string> $headers
-     * @return array{status:int, headers:array<string,string>, cookies:array<string,string>, body:string}
+     * HttpClient::request() on PHP's built-in server, $path under its base URL.
+     *
+     * @param array<string, string> $headers
+     * @return array{status:int, headers:array<string,string>, cookies:array<string,array{0:string,1:bool}>, body:string}
      */
     private function request(string $method, string $path, ?string $body = null, array $headers = []): array
     {
-        $headers += ['Host' => 'localhost:' . $this->port];
-        $lines = [];
-        foreach ($headers as $k => $v) {
-            $lines[] = "$k: $v";
-        }
-        $context = stream_context_create(['http' => [
-            'method' => $method,
-            'header' => implode("\r\n", $lines),
-            'content' => $body ?? '',
-            'ignore_errors' => true,
-            'follow_location' => 0,
-            'timeout' => 10,
-        ]]);
-        $stream = @fopen("http://127.0.0.1:{$this->port}$path", 'r', false, $context);
-        self::assertNotFalse($stream, "no response for $method $path");
-        $responseHeaders = stream_get_meta_data($stream)['wrapper_data'];
-        $text = stream_get_contents($stream);
-        fclose($stream);
-        self::assertNotFalse($text, "no response for $method $path");
-        $out = ['status' => 0, 'headers' => [], 'cookies' => [], 'body' => $text];
-        foreach ($responseHeaders as $i => $line) {
-            if ($i === 0) {
-                $out['status'] = (int) explode(' ', $line)[1];
-            } elseif (str_contains($line, ':')) {
-                [$k, $v] = explode(':', $line, 2);
-                $out['headers'][strtolower($k)] = trim($v);
-                if (strtolower($k) === 'set-cookie') {
-                    [$name, $value] = explode('=', explode(';', trim($v), 2)[0], 2);
-                    $out['cookies'][$name] = $value;
-                }
-            }
-        }
-        return $out;
+        return HttpClient::request("http://127.0.0.1:{$this->port}$path", $method, $body, $headers + ['Host' => 'localhost:' . $this->port], 10);
     }
 
     /** @param array<string,string> $cookies */
@@ -269,7 +239,7 @@ final class SmokeTest extends TestCase
         $base = 'http://localhost:' . $this->port;
         $r = $this->request('GET', '/signin?return=' . rawurlencode($return));
         self::assertSame(302, $r['status'], $r['body']);
-        $jar = ['chatcms_flow' => $r['cookies']['chatcms_flow'] ?? ''];
+        $jar = ['chatcms_flow' => $r['cookies']['chatcms_flow'][0] ?? ''];
         $location = $r['headers']['location'] ?? '';
         self::assertStringStartsWith($base . '/signin/dev?state=', $location);
         $state = substr($location, strlen($base . '/signin/dev?state='));
@@ -286,8 +256,8 @@ final class SmokeTest extends TestCase
         $r = $this->request('GET', substr($callback, strlen($base)), null, ['Cookie' => self::cookieHeader($jar)]);
         self::assertSame(302, $r['status'], $r['body']);
         self::assertSame($return, $r['headers']['location'] ?? null);
-        self::assertNotEmpty($r['cookies']['chatcms_session'] ?? '');
-        return ['chatcms_session' => $r['cookies']['chatcms_session']];
+        self::assertNotEmpty($r['cookies']['chatcms_session'][0] ?? '');
+        return ['chatcms_session' => $r['cookies']['chatcms_session'][0]];
     }
 
     public function test_export_download_over_real_http(): void

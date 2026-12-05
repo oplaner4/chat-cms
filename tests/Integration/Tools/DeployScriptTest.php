@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Tools;
 
 use ChatCms\Fs;
+use ChatCms\Tests\Support\Process;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -335,14 +336,7 @@ final class DeployScriptTest extends TestCase
             [realpath(self::REPO . '/scripts/deploy') ?: self::REPO . '/scripts/deploy'],
             $args,
         );
-        $p = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->root, $vars);
-        self::assertIsResource($p);
-        fclose($pipes[0]);
-        $out = (string) stream_get_contents($pipes[1]);
-        $err = (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        return [proc_close($p), $out, $err];
+        return Process::run($cmd, $this->root, $vars);
     }
 
     /** @return array<string, string> every file under HOME (symlinks not followed) => its hash */

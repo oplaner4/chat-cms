@@ -9,6 +9,7 @@ use ChatCms\Auth\TokenFamilies;
 use ChatCms\Paths;
 use ChatCms\Store\AuditLog;
 use ChatCms\Tests\Support\FixedClock;
+use ChatCms\Tests\Support\Process;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
 
@@ -269,18 +270,6 @@ final class CliTest extends TestCase
         if ($this->debug) {
             $env['CHATCMS_DEBUG'] = '1';
         }
-        $proc = proc_open(
-            [PHP_BINARY, $this->site->paths->app . '/bin/cms', ...$args],
-            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            sys_get_temp_dir(),   // any cwd works
-            $env,
-        );
-        self::assertIsResource($proc);
-        $out = (string) stream_get_contents($pipes[1]);
-        $err = (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        return [proc_close($proc), $out, $err];
+        return Process::run([PHP_BINARY, $this->site->paths->app . '/bin/cms', ...$args], sys_get_temp_dir(), $env);   // any cwd works
     }
 }
