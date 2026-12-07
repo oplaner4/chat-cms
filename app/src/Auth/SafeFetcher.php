@@ -43,7 +43,7 @@ final class SafeFetcher
      */
     public function __construct(?\Closure $resolver = null, ?\Closure $transport = null)
     {
-        $this->resolver = $resolver ?? self::dnsResolve(...);
+        $this->resolver = $resolver ?? static fn (string $host): array => self::dnsResolve($host);
         $this->transport = $transport ?? self::curlTransport(...);
     }
 
@@ -312,9 +312,20 @@ final class SafeFetcher
         return str_starts_with($result, '/') ? $result : '/' . $result;
     }
 
-    /** @return list<string> */
-    private static function dnsResolve(string $host): array
+    /**
+     * DNS A + AAAA records. Hardened hosts may disable dns_get_record (PHP 8 then throws Error, which @ does not
+     * silence): gethostbynamel takes over, IPv4 only. With neither, nothing resolves.
+     *
+     * @param ?\Closure(string): bool $exists function_exists; a seam for tests
+     * @return list<string>
+     */
+    public static function dnsResolve(string $host, ?\Closure $exists = null): array
     {
+        $exists ??= static fn (string $f): bool => function_exists($f);
+        if (!$exists('dns_get_record')) {
+            $v4 = $exists('gethostbynamel') ? @gethostbynamel($host) : false;
+            return is_array($v4) ? array_values($v4) : [];
+        }
         $records = @dns_get_record($host, DNS_A | DNS_AAAA);
         if (!is_array($records)) {
             return [];

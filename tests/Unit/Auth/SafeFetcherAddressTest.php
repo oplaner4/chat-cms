@@ -41,4 +41,12 @@ final class SafeFetcherAddressTest extends TestCase
             ['fe80::1%eth0', false], ['127.000.000.001', false],
         ];
     }
+
+    /** Hardened hosts may disable dns_get_record: gethostbynamel (IPv4, reads /etc/hosts) takes over. */
+    public function test_resolves_without_dns_get_record(): void
+    {
+        $onlyHostByName = static fn (string $f): bool => $f === 'gethostbynamel';
+        self::assertContains('127.0.0.1', SafeFetcher::dnsResolve('localhost', $onlyHostByName));
+        self::assertSame([], SafeFetcher::dnsResolve('localhost', static fn (string $f): bool => false));
+    }
 }
