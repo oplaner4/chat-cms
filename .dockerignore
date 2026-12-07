@@ -1,0 +1,7 @@
+# The images copy only these files; everything else (data/, app/config.php, node_modules/, app/vendor/, dist/) stays
+# out of the build context. The repository reaches the containers through the volumes in compose.yaml instead.
+# Add a file here when a Dockerfile starts to COPY it.
+*
+!app/styles/tailwind.lock
+!package.json
+!docker/fpm-httpd.conf
