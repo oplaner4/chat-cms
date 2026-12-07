@@ -283,7 +283,7 @@ final class ClientRegistry
         if (!is_array($doc) || array_is_list($doc)) {
             return null;
         }
-        if (array_key_exists('token_endpoint_auth_method', $doc) && $doc['token_endpoint_auth_method'] !== 'none') {
+        if (!self::canBePublic($doc)) {
             return null;
         }
         $record = self::recordFrom($doc, $url, 'cimd', self::MAX_CIMD_REDIRECTS);
@@ -296,6 +296,22 @@ final class ClientRegistry
             'redirect_uris' => $record->redirectUris,
         ], self::cacheTtl($result->headers['cache-control'] ?? ''));
         return $record;
+    }
+
+    /**
+     * Whether the client can use the token endpoint without a secret, the only way this server offers
+     * (token_endpoint_auth_methods_supported: ["none"]): its preferred method is absent or 'none', or it
+     * prefers another but lists 'none' among the methods it supports (ChatGPT prefers private_key_jwt).
+     *
+     * @param array<mixed> $doc
+     */
+    private static function canBePublic(array $doc): bool
+    {
+        if (!array_key_exists('token_endpoint_auth_method', $doc) || $doc['token_endpoint_auth_method'] === 'none') {
+            return true;
+        }
+        $supported = $doc['token_endpoint_auth_methods_supported'] ?? null;
+        return is_array($supported) && array_is_list($supported) && in_array('none', $supported, true);
     }
 
     private static function isJsonMediaType(string $contentType): bool

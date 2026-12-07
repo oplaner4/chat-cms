@@ -211,6 +211,22 @@ final class ClientRegistryTest extends TestCase
         self::assertSame(2, $calls);
     }
 
+    /** A client that prefers a signed key but also supports 'none' (ChatGPT's document) is accepted as a public client. */
+    public function test_cimd_accepts_a_preferred_secret_method_when_none_is_supported(): void
+    {
+        $r = $this->registry(static fn (string $url): FetchResult => new FetchResult(200, ['content-type' => 'application/json'], self::doc([
+            'token_endpoint_auth_method' => 'private_key_jwt',
+            'token_endpoint_auth_methods_supported' => ['none', 'private_key_jwt'],
+            'grant_types' => ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
+            'token_endpoint_auth_signing_alg' => 'RS256',
+            'jwks_uri' => 'https://client.example.com/oauth/jwks.json',
+        ])));
+        $rec = $r->find(self::CIMD);
+        self::assertNotNull($rec);
+        self::assertSame('cimd', $rec->kind);
+        self::assertSame(['https://client.example.com/cb', 'http://127.0.0.1/cb'], $rec->redirectUris);
+    }
+
     public function test_cimd_cache_lifetime_defaults_and_bounds(): void
     {
         foreach ([[null, 3600], ['max-age=999999', 86400], ['max-age=5', 60], ['no-cache', 3600]] as [$cc, $ttl]) {
@@ -245,6 +261,9 @@ final class ClientRegistryTest extends TestCase
             'missing client_name' => static fn (): FetchResult => new FetchResult(200, $json, (string) json_encode(['client_id' => self::CIMD, 'redirect_uris' => ['https://a.example/cb']])),
             'long client_name' => static fn (): FetchResult => new FetchResult(200, $json, self::doc(['client_name' => str_repeat('x', 101)])),
             'secret auth method' => static fn (): FetchResult => new FetchResult(200, $json, self::doc(['token_endpoint_auth_method' => 'private_key_jwt'])),
+            'secret auth methods only' => static fn (): FetchResult => new FetchResult(200, $json, self::doc(['token_endpoint_auth_method' => 'private_key_jwt', 'token_endpoint_auth_methods_supported' => ['private_key_jwt', 'client_secret_post']])),
+            'auth methods not a list' => static fn (): FetchResult => new FetchResult(200, $json, self::doc(['token_endpoint_auth_method' => 'private_key_jwt', 'token_endpoint_auth_methods_supported' => 'none'])),
+            'auth methods object' => static fn (): FetchResult => new FetchResult(200, $json, self::doc(['token_endpoint_auth_method' => 'private_key_jwt', 'token_endpoint_auth_methods_supported' => ['a' => 'none']])),
             'not json' => static fn (): FetchResult => new FetchResult(200, $json, '<html>hello</html>'),
             'json array' => static fn (): FetchResult => new FetchResult(200, $json, '[1,2]'),
             'wrong content type' => static fn (): FetchResult => new FetchResult(200, ['content-type' => 'text/html'], self::doc()),
