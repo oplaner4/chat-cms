@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 
 final class LocalChecksTest extends TestCase
 {
-    private const IDS = ['php_version', 'ext_required', 'ext_zip', 'ext_exif', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
+    private const IDS = ['php_version', 'ext_required', 'disabled_functions', 'ext_zip', 'ext_exif', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
         'pointer', 'keys', 'allow_setup', 'signin', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built', 'islands_built'];
 
     private TempSite $site;
@@ -96,6 +96,33 @@ final class LocalChecksTest extends TestCase
         $by = self::byId($this->checks(ext: static fn (string $n): bool => $n !== 'gd' && $n !== 'curl'));
         self::assertSame('fail', $by['ext_required']->status);
         self::assertStringContainsString('gd, curl', $by['ext_required']->message);
+    }
+
+    public function test_disabled_functions(): void
+    {
+        $disabled = static fn (string $list): \Closure => static fn (string $n): string => match ($n) {
+            'memory_limit' => '512M',
+            'disable_functions' => $list,
+            default => '',
+        };
+        $by = self::byId($this->checks(ini: $disabled('exec, shell_exec,system,passthru,proc_open,popen,link,symlink,curl_multi_exec')));
+        self::assertSame('ok', $by['disabled_functions']->status, $by['disabled_functions']->message);
+
+        $by = self::byId($this->checks(ini: $disabled('exec,CHMOD, flock')));
+        self::assertSame('fail', $by['disabled_functions']->status);
+        self::assertStringContainsString('flock, chmod', $by['disabled_functions']->message);
+
+        $by = self::byId($this->checks(ini: $disabled('dns_get_record,gethostbynamel')));
+        self::assertSame('fail', $by['disabled_functions']->status);
+        self::assertStringContainsString('dns_get_record', $by['disabled_functions']->message);
+
+        $by = self::byId($this->checks(ini: $disabled('dns_get_record')));
+        self::assertSame('warn', $by['disabled_functions']->status);
+        self::assertStringContainsString('IPv4', $by['disabled_functions']->message);
+
+        $by = self::byId($this->checks(ini: $disabled('ini_set')));
+        self::assertSame('warn', $by['disabled_functions']->status);
+        self::assertStringContainsString('ini_set', $by['disabled_functions']->message);
     }
 
     public function test_dev_auth_on_public_base_url_fails(): void

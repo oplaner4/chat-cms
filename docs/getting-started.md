@@ -17,6 +17,10 @@ them.
 - **PHP 8.3** or newer with the extensions `json`, `mbstring`, `openssl`, `curl`, `gd` and `fileinfo`.
 - **Optional extensions:** `zip` for backups (`export_site`; without it, copy `data/` and `public_html/media/` by
   FTP), `exif` to turn photos the right way up. `site_health` reports what is missing.
+- **These PHP functions allowed** (not listed in the host's `disable_functions`): `flock`, `getenv`, `chmod`, `umask`,
+  `tempnam`, `curl_exec`, and `dns_get_record` or at least `gethostbynamel`. The ones hosts usually disable (`exec`,
+  `shell_exec`, `proc_open`, `link`, `symlink` and the like) are not needed. `site_health` and `cms check` report a
+  disabled one.
 - **Apache or LiteSpeed that reads `.htaccess` files**, with `mod_rewrite` and `mod_headers`. PHP can run as mod_php
   or as PHP-FPM.
 - **`memory_limit = 256M`** or more is recommended. With 128M, photos above about 7 megapixels are refused. See
