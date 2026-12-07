@@ -50,7 +50,20 @@ or the `web` container. Its end-to-end test signs in with the dev provider, on t
 ## Continuous integration
 
 Every push to `main` and every pull request runs `.github/workflows/ci.yml`: lint and the test suite on PHP 8.3 (the
-oldest supported) and 8.6 (the newest release), and `scripts/test-http` in Docker.
+oldest supported) and 8.6 (the newest release), `scripts/test-http` in Docker, and on a pull request the commit
+message check (see Commit messages).
+
+## Pull requests
+
+`main` takes changes only through a pull request whose checks pass; it is merged by rebase (or squash), so history
+stays linear and every commit lands on `main` as written. Keep each commit one change that builds and passes the tests
+on its own. A maintainer approves the CI run of a pull request from a fork once (GitHub asks before it runs code from
+outside collaborators). To update an out-of-date branch, use **Update branch** on the pull request or rebase it.
+
+Security problems go through a private report, not a pull request or an issue: see [SECURITY.md](SECURITY.md).
+
+Actions in the workflows are pinned to a commit SHA, with the version in a comment; Dependabot
+(`.github/dependabot.yml`) updates them, and the Composer, pnpm and Docker dependencies, once a week.
 
 ## Releasing
 
@@ -62,7 +75,8 @@ becomes a pre-release.
 
 Commit messages follow Conventional Commits; see `.agents/skills/commit-messages/SKILL.md` (linked from `.claude/skills`).
 
-A `commit-msg` hook checks them. Install it once per clone, with Docker:
+CI checks every commit of a pull request too, and names the one that fails, so the hook is optional: it only tells
+you earlier. Install it once per clone, with Docker:
 `docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`. With local PHP instead, first create
 the git-ignored `captainhook.config.json` with `{"run": {"mode": "shell"}}` (it overrides the Docker run mode of
 `captainhook.json` on your machine), then run `app/vendor/bin/captainhook install -f --only-enabled`.
