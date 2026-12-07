@@ -234,7 +234,11 @@ final class LocalChecks
             $bad[] = 'data/auth/keys/ (needs 0700)';
         }
         foreach (scandir($dir) ?: [] as $f) {
-            if ($f !== '.' && $f !== '..' && is_file("$dir/$f") && (fileperms("$dir/$f") & 0077) !== 0) {
+            // public.pem is public (Keys writes it 0644); the folder's 0700 keeps outsiders away from it anyway.
+            if ($f === '.' || $f === '..' || $f === 'public.pem') {
+                continue;
+            }
+            if (is_file("$dir/$f") && (fileperms("$dir/$f") & 0077) !== 0) {
                 $bad[] = "data/auth/keys/$f (needs 0600)";
             }
         }
