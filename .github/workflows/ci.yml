@@ -18,8 +18,40 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Whether the change touches anything but Markdown (*.md): a change to the docs alone skips lint and the tests.
+  # No test reads the Markdown files; the release workflow still lints and tests every tag.
+  changes:
+    name: Changes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Without a base to compare (an unknown or missing commit), everything runs.
+      - name: Look for changes outside Markdown
+        id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null && ! git diff --name-only "$BASE...$HEAD" | grep -qv '\.md$'; then
+            echo "::notice::Only Markdown changed: lint and the tests are skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The steps are skipped, not the job: a skipped matrix job reports as "PHP ${{ matrix.php }}" rather than "PHP 8.3"
+  # and "PHP 8.6", so the checks that main requires would never arrive. If the changes job fails, everything runs.
   test:
     name: PHP ${{ matrix.php }}
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
@@ -27,9 +59,11 @@ jobs:
       matrix:
         php: ['8.3', '8.6']
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.code != 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      - if: needs.changes.outputs.code != 'false'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php }}
           extensions: json, mbstring, openssl, curl, gd, fileinfo, exif, zip
@@ -39,15 +73,19 @@ jobs:
       # Fails the job if this PHP lacks something: otherwise scripts/test would fall back to the PHP 8.3 dev image
       # and the PHP ${{ matrix.php }} job would quietly test 8.3.
       - name: Check that this PHP can run the tests
+        if: needs.changes.outputs.code != 'false'
         run: php tools/dev-php-check.php
 
       - name: Install dependencies
+        if: needs.changes.outputs.code != 'false'
         run: composer install --no-interaction --no-progress
 
       - name: Lint
+        if: needs.changes.outputs.code != 'false'
         run: scripts/lint
 
       - name: Tests
+        if: needs.changes.outputs.code != 'false'
         run: scripts/test
 
   # Every commit of a pull request is a Conventional Commit (conventional-commits.json), so a contributor without the
@@ -96,6 +134,8 @@ jobs:
 
   test-http:
     name: HTTP tests (mod_php and PHP-FPM)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
