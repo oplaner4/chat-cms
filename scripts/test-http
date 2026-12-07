@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verifies the shipped .htaccess set on real Apache: one disposable copy of the site behind mod_php and behind
-# PHP-FPM (compose project "chatcms-http", compose.http.yaml), HtaccessTest run once per host and per live
+# PHP-FPM (compose project "chatcms-http", docker/compose.http.yaml), HtaccessTest run once per host and per live
 # pointer (the releases/current symlink, then the releases/.htaccess fallback); then EndToEndTest once per host
 # with the dev sign-in provider switched on in that throw-away config only. Extra arguments go to phpunit.
 # Never touches the developer's own site: not the `web` service, not data/, not app/config.php.
@@ -18,7 +18,7 @@ export CHATCMS_HTTP_PORT_FPM="${CHATCMS_HTTP_PORT_FPM:-18081}"
 CHATCMS_HTTP_TMP="$(mktemp -d "${TMPDIR:-/tmp}/chatcms-http.XXXXXX")"
 export CHATCMS_HTTP_TMP
 
-dc() { docker compose -p chatcms-http -f compose.http.yaml "$@"; }
+dc() { docker compose -p chatcms-http -f docker/compose.http.yaml "$@"; }
 
 cleanup() {
     status=$?
@@ -90,8 +90,8 @@ fi
 run_suite "releases/.htaccess rewrite"
 
 # The whole chat flow (OAuth with the dev provider, MCP, upload, publish, revoke) on each host. The dev provider is
-# switched on here only: these disposable hosts run with CHATCMS_DEV_AUTH=1 (compose.http.yaml). The config files
-# are rewritten in place (same inode), so the read-only bind mounts see the change.
+# switched on here only: these disposable hosts run with CHATCMS_DEV_AUTH=1 (docker/compose.http.yaml). The config
+# files are rewritten in place (same inode), so the read-only bind mounts see the change.
 for host in php fpm; do
     port_var="CHATCMS_HTTP_PORT_${host^^}"
     printf "<?php\nreturn ['base_url' => 'http://localhost:%s', 'allow_setup' => false, 'signin' => ['provider' => 'dev'], 'users' => [['provider' => 'github', 'id' => 1, 'name' => 'tester', 'role' => 'publisher']]];\n" \

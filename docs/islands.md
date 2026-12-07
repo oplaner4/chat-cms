@@ -39,6 +39,6 @@ take the `island()` / `end_island()` lines out of `blocks/gallery.html.twig` (th
 grid). Without those files no page links a script, `cms check` reports the islands as "not used", and nothing needs
 Node. Then run `scripts/css`: the stylesheet's fingerprint covers `app/islands/`, so `app/templates/site.css` is
 stale until rebuilt, and `cms check` and `scripts/release` refuse it. No test changes are needed. The Node tooling
-in the project
-root (`package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `vite.config.ts`, `Dockerfile.node` and the `node` service
-in `compose.yaml`) can go too; keep `@source "../islands"` in the stylesheet source, Tailwind accepts a missing folder.
+(`package.json`, `pnpm-lock.yaml`, `tsconfig.json` and `vite.config.ts` in the project root, `docker/node.Dockerfile`
+and the `node` service in `compose.yaml`) can go too; keep `@source "../islands"` in the stylesheet
+source, Tailwind accepts a missing folder.
