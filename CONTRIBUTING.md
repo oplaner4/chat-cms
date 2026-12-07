@@ -54,7 +54,8 @@ or the `web` container. Its end-to-end test signs in with the dev provider, on t
 
 Every push to `main` and every pull request runs `.github/workflows/ci.yml`: lint and the test suite on PHP 8.3 (the
 oldest supported) and 8.6 (the newest release), `scripts/test-http` in Docker, and on a pull request the commit
-message check (see Commit messages).
+message check (see Commit messages). A change to Markdown files alone (`*.md`) skips lint and the tests; their checks
+still report, so such a pull request can merge.
 
 ## Pull requests
 
