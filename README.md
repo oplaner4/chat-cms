@@ -1,6 +1,6 @@
 # chat-cms
 
-[![M8ven Score](https://m8ven.ai/badge/mcp/oplaner4/chat-cms)](https://m8ven.ai/mcp/oplaner4/chat-cms?s=readme)
+[![M8ven Score](https://m8ven.ai/badge/mcp/oplaner4-chat-cms-n4f7f8?v=00c4949adaf730b6196df0302939f728)](https://m8ven.ai/mcp/oplaner4-chat-cms-n4f7f8?s=readme)
 
 A small website whose content is managed only from an AI chat. You connect an AI agent to your site over MCP and ask
 it to write pages, add images, preview and publish. Any MCP client that supports remote servers with OAuth sign-in
