@@ -19,6 +19,8 @@ rollback is just as quick.
   [Configuration](docs/configuration.md), [Operating](docs/operating.md), [Images and files](docs/media.md) and
   [Reference](docs/reference.md). The release zip contains the same guide in `docs/`.
 - **I want to work on chat-cms:** [CONTRIBUTING.md](https://github.com/oplaner4/chat-cms/blob/main/CONTRIBUTING.md).
+- **I found a security problem:** report it privately, see
+  [SECURITY.md](https://github.com/oplaner4/chat-cms/blob/main/SECURITY.md).
 
 ## Requirements
 
