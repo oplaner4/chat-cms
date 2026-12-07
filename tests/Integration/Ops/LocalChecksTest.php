@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Ops;
 
 use ChatCms\App;
+use ChatCms\Auth\Keys;
 use ChatCms\Config;
 use ChatCms\Ops\Health\CheckResult;
 use ChatCms\Ops\Health\LocalChecks;
@@ -124,6 +125,19 @@ final class LocalChecksTest extends TestCase
         chmod("$dir/private.pem", 0600);
         chmod($dir, 0755);
         self::assertSame('fail', self::byId($this->checks())['keys']->status);
+    }
+
+    /** Keys writes public.pem as 0644 on purpose: it is public, and the folder (0700) already keeps it private. */
+    public function test_keys_as_generated_pass(): void
+    {
+        (new Keys($this->site->paths))->publicKeyPath();
+        $r = self::byId($this->checks())['keys'];
+        self::assertSame('ok', $r->status, $r->message);
+        chmod($this->site->paths->data . '/auth/keys/encryption.key', 0640);
+        $r = self::byId($this->checks())['keys'];
+        self::assertSame('fail', $r->status);
+        self::assertStringContainsString('encryption.key', $r->message);
+        self::assertStringNotContainsString('public.pem', $r->message);
     }
 
     public function test_allow_setup_after_install_warns(): void
