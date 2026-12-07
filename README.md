@@ -13,11 +13,15 @@ rollback is just as quick.
 
 ## Where to start
 
-- **I want to try it, or run it with the stock look:** the release zip, with all content through the chat.
-  [Getting started](docs/getting-started.md) covers it.
-- **I want my own look and structure:** a fork, see [Customizing](docs/customizing.md). Then
-  [Configuration](docs/configuration.md), [Operating](docs/operating.md), [Images and files](docs/media.md) and
-  [Reference](docs/reference.md). The release zip contains the same guide in `docs/`.
+Everyone starts with [Getting started](docs/getting-started.md): the requirements and the two ways to get a site.
+
+- **Release zip:** to try it, or run it with the stock look. All content comes through the chat.
+- **Fork:** for your own look and structure, see the [Fork path](docs/getting-started.md#fork-path), then
+  [Customizing](docs/customizing.md).
+
+Then [Configuration](docs/configuration.md), [Operating](docs/operating.md), [Images and files](docs/media.md) and
+[Reference](docs/reference.md). The release zip contains the same guide in `docs/`.
+
 - **I want to work on chat-cms:** [CONTRIBUTING.md](https://github.com/oplaner4/chat-cms/blob/main/CONTRIBUTING.md).
 - **I found a security problem:** report it privately, see
   [SECURITY.md](https://github.com/oplaner4/chat-cms/blob/main/SECURITY.md).
