@@ -97,7 +97,7 @@ final class AuthorizeController
         }
         $client = $this->clients->find($clientId);
         if ($client === null) {
-            return $this->errors->badRequest('This application is not known to this site. Go back to it and connect again.', 'authorize: unknown client');
+            return $this->errors->badRequest('This application is not known to this site. Go back to it and connect again.', 'authorize: unknown client ' . $clientId);
         }
         $redirect = Requests::str($q, 'redirect_uri');
         // https: exact string equality; http loopback: any port (RFC 8252 §7.3), all else equal.
