@@ -4,8 +4,14 @@
 #        scripts/js --watch              rebuild on change, without the banner
 #        scripts/js --fingerprint [dir]  print "src=<hash> build=<hash>" (dir = the repository root, default this one)
 #
-# On a machine with Docker this re-runs itself in the node service of compose.yaml (Node and pnpm live only there).
-# Without Docker it uses the host's pnpm, whose version must equal "packageManager" in package.json.
+#        scripts/js --docker [--watch]   always build in the node service of compose.yaml
+#
+# It builds with the local pnpm when its version equals "packageManager" in package.json, and otherwise re-runs
+# itself in the node service of compose.yaml (Node and that pnpm preinstalled); the first line it prints says which,
+# and why. --docker as the first argument, or CHATCMS_DOCKER=1 (or true, yes), forces the container.
+#
+# Internal test overrides (DevScriptsTest), not for users: CHATCMS_PNPM_BIN (default pnpm) and CHATCMS_DOCKER_BIN
+# (default docker).
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -51,47 +57,82 @@ if [ "${1:-}" = "--fingerprint" ]; then
     exit 0
 fi
 
-if [ -z "${CHATCMS_IN_NODE:-}" ] && command -v docker >/dev/null 2>&1; then
-    # compose.yaml runs the node container as this user, so the files it writes stay ours (bash has UID already).
-    : "${UID:=$(id -u)}"
-    GID="$(id -g)"
-    export UID GID
-    cd "$repo"
-    if [ "${1:-}" = "--watch" ]; then
-        exec docker compose run --rm node scripts/js "$@"
-    fi
-    exec docker compose run --rm -T node scripts/js "$@"
-fi
-
 cd "$repo"
 [ -d app/islands ] || { echo "js: app/islands does not exist; there is nothing to build" >&2; exit 1; }
 pinned="$(sed -n 's/^ *"packageManager": *"pnpm@\([^"]*\)".*$/\1/p' package.json)"
 [ -n "$pinned" ] || { echo "js: package.json has no \"packageManager\": \"pnpm@<version>\"" >&2; exit 1; }
+pnpm="${CHATCMS_PNPM_BIN:-pnpm}"
+docker="${CHATCMS_DOCKER_BIN:-docker}"
 
-found="$(pnpm --version 2>/dev/null || true)"
-if [ "$found" != "$pinned" ]; then
-    if [ -n "${CHATCMS_IN_NODE:-}" ] && [ -f /.dockerenv ]; then
+if [ -n "${CHATCMS_IN_NODE:-}" ]; then
+    # Inside the node service: its pnpm must be the pinned one.
+    found="$("$pnpm" --version 2>/dev/null || true)"
+    if [ "$found" != "$pinned" ]; then
         echo "js: the node image has pnpm ${found:-none}, pnpm $pinned is required (packageManager in package.json); rebuild it: docker compose build node" >&2
-    elif [ -n "$found" ]; then
-        echo "js: pnpm $pinned is required by packageManager in package.json, found pnpm $found; install it: npm install -g pnpm@$pinned (or install Docker, and scripts/js uses the node service)" >&2
-    else
-        echo "js: pnpm $pinned is required by packageManager in package.json, and pnpm was not found; install it: npm install -g pnpm@$pinned (or install Docker, and scripts/js uses the node service)" >&2
+        exit 1
     fi
-    exit 1
+else
+    force=
+    if [ "${1:-}" = "--docker" ]; then
+        force=1
+        shift
+    fi
+    case "$(printf '%s' "${CHATCMS_DOCKER:-}" | tr '[:upper:]' '[:lower:]')" in
+        1 | true | yes) force=1 ;;
+    esac
+
+    use_docker=1
+    if [ -z "$force" ]; then
+        if command -v "$pnpm" >/dev/null 2>&1; then
+            found="$("$pnpm" --version 2>/dev/null || true)"
+            if [ "$found" = "$pinned" ]; then
+                echo "js: local pnpm $found" >&2
+                use_docker=
+            else
+                why="local pnpm ${found:-of unknown version}, not $pinned"
+            fi
+        else
+            why="no local pnpm"
+        fi
+        if [ -n "$use_docker" ]; then
+            if ! command -v "$docker" >/dev/null 2>&1; then
+                echo "js: needs pnpm $pinned (packageManager in package.json; install it: npm install -g pnpm@$pinned), or Docker ($why)" >&2
+                exit 2
+            fi
+            echo "js: $why; using Docker" >&2
+        fi
+    else
+        if ! command -v "$docker" >/dev/null 2>&1; then
+            echo "js: Docker was requested but is not installed" >&2
+            exit 2
+        fi
+        echo "js: Docker node container" >&2
+    fi
+
+    if [ -n "$use_docker" ]; then
+        # compose.yaml runs the node container as this user, so the files it writes stay ours (bash has UID already).
+        : "${UID:=$(id -u)}"
+        GID="$(id -g)"
+        export UID GID
+        if [ "${1:-}" = "--watch" ]; then
+            exec "$docker" compose run --rm node scripts/js "$@"
+        fi
+        exec "$docker" compose run --rm -T node scripts/js "$@"
+    fi
 fi
 
-pnpm install --frozen-lockfile ${PNPM_STORE_DIR:+--store-dir "$PNPM_STORE_DIR"}
-pnpm exec tsc
+"$pnpm" install --frozen-lockfile ${PNPM_STORE_DIR:+--store-dir "$PNPM_STORE_DIR"}
+"$pnpm" exec tsc
 
 if [ "${1:-}" = "--watch" ]; then
     echo "js: watch output has no fingerprint; run scripts/js before committing" >&2
-    ISLANDS_OUT_DIR=app/templates exec pnpm exec vite build --watch
+    ISLANDS_OUT_DIR=app/templates exec "$pnpm" exec vite build --watch
 fi
 
 # Vite writes outside app/ (.islands-build/, see vite.config.ts); the final files are moved into place.
 out=.islands-build
 rm -rf "$out"
-pnpm exec vite build
+"$pnpm" exec vite build
 files="$(cd "$out" && find . ! -name . | LC_ALL=C sort | tr '\n' ' ')"
 case "$files" in
     "./islands.js " | "./islands.css ./islands.js ") ;;

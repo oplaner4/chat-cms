@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stands in for pnpm in DevScriptsTest (CHATCMS_PNPM_BIN). Asked for --version it prints $FAKE_PNPM_VERSION (nothing
+# and status 1 when unset); otherwise it logs its arguments to $FAKE_LOG (its name, one argument per line, then --)
+# and exits $FAKE_PNPM_EXIT (default 0).
+if [ "${1:-}" = "--version" ]; then
+    [ -n "${FAKE_PNPM_VERSION:-}" ] || exit 1
+    printf '%s\n' "$FAKE_PNPM_VERSION"
+    exit 0
+fi
+{ echo pnpm; printf '%s\n' "$@"; echo --; } >> "$FAKE_LOG"
+exit "${FAKE_PNPM_EXIT:-0}"
