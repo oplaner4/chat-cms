@@ -22,6 +22,12 @@ final class LocalChecks
 {
     private const array REQUIRED_EXT = ['json', 'fileinfo', 'gd', 'mbstring', 'openssl', 'curl'];
 
+    /**
+     * Functions chat-cms or its libraries call without a fallback, should a host list them in disable_functions
+     * (PHP 8 then throws Error). link, symlink, fsync, curl_multi_exec and opcache_* have fallbacks.
+     */
+    private const array REQUIRED_FUNCTIONS = ['flock', 'getenv', 'chmod', 'umask', 'tempnam', 'curl_exec'];
+
     private \Closure $extLoaded;
     private \Closure $ini;
     private \Closure $env;
@@ -45,6 +51,7 @@ final class LocalChecks
         return [
             $this->phpVersion(),
             $this->extRequired(),
+            $this->disabledFunctions(),
             $this->optionalExt('ext_zip', 'zip', 'Backups (export_site) are disabled; copy data/ and public_html/media/ by FTP instead'),
             $this->optionalExt('ext_exif', 'exif', 'Image orientation from the camera is not applied'),
             $this->gdWebp($limits),
@@ -78,6 +85,32 @@ final class LocalChecks
         return $missing === []
             ? new CheckResult('ext_required', 'ok', 'Required PHP extensions are loaded')
             : new CheckResult('ext_required', 'fail', 'Missing PHP extensions: ' . implode(', ', $missing));
+    }
+
+    private function disabledFunctions(): CheckResult
+    {
+        $raw = strtolower(($this->ini)('disable_functions'));
+        $disabled = array_flip(preg_split('/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+        $off = static fn (string $f): bool => isset($disabled[$f]);
+
+        $missing = array_values(array_filter(self::REQUIRED_FUNCTIONS, $off));
+        if ($off('dns_get_record') && $off('gethostbynamel')) {
+            $missing[] = 'dns_get_record';
+        }
+        if ($missing !== []) {
+            return new CheckResult('disabled_functions', 'fail', 'disable_functions turns off what chat-cms needs: '
+                . implode(', ', $missing) . '. Ask the host to allow them, or pick a PHP setting without them');
+        }
+        $warnings = [];
+        if ($off('dns_get_record')) {
+            $warnings[] = 'dns_get_record is disabled: fetching client metadata and media by URL resolves IPv4 addresses only';
+        }
+        if ($off('ini_set')) {
+            $warnings[] = 'ini_set is disabled: a template with a decimal number in it cannot be compiled';
+        }
+        return $warnings === []
+            ? new CheckResult('disabled_functions', 'ok', 'No PHP function chat-cms needs is disabled')
+            : new CheckResult('disabled_functions', 'warn', implode('; ', $warnings));
     }
 
     private function optionalExt(string $id, string $ext, string $consequence): CheckResult
