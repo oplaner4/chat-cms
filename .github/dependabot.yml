@@ -1,0 +1,41 @@
+# Weekly version updates, one grouped pull request per ecosystem; security updates come as soon as an advisory is
+# out (they are switched on in the repository settings and do not wait for this schedule).
+# Commit messages are Conventional Commits, as the commit-msg hook and the CI check want: build(deps): ... and
+# ci(deps): ...
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      composer: { patterns: ['*'] }
+    commit-message: { prefix: build, include: scope }
+
+  # pnpm (package.json and pnpm-lock.yaml); Node and pnpm only run in the node service of compose.yaml.
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      npm: { patterns: ['*'] }
+    commit-message: { prefix: build, include: scope }
+
+  # The images in docker/*.Dockerfile.
+  - package-ecosystem: docker
+    directories: ['/docker']
+    schedule: { interval: weekly }
+    groups:
+      docker: { patterns: ['*'] }
+    ignore:
+      # The PHP images stay on the oldest supported PHP (8.3, composer.json); CI tests the newest with setup-php.
+      - dependency-name: php
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    commit-message: { prefix: build, include: scope }
+
+  # The workflows and the composite action in .github/actions/. Actions are pinned to a commit SHA with the version
+  # in a comment; Dependabot updates both.
+  - package-ecosystem: github-actions
+    directories: ['/', '/.github/actions/*']
+    schedule: { interval: weekly }
+    groups:
+      github-actions: { patterns: ['*'] }
+    commit-message: { prefix: ci, include: scope }
