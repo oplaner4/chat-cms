@@ -5,8 +5,8 @@
 services:
   web-php:
     build:
-      context: .
-      dockerfile: Dockerfile.web
+      context: ..
+      dockerfile: docker/web.Dockerfile
       args: { UID: "${UID:-1000}", GID: "${GID:-1000}" }
     ports: ["127.0.0.1:${CHATCMS_HTTP_PORT_PHP:-18080}:80"]
     volumes:
@@ -18,8 +18,8 @@ services:
       CHATCMS_DEV_AUTH: "1"   # disposable test host only: EndToEndTest signs in with the dev provider
   web-fpm:
     build:
-      context: .
-      dockerfile: Dockerfile.fpm
+      context: ..
+      dockerfile: docker/fpm.Dockerfile
       args: { UID: "${UID:-1000}", GID: "${GID:-1000}" }
     ports: ["127.0.0.1:${CHATCMS_HTTP_PORT_FPM:-18081}:80"]
     volumes:
@@ -29,12 +29,12 @@ services:
       CHATCMS_DEV_AUTH: "1"   # disposable test host only: EndToEndTest signs in with the dev provider
   runner:
     build:
-      context: .
-      dockerfile: Dockerfile.dev
+      context: ..
+      dockerfile: docker/dev.Dockerfile
     network_mode: host
     user: "${UID:-1000}:${GID:-1000}"
     volumes:
-      - .:/repo
+      - ..:/repo
       - ${CHATCMS_HTTP_TMP}/site:/site
       - ${CHATCMS_HTTP_TMP}/config-php.php:/site/public_html/app/config.php:ro
     environment:

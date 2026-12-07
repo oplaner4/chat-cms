@@ -2,7 +2,7 @@ services:
   dev:
     build:
       context: .
-      dockerfile: Dockerfile.dev
+      dockerfile: docker/dev.Dockerfile
     volumes:
       - .:/repo
     user: "${UID:-1000}:${GID:-1000}"
@@ -13,7 +13,7 @@ services:
     # Builds the islands bundle (scripts/js). Node and pnpm exist only here, never on the host or the server.
     build:
       context: .
-      dockerfile: Dockerfile.node
+      dockerfile: docker/node.Dockerfile
     volumes:
       - .:/repo
       # The image's /var/tmp is world-writable (1777); a new named volume copies that mode, so any UID can use it.
@@ -30,7 +30,7 @@ services:
   web:
     build:
       context: .
-      dockerfile: Dockerfile.web
+      dockerfile: docker/web.Dockerfile
       args:
         UID: "${UID:-1000}"
         GID: "${GID:-1000}"

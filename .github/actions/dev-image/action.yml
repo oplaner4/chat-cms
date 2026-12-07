@@ -25,7 +25,7 @@ runs:
       uses: docker/build-push-action@v7
       with:
         context: .
-        file: Dockerfile.dev
+        file: docker/dev.Dockerfile
         tags: chat-cms-dev
         load: true
         cache-from: type=gha,scope=dev

@@ -1,11 +1,11 @@
 # Apache (mpm_event) handing PHP to PHP-FPM over proxy_fcgi, as on most shared hosting; one image, two processes.
-# Used by scripts/test-http to verify the .htaccess set; the mod_php counterpart is Dockerfile.web.
+# Used by scripts/test-http to verify the .htaccess set; the mod_php counterpart is web.Dockerfile.
 FROM php:8.3-fpm
 RUN apt-get update && apt-get install -y --no-install-recommends apache2 libpng-dev libjpeg-dev libwebp-dev \
     && rm -rf /var/lib/apt/lists/*
 RUN docker-php-ext-configure gd --with-jpeg --with-webp \
     && docker-php-ext-install gd exif
-# Same UID handling as Dockerfile.web: Apache and the FPM workers run as the host user, who owns the site files.
+# Same UID handling as web.Dockerfile: Apache and the FPM workers run as the host user, who owns the site files.
 ARG UID=1000
 ARG GID=1000
 RUN groupadd -o -g "$GID" chatcms && useradd -o -u "$UID" -g "$GID" -M -d /var/www -s /usr/sbin/nologin chatcms
