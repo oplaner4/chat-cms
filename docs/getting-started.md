@@ -7,7 +7,7 @@ There are two ways to get a site, and both are supported:
 - **Zip:** to try chat-cms, or to run it with the stock look. Download the release and upload it by FTP; no Git and
   no Docker. All content comes through the chat.
 - **Fork:** for your own look and structure. Fork or clone the repository, change the schema, templates and styles in
-  Git, build with Docker and make your own zips.
+  Git, build with Docker and make your own zips. See [Fork path](#fork-path).
 
 Both end in the same place: files on FTP-only hosting. The steps below start with the zip; the fork path comes after
 them.
