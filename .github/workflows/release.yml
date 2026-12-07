@@ -23,7 +23,7 @@ jobs:
       # The runner has a PHP of its own: scripts/test and scripts/lint must still test on the dev image (PHP 8.3).
       CHATCMS_DOCKER: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The cached dev image (compose finds it as chat-cms-dev) and the Composer dependencies.
       - uses: ./.github/actions/dev-image
