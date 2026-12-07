@@ -28,10 +28,11 @@ Add a component:
    compares the fingerprints and `scripts/release` refuses a stale bundle.
 
 `scripts/js --watch` rebuilds while you edit (without the fingerprint). Building needs Node tooling, but only on
-your machine. With Docker, `scripts/js` runs in the `node` service, which has pnpm preinstalled; after a change of
-`packageManager` in `package.json`, run `docker compose build node`. Without Docker, install pnpm yourself with
-`npm install -g pnpm@<the version in package.json's packageManager>`; `scripts/js` uses the host's pnpm and wants
-exactly that version. `package.json` uses caret ranges; `pnpm-lock.yaml` pins the exact versions. The release zip holds
+your machine. `scripts/js` uses the local pnpm when its version is exactly the one of `packageManager` in
+`package.json` (install it with `npm install -g pnpm@<that version>`), and otherwise runs in the `node` service of
+Docker, which has that pnpm preinstalled; the first line it prints says which, and why. `--docker` as the first
+argument, or `CHATCMS_DOCKER=1`, always uses the container. After a change of `packageManager`, run
+`docker compose build node`. `package.json` uses caret ranges; `pnpm-lock.yaml` pins the exact versions. The release zip holds
 `app/islands/` and the two built files, never `node_modules/`, `package.json` or the lockfile.
 
 To remove islands entirely, delete `app/islands/`, `app/templates/islands.js` and `app/templates/islands.css`, and

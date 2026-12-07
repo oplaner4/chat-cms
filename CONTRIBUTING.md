@@ -10,11 +10,14 @@ This page is for people who work on chat-cms itself. To run a site with it, star
 You need either PHP 8.3 or newer with the extensions `json`, `mbstring`, `openssl`, `curl`, `gd` (with JPEG and WebP),
 `fileinfo`, `zip`, `dom`, `xmlwriter` and `tokenizer`, plus Composer, or Docker. On Debian and Ubuntu that is
 `sudo apt install php-cli php-mbstring php-curl php-gd php-xml php-zip composer`. Install the dependencies with
-`composer install`, or without a local PHP with `docker compose run --rm dev composer install`.
+`composer install`, or without a local PHP with `docker compose run --rm dev composer install`. Only to change the
+interactive islands (`app/islands/`) you also need Node and pnpm, at exactly the version of `packageManager` in
+`package.json` (`npm install -g pnpm@<that version>`), or Docker.
 
 `scripts/test` and `scripts/lint` use your local PHP when it has all of that, and otherwise the dev container (PHP 8.3);
 the first line they print says which, and why. `--docker` as the first argument, or `CHATCMS_DOCKER=1` (also `true` or
-`yes`), always uses the container. `scripts/test-http` and `scripts/release` always need Docker, and so does
+`yes`), always uses the container. `scripts/js` works the same way, with the local pnpm or the `node` container.
+`scripts/test-http` and `scripts/release` always need Docker, and so does
 `scripts/css` unless you set `TAILWINDCSS` (see Styling). Optional: the `exif` extension and the `rsync` program;
 without them a few tests are skipped.
 
@@ -23,7 +26,7 @@ scripts/test              # the test suite (PHPUnit; local PHP or the dev contai
 scripts/test --group site # only the tests of the site in app/ (the Shipped* tests), in seconds
 scripts/test-http         # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
 scripts/css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
-scripts/js                # build the islands bundle (see Interactive islands; Docker or pnpm)
+scripts/js                # build the islands bundle (see Interactive islands; local pnpm or Docker)
 scripts/lint              # complexity check (phpcs.xml): fails at cyclomatic complexity 20, warns from 15
 scripts/release [version] # dist/chat-cms-<version>.zip from the committed HEAD
 scripts/deploy [--dry-run] [--yes] # the committed HEAD to an SSH host (docs/operating.md, Deploy from a fork)

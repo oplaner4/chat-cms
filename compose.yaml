@@ -10,7 +10,7 @@ services:
       COMPOSER_HOME: /tmp/composer
       CHATCMS_IN_DOCKER: "1"
   node:
-    # Builds the islands bundle (scripts/js). Node and pnpm exist only here, never on the host or the server.
+    # Builds the islands bundle (scripts/js) when the host has no pnpm of the pinned version. Never on the server.
     build:
       context: .
       dockerfile: docker/node.Dockerfile

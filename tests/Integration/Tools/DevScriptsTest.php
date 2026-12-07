@@ -8,8 +8,8 @@ use ChatCms\Fs;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Runs the real scripts/test and scripts/lint with tests/Support/fake-php and fake-docker (CHATCMS_PHP_BIN,
- * CHATCMS_DOCKER_BIN), which log how they were called instead of running anything.
+ * Runs the real scripts/test, scripts/lint and scripts/js with tests/Support/fake-php, fake-pnpm and fake-docker
+ * (CHATCMS_PHP_BIN, CHATCMS_PNPM_BIN, CHATCMS_DOCKER_BIN), which log how they were called instead of running anything.
  */
 final class DevScriptsTest extends TestCase
 {
@@ -150,6 +150,82 @@ final class DevScriptsTest extends TestCase
         self::assertStringContainsString('lint: Docker dev container', $err);
     }
 
+    public function test_js_uses_local_pnpm_of_the_pinned_version(): void
+    {
+        // The fake pnpm fails the install, so the build stops before it would touch app/templates/.
+        $env = $this->localPnpm() + ['FAKE_PNPM_EXIT' => '7'];
+        [$code, $log, $err] = $this->runScript('js', [], $env);
+        self::assertSame(7, $code, $err);
+        self::assertStringStartsWith("pnpm\ninstall\n--frozen-lockfile\n--\n", $log);
+        self::assertStringNotContainsString('docker', $log);
+        self::assertStringContainsString('js: local pnpm ' . $this->pinnedPnpm(), $err);
+    }
+
+    public function test_js_without_local_pnpm_falls_back_to_docker(): void
+    {
+        [$code, $log, $err] = $this->runScript('js', ['--watch'], ['CHATCMS_PNPM_BIN' => self::MISSING]);
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\nnode\nscripts/js\n--watch\n--\n", $log);
+        self::assertStringContainsString('js: no local pnpm; using Docker', $err);
+    }
+
+    public function test_js_with_another_pnpm_version_falls_back_and_says_why(): void
+    {
+        [$code, $log, $err] = $this->runScript('js', [], ['FAKE_PNPM_VERSION' => '1.0.0']);
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\n-T\nnode\nscripts/js\n--\n", $log);
+        self::assertStringContainsString('js: local pnpm 1.0.0, not ' . $this->pinnedPnpm() . '; using Docker', $err);
+    }
+
+    public function test_js_docker_flag_forces_the_container(): void
+    {
+        [$code, $log, $err] = $this->runScript('js', ['--docker', '--watch'], $this->localPnpm());
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\nnode\nscripts/js\n--watch\n--\n", $log);
+        self::assertStringContainsString('js: Docker node container', $err);
+    }
+
+    public function test_js_docker_env_forces_the_container(): void
+    {
+        [$code, $log, $err] = $this->runScript('js', [], $this->localPnpm() + ['CHATCMS_DOCKER' => 'yes']);
+        self::assertSame(0, $code, $err);
+        self::assertStringStartsWith("docker\n", $log);
+    }
+
+    public function test_js_neither_fails_with_both_ways_out(): void
+    {
+        [$code, $log, $err] = $this->runScript('js', [], ['FAKE_PNPM_VERSION' => '1.0.0', 'CHATCMS_DOCKER_BIN' => self::MISSING]);
+        self::assertSame(2, $code, $err);
+        self::assertSame('', $log);
+        self::assertStringContainsString('npm install -g pnpm@' . $this->pinnedPnpm(), $err);
+        self::assertStringContainsString('Docker', $err);
+        self::assertStringContainsString('local pnpm 1.0.0', $err);
+    }
+
+    public function test_js_forced_docker_without_docker_fails(): void
+    {
+        $env = $this->localPnpm() + ['CHATCMS_DOCKER' => '1', 'CHATCMS_DOCKER_BIN' => self::MISSING];
+        [$code, $log, $err] = $this->runScript('js', [], $env);
+        self::assertSame(2, $code, $err);
+        self::assertSame('', $log);
+        self::assertStringContainsString('js: Docker was requested but is not installed', $err);
+    }
+
+    /** @return array<string, string> */
+    private function localPnpm(): array
+    {
+        return ['FAKE_PNPM_VERSION' => $this->pinnedPnpm()];
+    }
+
+    private function pinnedPnpm(): string
+    {
+        $package = json_decode((string) file_get_contents(self::REPO . '/package.json'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($package);
+        self::assertIsString($package['packageManager'] ?? null);
+        self::assertSame(1, preg_match('/^pnpm@(.+)$/', $package['packageManager'], $m));
+        return $m[1];
+    }
+
     /** @return array<string, string> */
     private function localPhp(): array
     {
@@ -166,6 +242,7 @@ final class DevScriptsTest extends TestCase
         $log = "$this->dir/log";
         $env += [
             'CHATCMS_PHP_BIN' => self::REPO . '/tests/Support/fake-php',
+            'CHATCMS_PNPM_BIN' => self::REPO . '/tests/Support/fake-pnpm',
             'CHATCMS_DOCKER_BIN' => self::REPO . '/tests/Support/fake-docker',
         ];
         $env += ['FAKE_LOG' => $log, 'PATH' => (string) getenv('PATH'), 'HOME' => $this->dir];
