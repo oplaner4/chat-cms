@@ -124,4 +124,20 @@ final class EntryStoreTest extends TestCase
         }
         self::assertCount(80, array_unique($seen));
     }
+
+    /** Shared hosts often list link in disable_functions; PHP 8 then throws Error, which @ does not silence. */
+    public function test_appends_when_link_is_disabled(): void
+    {
+        $p = $this->site->paths;
+        $cmd = [PHP_BINARY, '-d', 'disable_functions=link', __DIR__ . '/../../Support/append_version.php', $p->app, $p->data, $p->public, '1'];
+        $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($proc);
+        $out = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($proc), $out);
+        $s = new EntryStore($p);
+        self::assertSame(range(1, 10), $s->versions('page', 'home'));
+        self::assertSame(['n' => '1-10'], $s->get('page', 'home', 10)->data);
+    }
 }

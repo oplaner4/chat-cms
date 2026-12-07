@@ -23,6 +23,8 @@ final class CliTest extends TestCase
     private string $tmpData;
     private string $tmpPublic;
     private bool $debug = false;
+    /** @var list<string> php -d options for the cms process */
+    private array $phpOptions = [];
 
     protected function setUp(): void
     {
@@ -69,6 +71,18 @@ final class CliTest extends TestCase
         self::assertSame(0, $code, $err);
         self::assertStringContainsString('r_0002', $out);
         self::assertStringContainsString('Live release: r_0002', $this->cms('status')[1]);
+    }
+
+    /** What shared hosts commonly put in disable_functions; PHP 8 then has no such functions at all. */
+    public function test_init_works_with_the_functions_shared_hosts_disable(): void
+    {
+        $this->phpOptions = ['disable_functions=link,symlink,exec,shell_exec,system,passthru,proc_open,popen,'
+            . 'putenv,set_time_limit,ignore_user_abort,disk_free_space,getmypid,fsync,parse_ini_file,show_source'];
+        [$code, $out, $err] = $this->cms('init');
+        self::assertSame(0, $code, $out . $err);
+        self::assertStringContainsString('Installed. Live release: r_0001', $out);
+        self::assertFileExists($this->tmpPublic . '/releases/r_0001/index.html');
+        self::assertStringContainsString("Pointer: htaccess\n", $this->cms('status')[1]);
     }
 
     public function test_check_prints_results_and_exits_1_on_fail(): void
@@ -270,6 +284,11 @@ final class CliTest extends TestCase
         if ($this->debug) {
             $env['CHATCMS_DEBUG'] = '1';
         }
-        return Process::run([PHP_BINARY, $this->site->paths->app . '/bin/cms', ...$args], sys_get_temp_dir(), $env);   // any cwd works
+        $php = [PHP_BINARY];
+        foreach ($this->phpOptions as $option) {
+            $php[] = '-d';
+            $php[] = $option;
+        }
+        return Process::run([...$php, $this->site->paths->app . '/bin/cms', ...$args], sys_get_temp_dir(), $env);   // any cwd works
     }
 }

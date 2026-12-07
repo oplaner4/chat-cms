@@ -16,7 +16,10 @@ final class EntryStore
     /** @param (callable(string,string):bool)|null $linker hard-link function; injectable for tests */
     public function __construct(private Paths $p, ?callable $linker = null)
     {
-        $this->linker = $linker !== null ? \Closure::fromCallable($linker) : static fn(string $a, string $b): bool => @link($a, $b);
+        // Hosts may list link in disable_functions; PHP 8 then has no such function, so append() falls back to rename.
+        $this->linker = $linker !== null
+            ? \Closure::fromCallable($linker)
+            : static fn(string $a, string $b): bool => function_exists('link') && @link($a, $b);
     }
 
     /** Caller holds WriteLock. Never overwrites an existing version file. */
