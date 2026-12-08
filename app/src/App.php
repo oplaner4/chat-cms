@@ -40,6 +40,7 @@ use ChatCms\Store\EntryStore;
 use ChatCms\Store\ManifestStore;
 use ChatCms\Store\PublishLock;
 use ChatCms\Store\WriteLock;
+use ChatCms\Users\UserStore;
 
 /** Wires every service. The schema is read once, at boot. */
 final class App
@@ -61,6 +62,7 @@ final class App
         public readonly Clock $clock,
         public readonly MediaLibrary $media,
         public readonly MediaImporter $mediaImporter,
+        public readonly UserStore $users,
     ) {
     }
 
@@ -87,7 +89,7 @@ final class App
             new MediaReferences($p, $entries, $manifests), $writeLock, $audit, $clock,
         );
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,
-            new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c));
+            new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c), new UserStore($p, $writeLock));
     }
 
     /** The hourly clean-up (no OAuth server is booted, so it never creates keys). */
