@@ -42,8 +42,12 @@ final class SiteRestorer
         $this->rename = $rename ?? static fn (string $from, string $to): bool => @rename($from, $to);
     }
 
-    /** @throws \RuntimeException with a person-readable reason; nothing is written when validation fails */
-    public function restore(string $zipPath, bool $replace = false): void
+    /**
+     * @return bool whether the site's own data/users.json was kept (it always is when the site has one: a backup must not
+     *              let back in people removed since; on a fresh site the backup's copy is used)
+     * @throws \RuntimeException with a person-readable reason; nothing is written when validation fails
+     */
+    public function restore(string $zipPath, bool $replace = false): bool
     {
         if (!class_exists(\ZipArchive::class)) {
             throw new \RuntimeException('The zip extension is not installed; upload data/ and public_html/media/ by FTP instead.');
@@ -57,7 +61,7 @@ final class SiteRestorer
         }
         try {
             $files = $this->validate($zip);
-            (new PublishLock($this->p))->run(fn () => (new WriteLock($this->p))->run(fn () => $this->extract($zip, $files)));
+            return (new PublishLock($this->p))->run(fn (): bool => (new WriteLock($this->p))->run(fn (): bool => $this->extract($zip, $files)));
         } catch (Busy) {
             throw new \RuntimeException('A publish is running; try again in a moment.');
         } finally {
@@ -191,8 +195,8 @@ final class SiteRestorer
         }
     }
 
-    /** Caller holds the publish and the write lock. @param array<string, int> $files */
-    private function extract(\ZipArchive $zip, array $files): void
+    /** Caller holds the publish and the write lock. @param array<string, int> $files @return bool users.json kept */
+    private function extract(\ZipArchive $zip, array $files): bool
     {
         $data = $this->p->data;
         self::mkdir($data);
@@ -211,6 +215,7 @@ final class SiteRestorer
                     $this->write($zip, $index, $this->p->media(), substr($name, 6));
                 }
             }
+            $kept = $this->keepUsers($stage);
             $this->swap($stage, $old);
             $swapped = true;
             if (!is_file("$data/.htaccess")
@@ -219,6 +224,7 @@ final class SiteRestorer
                 throw new \RuntimeException('Cannot write data/.htaccess.');
             }
             $this->removeRenderedReleases();
+            return $kept;
         } finally {
             Fs::removeTree($stage);
             // After a failed swap $old is empty once everything went back; if not, it holds the site's data.
@@ -226,6 +232,20 @@ final class SiteRestorer
                 Fs::removeTree($old);
             }
         }
+    }
+
+    /** The site's users.json survives a restore, so nobody removed since the backup gets back in. */
+    private function keepUsers(string $stage): bool
+    {
+        $current = $this->p->data . '/users.json';
+        if (!is_file($current) || is_link($current)) {
+            return false;
+        }
+        $bytes = @file_get_contents($current);
+        if ($bytes === false || @file_put_contents("$stage/users.json", $bytes) !== strlen($bytes)) {
+            throw new \RuntimeException('Cannot keep data/users.json.');
+        }
+        return true;
     }
 
     /**

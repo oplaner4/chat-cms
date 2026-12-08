@@ -22,7 +22,7 @@ use PHPUnit\Framework\TestCase;
 final class LocalChecksTest extends TestCase
 {
     private const IDS = ['php_version', 'ext_required', 'disabled_functions', 'ext_zip', 'ext_exif', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
-        'pointer', 'keys', 'allow_setup', 'signin', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built', 'islands_built'];
+        'pointer', 'keys', 'allow_setup', 'signin', 'users', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built', 'islands_built'];
 
     private TempSite $site;
 
@@ -64,15 +64,18 @@ final class LocalChecksTest extends TestCase
         return $out;
     }
 
+    private const ADMIN = ['provider' => 'github', 'id' => 1, 'name' => 'Ann', 'role' => 'admin'];
+
     public function test_healthy_site_is_all_ok_or_expected_warnings(): void
     {
-        $results = $this->checks()->run();
+        $results = $this->checks(['users' => [self::ADMIN]])->run();
         self::assertSame(self::IDS, array_map(static fn (CheckResult $r): string => $r->id, $results));
         foreach ($results as $r) {
             self::assertContains($r->status, ['ok', 'warn'], "$r->id: $r->message");
             self::assertNotSame('', $r->message);
         }
-        $by = self::byId($this->checks());
+        $by = self::byId($this->checks(['users' => [self::ADMIN]]));
+        self::assertSame('ok', $by['users']->status, $by['users']->message);
         self::assertSame('ok', $by['pointer']->status);
         self::assertSame('ok', $by['content_valid']->status);
         self::assertSame('ok', $by['code_changed']->status);
@@ -80,6 +83,43 @@ final class LocalChecksTest extends TestCase
         self::assertSame('warn', $by['signin']->status);
         self::assertStringContainsString('only dev tokens can sign in', $by['signin']->message);
         self::assertSame('ok', $by['upload_limits']->status);
+    }
+
+    private function writeUsers(array $rows): void
+    {
+        file_put_contents($this->site->paths->data . '/users.json', json_encode(['users' => $rows]));
+    }
+
+    public function test_warns_without_config_admin(): void
+    {
+        $r = self::byId($this->checks(['users' => [['provider' => 'github', 'id' => 2, 'name' => 'Bob', 'role' => 'editor']]]))['users'];
+        self::assertSame('warn', $r->status);
+        self::assertSame('No admin in config.php: nobody is guaranteed admin access; add one there', $r->message);
+    }
+
+    public function test_ok_with_config_admin(): void
+    {
+        self::assertSame('ok', self::byId($this->checks(['users' => [self::ADMIN]]))['users']->status);
+    }
+
+    public function test_warns_on_person_in_both_places(): void
+    {
+        $this->writeUsers([
+            ['email' => 'ann@example.com', 'role' => 'editor', 'name' => 'Ann', 'provider' => 'github', 'uid' => '1', 'added_by' => 'x', 'added_at' => '2026-12-01T00:00:00Z', 'linked_at' => '2026-12-02T00:00:00Z'],
+            ['email' => 'zed@example.com', 'role' => 'editor', 'name' => 'Zed', 'provider' => 'github', 'uid' => '99', 'added_by' => 'x', 'added_at' => '2026-12-01T00:00:00Z', 'linked_at' => '2026-12-02T00:00:00Z'],
+        ]);
+        $r = self::byId($this->checks(['users' => [self::ADMIN]]))['users'];
+        self::assertSame('warn', $r->status);
+        self::assertStringContainsString('In both config.php and the chat list: Ann; config.php decides their role', $r->message);
+        self::assertStringNotContainsString('Zed', $r->message);
+    }
+
+    public function test_health_reports_unreadable_users_json(): void
+    {
+        file_put_contents($this->site->paths->data . '/users.json', '{not json');
+        $r = self::byId($this->checks(['users' => [self::ADMIN]]))['users'];
+        self::assertSame('fail', $r->status);
+        self::assertStringStartsWith('data/users.json cannot be read: ', $r->message);
     }
 
     public function test_missing_extension_and_memory(): void
