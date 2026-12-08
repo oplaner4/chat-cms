@@ -141,7 +141,7 @@ final class OpsToolsTest extends TestCase
         $app = App::boot($p, Config::fromFile($p->app . '/config.php'), $this->h->app->clock);
         $exporter = new SiteExporter($app, new AuthStore($p, $app->clock), $app->clock);
         $tools = array_column((new OpsTools($app, null, $exporter))->definitions(), null, 'name');
-        $runner = new ToolRunner(new ActorResolver($app->config), new ErrorPresenter($p, $app->clock));
+        $runner = new ToolRunner(new ActorResolver($app->config, $app->users), new ErrorPresenter($p, $app->clock));
 
         $def = $tools['export_site'];
         self::assertFalse($def->annotations['read_only'] ?? false);

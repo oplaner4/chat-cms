@@ -10,6 +10,7 @@ use ChatCms\Config;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Role;
+use ChatCms\Users\UserStore;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -26,10 +27,10 @@ final class ExportController
     private readonly Psr17Factory $http;
     private readonly ActorResolver $resolver;
 
-    public function __construct(private readonly SiteExporter $exporter, private readonly BrowserSessions $sessions, Config $config)
+    public function __construct(private readonly SiteExporter $exporter, private readonly BrowserSessions $sessions, Config $config, UserStore $users)
     {
         $this->http = new Psr17Factory();
-        $this->resolver = new ActorResolver($config);
+        $this->resolver = new ActorResolver($config, $users);
     }
 
     public function download(ServerRequestInterface $r): ResponseInterface

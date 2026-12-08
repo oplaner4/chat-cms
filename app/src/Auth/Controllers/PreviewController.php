@@ -10,6 +10,7 @@ use ChatCms\Config;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Paths;
+use ChatCms\Users\UserStore;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -42,10 +43,10 @@ final class PreviewController
     private readonly Psr17Factory $http;
     private readonly ActorResolver $resolver;
 
-    public function __construct(private readonly Paths $paths, Config $config, private readonly BrowserSessions $sessions)
+    public function __construct(private readonly Paths $paths, Config $config, UserStore $users, private readonly BrowserSessions $sessions)
     {
         $this->http = new Psr17Factory();
-        $this->resolver = new ActorResolver($config);
+        $this->resolver = new ActorResolver($config, $users);
     }
 
     /**

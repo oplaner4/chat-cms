@@ -64,7 +64,7 @@ final class McpEndpoint
             $request = $request->withUri($request->getUri()->withPath($metadata->getMetadataPath()));
         }
 
-        $runner = new ToolRunner(new ActorResolver($this->app->config), new ErrorPresenter($this->app->paths, new SystemClock()));
+        $runner = new ToolRunner(new ActorResolver($this->app->config, $this->app->users), new ErrorPresenter($this->app->paths, new SystemClock()));
         $definitions = $this->definitions();
         $builder = Server::builder()
             ->setServerInfo('chat-cms', self::version())

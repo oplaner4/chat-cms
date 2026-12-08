@@ -13,8 +13,10 @@ use ChatCms\Auth\ServerFactory;
 use ChatCms\Auth\TokenFamilies;
 use ChatCms\Config;
 use ChatCms\Store\AuditLog;
+use ChatCms\Store\WriteLock;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
+use ChatCms\Users\UserStore;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
@@ -51,6 +53,7 @@ final class ServerFactoryTest extends TestCase
             $this->families,
             $this->clients,
             $this->clock,
+            new UserStore($this->site->paths, new WriteLock($this->site->paths)),
         );
         $this->http = new Psr17Factory();
         $this->clientId = $this->clients->register(['redirect_uris' => [self::REDIRECT], 'client_name' => 'Acme'])->clientId;

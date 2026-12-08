@@ -9,6 +9,7 @@ use ChatCms\Config;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Mcp\Auth\TokenValidator;
+use ChatCms\Users\UserStore;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
@@ -42,6 +43,7 @@ final class OAuthTokenValidator implements TokenValidator
         private readonly TokenFamilies $families,
         private readonly Config $config,
         private readonly Clock $clock,
+        private readonly UserStore $users,
     ) {
     }
 
@@ -107,7 +109,7 @@ final class OAuthTokenValidator implements TokenValidator
 
         $claims = ['provider' => $m[1], 'uid' => $m[2], 'client' => $family['client_name'] ?? $aud];
         try {
-            (new ActorResolver($this->config))->resolve($claims);
+            (new ActorResolver($this->config, $this->users))->resolve($claims);
         } catch (NotAllowed) {
             $this->families->revokeFamily($family['family_id'], 'user removed');
         }

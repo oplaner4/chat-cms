@@ -11,6 +11,7 @@ use ChatCms\Clock;
 use ChatCms\Config;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Mcp\ActorResolver;
+use ChatCms\Users\UserStore;
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Exception\UniqueTokenIdentifierConstraintViolationException;
@@ -24,6 +25,7 @@ final class RefreshTokenRepository implements RefreshTokenRepositoryInterface
         private readonly ExchangeContext $context,
         private readonly Clock $clock,
         private readonly Config $config,
+        private readonly UserStore $users,
     ) {
     }
 
@@ -86,7 +88,7 @@ final class RefreshTokenRepository implements RefreshTokenRepositoryInterface
             return false;
         }
         try {
-            (new ActorResolver($this->config))->resolve(['provider' => $m[1], 'uid' => $m[2], 'client' => '']);
+            (new ActorResolver($this->config, $this->users))->resolve(['provider' => $m[1], 'uid' => $m[2], 'client' => '']);
             return true;
         } catch (NotAllowed) {
             return false;

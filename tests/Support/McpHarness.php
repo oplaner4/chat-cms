@@ -72,7 +72,7 @@ final class McpHarness
         $clock = new FixedClock('2026-12-03T10:00:00Z');
         $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock, $fetcher);
         $app->installer->install();
-        $runner = new ToolRunner(new ActorResolver($app->config), new ErrorPresenter($app->paths, $clock));
+        $runner = new ToolRunner(new ActorResolver($app->config, $app->users), new ErrorPresenter($app->paths, $clock));
         return new self($app, $site, $runner);
     }
 

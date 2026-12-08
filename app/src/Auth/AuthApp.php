@@ -60,7 +60,7 @@ final class AuthApp
             $clients,
             $families,
             new BrowserSessions($store, $cookies, $clock),
-            new ServerFactory($app->paths, $app->config, $store, $families, $clients, $clock),
+            new ServerFactory($app->paths, $app->config, $store, $families, $clients, $clock, $app->users),
             $cookies,
             $html,
             new ErrorPages($html, $app->paths, $clock),
@@ -103,7 +103,7 @@ final class AuthApp
         $r->add('GET', '/oauth/authorize', $authorize->authorize(...));
         $r->add('POST', '/oauth/consent', $authorize->consent(...));
 
-        $callback = new CallbackController($config, $this->clients, $this->server, $this->flows, $this->store, $this->sessions, $this->app->audit, $this->html, $this->errors, $upstream);
+        $callback = new CallbackController($config, $this->app->users, $this->clients, $this->server, $this->flows, $this->store, $this->sessions, $this->app->audit, $this->html, $this->errors, $upstream);
         $r->add('GET', '/oauth/callback', $callback->callback(...));
         $r->add('POST', '/oauth/continue', $callback->continue(...));
 
@@ -111,13 +111,13 @@ final class AuthApp
         $r->add('POST', '/oauth/token', $token->token(...));
         $r->add('POST', '/oauth/revoke', $token->revoke(...));
 
-        $browser = new BrowserSignInController($config, $this->devAuth, $this->flows, $this->store, $this->sessions, $this->limiter, $this->html, $this->errors, $upstream);
+        $browser = new BrowserSignInController($config, $this->app->users, $this->devAuth, $this->flows, $this->store, $this->sessions, $this->limiter, $this->html, $this->errors, $upstream);
         $r->add('GET', '/signin', $browser->signin(...));
         $r->add('POST', '/signout', $browser->signout(...));
         $r->add('GET', '/signin/dev', $browser->devPage(...));
         $r->add('POST', '/signin/dev', $browser->devChoose(...));
 
-        $preview = new PreviewController($this->app->paths, $config, $this->sessions);
+        $preview = new PreviewController($this->app->paths, $config, $this->app->users, $this->sessions);
         $r->add('GET', '/_preview', $preview->root(...));
         $r->add('GET', '/_preview/*', $preview->serve(...));
     }

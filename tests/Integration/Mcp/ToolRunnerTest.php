@@ -72,7 +72,7 @@ final class ToolRunnerTest extends TestCase
     {
         $config = Config::fromFile($this->site->paths->app . '/config.php');
         $app = App::boot($this->site->paths, $config, new FixedClock('2026-12-03T10:00:00Z'));
-        return new ToolRunner(new ActorResolver($app->config), new ErrorPresenter($app->paths, new FixedClock('2026-12-03T10:00:00Z')));
+        return new ToolRunner(new ActorResolver($app->config, $app->users), new ErrorPresenter($app->paths, new FixedClock('2026-12-03T10:00:00Z')));
     }
 
     public function test_success_result(): void

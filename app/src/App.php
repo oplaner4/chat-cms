@@ -146,6 +146,6 @@ final class App
         }
         $auth = AuthApp::boot($this, $devAuth);
         $server = $auth->server;
-        return new OAuthTokenValidator(static fn (): string => $server->publicKeyPath(), $auth->families, $this->config, $this->clock);
+        return new OAuthTokenValidator(static fn (): string => $server->publicKeyPath(), $auth->families, $this->config, $this->clock, $this->users);
     }
 }

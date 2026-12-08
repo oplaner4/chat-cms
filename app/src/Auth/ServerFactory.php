@@ -14,6 +14,7 @@ use ChatCms\Clock;
 use ChatCms\Config;
 use ChatCms\Paths;
 use ChatCms\Store\AuditLog;
+use ChatCms\Users\UserStore;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
@@ -34,6 +35,7 @@ final class ServerFactory
         private TokenFamilies $f,
         private ClientRegistry $clients,
         private Clock $clock,
+        private UserStore $users,
     ) {
         $this->keys = new Keys($p);
     }
@@ -48,7 +50,7 @@ final class ServerFactory
     {
         $context = new ExchangeContext($resource);
         $accessTokens = new AccessTokenRepository($this->s, $this->f, $context, $this->clients, $this->clock);
-        $refreshTokens = new RefreshTokenRepository($this->f, $context, $this->clock, $this->c);
+        $refreshTokens = new RefreshTokenRepository($this->f, $context, $this->clock, $this->c, $this->users);
         $codes = new AuthCodeRepository($this->s, $this->f, $context, $this->clock, new AuditLog($this->p, $this->clock));
 
         $server = new AuthorizationServer(
