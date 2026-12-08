@@ -36,7 +36,7 @@
 
 ## People tools (admin only)
 
-Set up in [Managing people from the chat](configuration.md#managing-people-from-the-chat). Only admins see these tools.
+Set up in [Managing people from the chat](configuration.md#managing-people-from-the-chat). Only admins can use these tools; anyone else gets Forbidden.
 
 | Tool | Arguments | What it does |
 |---|---|---|

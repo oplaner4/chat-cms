@@ -25,6 +25,8 @@ extensions and `memory_limit`, writable folders and file locks, the live release
 `allow_setup` or dev sign-in are still on, and whether the code or schema changed since the last render. It also
 requests the site over HTTP: whether the site is reachable, the live page and its security headers, that `app/`,
 `data/` and `releases/` are not served, the media folder, the `Authorization` header and the sign-in provider.
+The `users` check reports whether the list of people (`data/users.json`) is readable, whether `config.php` has an
+admin, and anyone listed in both places.
 `cms check` runs only the local checks (there is no HTTP request from a shell).
 
 The `live_page` check fails when the home page is not served from the live release with its own headers. This
@@ -86,9 +88,11 @@ is needed. Failures go to `data/logs/cleanup.log`. `php app/bin/cms gc` runs it 
 People added from the chat are removed by an admin with `remove_user`. People listed in `users` in `app/config.php`
 are removed there.
 
-Take them out of `users` in `app/config.php`. That cuts off their chat and preview access at once. With a shell,
+Take them out of `users` in `app/config.php`. That cuts off their chat and preview access at once, unless they
+also have a linked entry on the chat list: then they keep their chat role, possibly admin. If `list_users` shows
+them with `also_in_chat`, also remove them with `remove_user`, or they keep their chat role. With a shell,
 `php app/bin/cms revoke-user provider:id` (for example `github:1234567`) also ends their tokens and browser sessions
-early.
+early; it warns when that id is still on the chat list.
 
 ### Upgrading an existing site
 
@@ -107,6 +111,13 @@ How to upgrade depends on how you got the site.
 - **With SSH:** see [Upgrade with rsync](#upgrade-with-rsync) below. It removes files the new version no longer has,
   which an FTP upload can't do. A fork can do all of it with one command, from your computer or from GitHub Actions:
   [Deploy from a fork](#deploy-from-a-fork).
+
+After upgrading to the version with people management from the chat:
+
+- Existing GitHub sites show GitHub's consent screen once more, because sign-in now asks for the `user:email`
+  permission.
+- Every existing site gets a "No admin in config.php" health warning until an admin is added to `users` in
+  `app/config.php`.
 
 Releases rendered by older code keep broken redirects on Apache until they are re-rendered, and `site_health`'s
 `live_page` check fails until then, because only the re-rendered release carries the Content-Security-Policy. The
