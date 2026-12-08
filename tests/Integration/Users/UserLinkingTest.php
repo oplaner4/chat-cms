@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Integration\Users;
 
+use ChatCms\Auth\Controllers\CallbackController;
 use ChatCms\Auth\Upstream\Identity;
+use ChatCms\Auth\Upstream\UpstreamProvider;
 use ChatCms\Role;
 use ChatCms\Tests\Support\OAuthHarness;
 use ChatCms\Users\ManagedUser;
+use ChatCms\Users\UserLinker;
+use Nyholm\Psr7\Factory\Psr17Factory;
 
 use PHPUnit\Framework\TestCase;
 
@@ -49,6 +53,79 @@ final class UserLinkingTest extends TestCase
         $this->h->signInAs($who);
         $cb = $this->h->browse('GET', '/oauth/callback?' . http_build_query(['code' => 'c', 'state' => $state]));
         return [$cb->getStatusCode(), (string) $cb->getBody()];
+    }
+
+    /**
+     * Like callbackFor(), but the callback goes to a CallbackController wired like AuthApp's with $link
+     * as its linker.
+     * @param \Closure(Identity): bool $link
+     * @return array{0:int, 1:string}
+     */
+    private function callbackWithLinker(Identity $who, \Closure $link): array
+    {
+        $this->h->jar = [];
+        $client = $this->h->registerClient(self::REDIRECT);
+        [, $challenge] = OAuthHarness::pkce();
+        $res = $this->h->browse('GET', OAuthHarness::authorizeUri($client, self::REDIRECT, $challenge));
+        if ($res->getStatusCode() === 200) {
+            $res = $this->h->browse('POST', '/oauth/consent', ['csrf' => OAuthHarness::csrf($res), 'decision' => 'approve']);
+        }
+        $state = OAuthHarness::query($res->getHeaderLine('Location'))['state'];
+        $this->h->signInAs($who);
+
+        $a = $this->h->auth;
+        $app = $this->h->app;
+        $upstream = $this->h->upstream;
+        $controller = new CallbackController($app->config, $app->users, $a->clients, $a->server, $a->flows, $a->store, $a->sessions, $app->audit, $app->clock, $a->html, $a->errors, static fn (): UpstreamProvider => $upstream, $link);
+        $query = ['code' => 'c', 'state' => $state];
+        $cookies = implode('; ', array_map(static fn (string $k, string $v): string => "$k=$v", array_keys($this->h->jar), $this->h->jar));
+        $req = (new Psr17Factory())->createServerRequest('GET', OAuthHarness::BASE . '/oauth/callback?' . http_build_query($query), ['REMOTE_ADDR' => OAuthHarness::IP])
+            ->withQueryParams($query)
+            ->withHeader('Cookie', $cookies);
+        $cb = $controller->callback($req);
+        return [$cb->getStatusCode(), (string) $cb->getBody()];
+    }
+
+    /** A second callback of the same identity links the entry first: this one's link() finds nothing pending. */
+    public function test_identity_linked_by_a_concurrent_callback_signs_in(): void
+    {
+        $this->addPending('race@example.org');
+        $who = new Identity('github', '60', 'Racer', 'race@example.org', true);
+        $app = $this->h->app;
+        $calls = 0;
+        $otherCallbackFirst = static function (Identity $w) use ($app, &$calls): bool {
+            $calls++;
+            // The other callback links the entry ...
+            self::assertTrue((new UserLinker($app->users, $app->config, $app->audit, $app->clock))->link($w));
+            // ... so this one finds no pending entry left.
+            return false;
+        };
+
+        [$status, $body] = $this->callbackWithLinker($who, $otherCallbackFirst);
+
+        self::assertSame(200, $status, $body);
+        self::assertSame(1, $calls);
+        self::assertSame('race@example.org', $app->users->findLinked('github', '60')?->email);
+        self::assertCount(0, $app->audit->read(10, null, 'signin.denied'));
+        self::assertCount(1, $app->audit->read(10, null, 'signin'));
+    }
+
+    public function test_nothing_linked_and_still_not_allowed_is_denied_once(): void
+    {
+        $this->addPending('someone@example.org');
+        $calls = 0;
+        $nothingLinked = static function () use (&$calls): bool {
+            $calls++;
+            return false;
+        };
+
+        [$status, $body] = $this->callbackWithLinker(new Identity('github', '61', 'Stranger', 'stranger@example.org', true), $nothingLinked);
+
+        self::assertSame(403, $status, $body);
+        self::assertSame(1, $calls);
+        self::assertNull($this->h->app->users->findLinked('github', '61'));
+        self::assertCount(1, $this->h->app->audit->read(10, null, 'signin.denied'));
+        self::assertCount(0, $this->h->app->audit->read(10, null, 'signin'));
     }
 
     public function test_verified_email_links_and_signs_in(): void
