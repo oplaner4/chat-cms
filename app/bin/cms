@@ -122,7 +122,7 @@ try {
                 . ($built['media_included'] ? 'media included' : "media left out: {$built['media_bytes']} bytes is above export_max_media_bytes; copy public_html/media/ by FTP") . ")\n";
             break;
         case 'restore':
-            $app->restorer()->restore($argv[2], ($argv[3] ?? null) === '--replace');
+            $kept = $app->restorer()->restore($argv[2], ($argv[3] ?? null) === '--replace');
             // The rendered folders went with the replaced data: render the restored live release again.
             try {
                 $release = $app->releases->rerender(new Actor('system', 'CLI', Role::Publisher, 'cli'));
@@ -131,6 +131,7 @@ try {
                 throw $e;
             }
             echo "Restored. Live release: {$release->id}\n";
+            echo ($kept ? "Kept the site's list of people (data/users.json)" : 'Took the list of people from the backup') . "\n";
             break;
         case 'revoke-user':
             $auth = AuthApp::boot($app, false);

@@ -209,13 +209,15 @@ final class CliTest extends TestCase
         mkdir($this->tmpPublic, 0777, true);
         [$code, $out, $err] = $this->cms('restore', $zip);
         self::assertSame(0, $code, $err);
-        self::assertSame("Restored. Live release: r_0002\n", $out);
+        self::assertSame("Restored. Live release: r_0002\nTook the list of people from the backup\n", $out);
         self::assertFileExists($this->tmpPublic . '/releases/r_0002/index.html');
         self::assertStringContainsString("Draft revision: 4\n", $this->cms('status')[1]);
 
+        file_put_contents($this->tmpData . '/users.json', '{"users":[]}');
         [$code, $out, $err] = $this->cms('restore', $zip, '--replace');
         self::assertSame(0, $code, $err);
-        self::assertSame("Restored. Live release: r_0002\n", $out);
+        self::assertSame("Restored. Live release: r_0002\nKept the site's list of people (data/users.json)\n", $out);
+        self::assertSame('{"users":[]}', file_get_contents($this->tmpData . '/users.json'));
 
         self::assertSame(2, $this->cms('restore')[0]);
         self::assertSame(2, $this->cms('restore', $zip, '--force')[0]);

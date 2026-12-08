@@ -63,6 +63,7 @@ final class LocalChecks
             $this->keys(),
             $this->allowSetup(),
             $this->signin(),
+            $this->users(),
             $this->devAuth(),
             $this->codeChanged(),
             $this->contentValid(),
@@ -259,6 +260,34 @@ final class LocalChecks
         return $this->app->config->signin === null
             ? new CheckResult('signin', 'warn', 'No sign-in is configured: only dev tokens can sign in')
             : new CheckResult('signin', 'ok', 'Sign-in is configured (' . $this->app->config->signin['provider'] . ')');
+    }
+
+    private function users(): CheckResult
+    {
+        $config = $this->app->config->users;
+        try {
+            $managed = $this->app->users->all();
+        } catch (\RuntimeException $e) {
+            return new CheckResult('users', 'fail', 'data/users.json cannot be read: ' . $e->getMessage());
+        }
+        $problems = [];
+        if (array_filter($config, static fn (array $u): bool => $u['role'] === Role::Admin->value) === []) {
+            $problems[] = 'No admin in config.php: nobody is guaranteed admin access; add one there';
+        }
+        $both = [];
+        foreach ($managed as $m) {
+            foreach ($config as $c) {
+                if (!$m->pending() && $m->id() === $c['provider'] . ':' . $c['id']) {
+                    $both[] = $c['name'] !== '' ? $c['name'] : (string) $m->id();
+                }
+            }
+        }
+        if ($both !== []) {
+            $problems[] = 'In both config.php and the chat list: ' . implode(', ', $both) . '; config.php decides their role';
+        }
+        return $problems === []
+            ? new CheckResult('users', 'ok', 'The list of people is readable and an admin is set in config.php')
+            : new CheckResult('users', 'warn', implode('. ', $problems));
     }
 
     private function devAuth(): CheckResult

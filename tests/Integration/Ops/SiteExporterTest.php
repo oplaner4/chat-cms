@@ -113,6 +113,17 @@ final class SiteExporterTest extends TestCase
         self::assertContains('data/installed', $names);
     }
 
+    public function test_backup_contains_users_json(): void
+    {
+        $p = $this->h->app->paths;
+        self::put("$p->data/users.json", '{"users":[]}');
+        $built = $this->exporter()->build();
+        $zip = new \ZipArchive();
+        self::assertTrue($zip->open("$p->data/exports/" . $built['file'], \ZipArchive::RDONLY));
+        self::assertSame('{"users":[]}', $zip->getFromName('data/users.json'));
+        $zip->close();
+    }
+
     public function test_symlinks_are_not_followed(): void
     {
         $p = $this->h->app->paths;

@@ -292,6 +292,36 @@ final class SiteRestorerTest extends TestCase
         return [$h, $zip];
     }
 
+    public function test_restore_keeps_existing_users_json(): void
+    {
+        [$h, $zip] = $this->siteWithBackup();
+        $file = $h->app->paths->data . '/users.json';
+        // The backup was made without users.json; add one to the zip's era and another now.
+        $z = new \ZipArchive();
+        self::assertTrue($z->open($zip));
+        self::assertTrue($z->addFromString('data/users.json', '{"users":[{"old":"backup"}]}'));
+        self::assertTrue($z->close());
+        file_put_contents($file, '{"users":[]}');
+
+        $kept = (new SiteRestorer($h->app->paths))->restore($zip, true);
+
+        self::assertTrue($kept);
+        self::assertSame('{"users":[]}', file_get_contents($file));
+        self::assertSame([], glob($h->app->paths->data . '/*.tmp.*') ?: []);
+    }
+
+    public function test_restore_on_fresh_site_takes_backup_users_json(): void
+    {
+        $site = $this->demoSite();
+        $zip = $this->zip(['data/users.json' => '{"users":[]}']);
+        self::assertFileDoesNotExist($site->paths->data . '/users.json');
+
+        $kept = (new SiteRestorer($site->paths))->restore($zip);
+
+        self::assertFalse($kept);
+        self::assertSame('{"users":[]}', file_get_contents($site->paths->data . '/users.json'));
+    }
+
     public function test_failed_swap_puts_the_old_data_back(): void
     {
         [$h, $zip] = $this->siteWithBackup();
