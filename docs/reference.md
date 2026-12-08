@@ -34,6 +34,21 @@
   challenge files in `public_html/.well-known/acme-challenge/` and `.well-known/pki-validation/` are. Other files
   uploaded there (for example a search-console verification file) answer 404.
 
+## People tools (admin only)
+
+Set up in [Managing people from the chat](configuration.md#managing-people-from-the-chat). Only admins see these tools.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `list_users` | none | Everyone: people from `config.php` (`source: config`, changed only there) and people added from the chat (`source: chat`, `status` `pending` or `active`), with name, e-mail where known, role, id, who added them and when |
+| `add_user` | `email`, `role` | Adds a pending person. Returns a message with the connector URL to pass on; nothing is sent. Refuses a duplicate or invalid e-mail, and when no `signin` is set or it is `dev` |
+| `set_user_role` | `user`, `role` | Changes the role of a person added from the chat (`user` is an e-mail or `provider:id`). Applies to their next call |
+| `remove_user` | `user` | Removes a person added from the chat and ends their tokens and browser sessions. Destructive |
+
+Roles are `editor`, `publisher` and `admin`. The tools refuse people set in `config.php`, changing yourself, and
+removing or demoting the last admin. The audit log records `user.added`, `user.role_changed` (old and new role),
+`user.removed` and `user.linked` (a person's first sign-in).
+
 ## The `php app/bin/cms` commands
 
 `php app/bin/cms help` lists them. They need a shell on the server; everything here can also be done from the chat or

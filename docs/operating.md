@@ -15,7 +15,7 @@ shell (`php app/bin/cms help` lists them; see [Reference](reference.md#the-php-a
 | Backup | `export_site` | `cms backup`, or copy `data/` and `public_html/media/` by FTP |
 | Restore | — | upload by FTP, then `rerender`; or `cms restore` |
 | Clean-up | automatic | `cms gc` |
-| Remove a user | — | edit `users` in `app/config.php`; `cms revoke-user provider:id` |
+| Remove a user | `remove_user` (admin; people added from the chat) | edit `users` in `app/config.php`; `cms revoke-user provider:id` |
 | Status | `describe_site`, `list_releases` | `cms status` |
 
 ### Health check
@@ -29,6 +29,13 @@ requests the site over HTTP: whether the site is reachable, the live page and it
 
 The `live_page` check fails when the home page is not served from the live release with its own headers. This
 happens on hosts that do not apply the rewrite rules in `.htaccess`. See [Known limitations](reference.md#known-limitations).
+
+### People list unreadable
+
+If `data/users.json` becomes unreadable (damaged by a bad edit or copy), people listed in `config.php` keep working.
+People added from the chat get errors until the file is repaired: 401 on the chat connector and a failed token
+refresh. Nothing is revoked, so they work again as soon as the file is readable. `site_health` reports the file as
+unreadable (the `users` check fails, `cms check` too). Repair it, or restore it from a backup.
 
 ### Backup
 
@@ -54,6 +61,12 @@ delete the old folders, then upload the backup's.
 `php app/bin/cms restore backup.zip` checks every file in the zip first, restores it and renders the live release
 again. On an installed site add `--replace`, which overwrites the site's content.
 
+- **The list of people is kept.** If the site already has `data/users.json` (the people added from the chat), the
+  restore keeps it and ignores the backup's copy, so nobody removed since the backup gets back in. The backup's copy
+  is used only on a site that has none, such as a fresh server. The command prints which of the two happened. Sign-in
+  tokens and sessions are not in backups either. With a restore by FTP, the file is replaced if you upload the
+  backup's `users.json`; leave it out to keep the current list.
+
 - The site is offline from the restore until the re-render succeeds. If the render fails, the command says so. Fix
   the cause and run `php app/bin/cms render`.
 - If moving the old data back fails after a failed restore, the old data stays in `data/restore-old.tmp.<hex>/`.
@@ -69,6 +82,9 @@ hours. No cron
 is needed. Failures go to `data/logs/cleanup.log`. `php app/bin/cms gc` runs it now.
 
 ### Remove a user
+
+People added from the chat are removed by an admin with `remove_user`. People listed in `users` in `app/config.php`
+are removed there.
 
 Take them out of `users` in `app/config.php`. That cuts off their chat and preview access at once. With a shell,
 `php app/bin/cms revoke-user provider:id` (for example `github:1234567`) also ends their tokens and browser sessions
