@@ -10,9 +10,10 @@
 | `base_url` | (required) | Public origin of the site: `https://host` with no path and no trailing slash. Only `http://localhost[:port]` may be plain http. Dynamic routes answer 421 for any other `Host`. |
 | `allow_setup` | `false` | Allows the setup at `/setup`. Only works while nothing is installed. Turn it off again after installing. |
 | `retention` | `20` | How many rendered release folders to keep. Older ones are removed by the clean-up. The release history in `data/` is kept. |
-| `users` | `[]` | The allow-list: `['provider' => 'github'\|'oidc', 'id' => …, 'name' => …, 'role' => 'editor'\|'publisher']`. Editors edit the draft. Publishers also publish, roll back, purge media, back up and check the site. |
+| `users` | `[]` | The allow-list: `['provider' => 'github'\|'oidc', 'id' => …, 'name' => …, 'role' => 'editor'\|'publisher'\|'admin']`. Editors edit the draft. Publishers also publish, roll back, purge media, back up and check the site. Admins do all that and also manage people from the chat (see [Managing people from the chat](#managing-people-from-the-chat)). People added from the chat are not listed here. |
 | `signin` | none | How people sign in: `github`, `oidc` or `dev` (see [Sign-in](#sign-in)). Without it, only `dev_tokens` reach the chat, and the sign-in, preview and backup download routes do not exist. |
 | `signin.require_verified_email` | `true` | OIDC only: refuse sign-ins whose e-mail is not verified. |
+| `signin.trusted_email_domains` | `[]` | List of lower-case domains (`['example.com']`). An e-mail at one of them (exact match, no subdomains) is trusted when someone added from the chat signs in for the first time. A security setting, see [Managing people from the chat](#managing-people-from-the-chat). |
 | `dev_tokens` | `[]` | Development only, honoured only with `CHATCMS_DEV_AUTH=1`: static bearer tokens of 32+ characters mapped to a user. |
 | `media.max_bytes` | `10000000` | Largest upload. PHP's `post_max_size` and `upload_max_filesize` cap it further. |
 | `media.max_pixels` | `25000000` | Largest image in pixels. PHP's `memory_limit` caps it further. |
@@ -42,6 +43,9 @@ The same sign-in serves the chat connector (OAuth) and the draft preview at `{ba
    'users' => [['provider' => 'github', 'id' => 1234567, 'name' => 'alice', 'role' => 'publisher']],
    ```
 
+GitHub sign-in asks for the `user:email` permission so the site can read your verified e-mail addresses (only
+needed to link people added from the chat). If GitHub does not grant it, signing in still works.
+
 ### Any OpenID Connect provider
 
 Register a web application with the provider, redirect URI `{base_url}/oauth/callback`, then:
@@ -58,11 +62,67 @@ Register a web application with the provider, redirect URI `{base_url}/oauth/cal
 
 Sign-ins with an unverified e-mail are refused unless `'require_verified_email' => false`.
 
+With Microsoft Entra, the optional claim `xms_edov` (the e-mail domain is verified) is honoured when the token carries
+it; see [Managing people from the chat](#managing-people-from-the-chat).
+
 ### Local testing without an outside account
 
 With `'signin' => ['provider' => 'dev']` and the environment variable `CHATCMS_DEV_AUTH=1` (set for the
 `web` service in `compose.yaml`), the login page is a local list of the people in `users`: pick one.
 Never use the dev provider on a public server; without `CHATCMS_DEV_AUTH=1` it refuses to work.
+
+## Managing people from the chat
+
+`users` in `app/config.php` can stay as small as one line. Put yourself in it as `admin`, and add everyone else from
+the chat; nobody needs to edit a PHP file for that.
+
+1. Add yourself to `users` with `'role' => 'admin'` (see [Sign-in](#sign-in)). Config admins can never be locked
+   out from the chat: people from `config.php` are shown by `list_users` but only changed in the file.
+2. Sign in to the chat and ask the agent to add a person: it uses `add_user` with an e-mail address and a role
+   (`editor`, `publisher` or `admin`). The other tools are `list_users`, `set_user_role` and `remove_user`; see
+   [Reference](reference.md#people-tools-admin-only). Only admins can use them.
+3. **No e-mail is sent, and the site needs no mail server.** The tool returns a short message with the connector URL
+   `{base_url}/mcp` and the address to sign in with. Pass it on yourself, in any channel.
+4. The person adds the connector and signs in. They are listed as pending until then; on their first sign-in the
+   site links them, and from then on they are known by their account id, not their e-mail.
+
+**When is a person linked?** Only when the e-mail the sign-in provider reports is trusted:
+
+- the provider confirmed it is verified (`email_verified` for OpenID Connect; for GitHub the primary address
+  with its verified flag, which needs the `user:email` permission the sign-in asks for), or
+- its domain is in `signin.trusted_email_domains`. The match is exact: `example.com` does not cover
+  `mail.example.com`.
+
+This holds whatever `require_verified_email` says. An address the provider does not vouch for never links, and
+neither does the dev sign-in (it reports no e-mail, so `add_user` refuses with it).
+
+```php
+'signin' => [
+    'provider' => 'oidc',
+    // …
+    'trusted_email_domains' => ['example.com'],
+],
+```
+
+`trusted_email_domains` is a security setting. List only domains whose mailboxes your organisation manages, and only
+with a sign-in app restricted to your organisation (Entra: single-tenant). Otherwise someone outside it who can
+register an address at that domain could take over an invitation. Microsoft Entra often reports no verified flag; use
+`trusted_email_domains`, or turn on the `xms_edov` optional claim in the app registration, which the site honours.
+
+**Roles and limits.**
+
+- Admins can appoint other admins. Chat-appointed admins can be removed again by other admins; config admins cannot
+  be removed or changed from the chat.
+- You cannot change your own role or remove yourself from the chat; ask another admin.
+- The last admin cannot be removed or demoted. If `config.php` has no admin, `site_health` warns about it.
+- A role change applies to the person's next request. Removing someone ends their tokens and browser sessions
+  at once.
+- Someone listed in both places keeps the role from `config.php`; `site_health` warns about it, and `remove_user`
+  clears only the chat entry.
+- Every change goes into the audit log (`user.added`, `user.role_changed`, `user.removed`, `user.linked`).
+
+The list of chat-added people is `data/users.json`. It is in backups, and a restore keeps the file the site already
+has; see [Operating](operating.md#restore-with-a-shell).
 
 ## Connect an AI client
 
