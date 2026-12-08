@@ -6,6 +6,8 @@ namespace ChatCms\Tests\Integration\Auth;
 
 use ChatCms\Auth\Upstream\Identity;
 use ChatCms\Error\UpstreamFailed;
+use ChatCms\Role;
+use ChatCms\Users\ManagedUser;
 use ChatCms\Tests\Support\FakeUpstream;
 use ChatCms\Tests\Support\OAuthHarness;
 use PHPUnit\Framework\TestCase;
@@ -363,6 +365,48 @@ final class AuthorizeFlowTest extends TestCase
         self::assertSame(403, $res->getStatusCode());
         self::assertSame($before, count($this->h->upstream->exchanges));
         self::assertSame(0, $this->flows());
+    }
+
+    private function deniedPage(Identity $who): string
+    {
+        $this->h->jar = [];
+        $id = $this->h->registerClient();
+        $up = $this->h->browse('POST', '/oauth/consent', ['csrf' => OAuthHarness::csrf($this->authorize($id)), 'decision' => 'approve']);
+        $state = OAuthHarness::query($up->getHeaderLine('Location'))['state'];
+        $this->h->signInAs($who);
+        $res = $this->h->browse('GET', '/oauth/callback?code=x&state=' . $state);
+        self::assertSame(403, $res->getStatusCode());
+        return (string) $res->getBody();
+    }
+
+    public function test_denied_page_shows_the_account_only_while_there_is_no_admin(): void
+    {
+        // No admin anywhere (the harness has a publisher and an editor): the line to paste into config.php.
+        $body = $this->deniedPage(new Identity('oidc', 'AAAA-sub-1', "O'Brien"));
+        self::assertStringContainsString('No admin is set up yet', $body);
+        self::assertStringContainsString(htmlspecialchars("['provider' => 'oidc', 'id' => 'AAAA-sub-1', 'name' => 'O\\'Brien', 'role' => 'admin'],", ENT_QUOTES), $body);
+
+        // A pending chat admin is not an admin yet.
+        $this->h->app->users->update(static fn (array $all): array => [[...$all, new ManagedUser('p@x.test', Role::Admin, null, null, null, 'github:7', '2026-12-03T10:00:00Z', null)], null]);
+        self::assertStringContainsString('AAAA-sub-2', $this->deniedPage(new Identity('oidc', 'AAAA-sub-2', 'Eve')));
+
+        // A linked chat admin is.
+        $this->h->app->users->update(static fn (array $all): array => [[...$all, new ManagedUser('c@x.test', Role::Admin, 'Carol', 'github', '42', 'github:7', '2026-12-03T10:00:00Z', '2026-12-03T10:00:00Z')], null]);
+        $body = $this->deniedPage(new Identity('oidc', 'AAAA-sub-3', 'Eve'));
+        self::assertStringContainsString('This account is not allowed to edit this site.', $body);
+        self::assertStringNotContainsString('AAAA-sub-3', $body);
+        self::assertStringNotContainsString('No admin is set up yet', $body);
+    }
+
+    public function test_denied_page_hides_the_account_when_config_has_an_admin(): void
+    {
+        $this->h->reconfigure(static function (array $c): array {
+            $c['users'][] = ['provider' => 'github', 'id' => 1, 'name' => 'root', 'role' => 'admin'];
+            return $c;
+        });
+        $body = $this->deniedPage(new Identity('oidc', 'AAAA-sub-4', 'Eve'));
+        self::assertStringContainsString('This account is not allowed to edit this site.', $body);
+        self::assertStringNotContainsString('AAAA-sub-4', $body);
     }
 
     public function test_response_has_iss_and_state(): void

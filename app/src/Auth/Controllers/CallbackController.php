@@ -25,6 +25,7 @@ use ChatCms\Config;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Error\UpstreamFailed;
 use ChatCms\Mcp\ActorResolver;
+use ChatCms\Role;
 use ChatCms\Store\AuditLog;
 use ChatCms\Users\EmailTrust;
 use ChatCms\Users\UserLinker;
@@ -267,8 +268,39 @@ final class CallbackController
         $res = $this->html->page('denied.html.twig', [
             'title' => $e === null ? 'Access denied' : 'Sign-in did not complete',
             'message' => $e === null ? self::NOT_ALLOWED : $e->getMessage(),
+            'config_line' => $who !== null && !$this->anyAdmin() ? self::configLine($who) : null,
         ], 403);
         return $this->flows->clearCookie($res);
+    }
+
+    /**
+     * Whether the site has an admin: in config.php, or linked from the chat (a pending invitation is none yet). Until
+     * it has one, the denied page offers the person's own account as the config.php line that makes them admin.
+     * A list that cannot be read counts as having one, so the account is then not shown.
+     */
+    private function anyAdmin(): bool
+    {
+        foreach ($this->config->users as $u) {
+            if ($u['role'] === Role::Admin->value) {
+                return true;
+            }
+        }
+        try {
+            foreach ($this->users->all() as $m) {
+                if ($m->role === Role::Admin && !$m->pending()) {
+                    return true;
+                }
+            }
+        } catch (\RuntimeException) {
+            return true;
+        }
+        return false;
+    }
+
+    private static function configLine(Identity $who): string
+    {
+        return "['provider' => " . var_export($who->provider, true) . ", 'id' => " . var_export($who->uid, true)
+            . ", 'name' => " . var_export($who->displayName, true) . ", 'role' => 'admin'],";
     }
 
     private static function providerLabel(string $name): string

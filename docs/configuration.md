@@ -69,8 +69,10 @@ Sign-ins with an unverified e-mail are refused unless `'require_verified_email' 
 that same token. With Microsoft Entra, the optional claim `xms_edov` (the e-mail domain is verified) in the ID token
 counts too; see [Managing people from the chat](#managing-people-from-the-chat).
 
-To find your `sub`, sign in once before you are in `users`: you get "This account is not allowed to edit this site",
-and the last `signin.denied` line in `data/audit-YYYY.log` carries it as `uid`.
+To find your `sub`, sign in once while the site has no admin yet: the "Access denied" page shows the line to add to
+`users` to make your account the admin. Once an admin exists (in `config.php`, or linked from the chat), the page no
+longer shows it; the account of every refused sign-in is still in `data/audit-YYYY.log`, as `uid` in its
+`signin.denied` line.
 
 If a sign-in does not complete, the page shows only a generic message; the cause (the provider's error answer, an
 issuer mismatch, a discovery document that cannot be read) goes to `data/logs/auth-errors.log`.
