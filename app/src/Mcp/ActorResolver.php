@@ -18,9 +18,11 @@ final class ActorResolver
 
     /**
      * Config users first (they win), then people added from the chat once linked to their account.
+     * NotAllowed only when the person is positively not on the list.
      *
      * @param array{provider:string, uid:string, client:string} $claims
      * @throws NotAllowed
+     * @throws \RuntimeException when data/users.json is unreadable and the person is not a config user
      */
     public function resolve(array $claims): Actor
     {
@@ -29,11 +31,9 @@ final class ActorResolver
         if ($user !== null) {
             return new Actor($id, $user['name'], Role::from($user['role']), $claims['client']);
         }
-        try {
-            $managed = $this->users->findLinked($claims['provider'], $claims['uid']);
-        } catch (\RuntimeException) {
-            $managed = null; // unreadable users.json: only the config users stay signed in
-        }
+        // An unreadable users.json is not "not allowed": the \RuntimeException propagates so callers never
+        // revoke or sign out on it. Config users above still resolve.
+        $managed = $this->users->findLinked($claims['provider'], $claims['uid']);
         if ($managed !== null) {
             return new Actor($id, $managed->name ?? $managed->email, $managed->role, $claims['client']);
         }

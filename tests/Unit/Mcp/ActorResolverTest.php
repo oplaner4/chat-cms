@@ -120,7 +120,13 @@ final class ActorResolverTest extends TestCase
         $r = $this->resolver();
         file_put_contents($this->store()->file(), '{not json');
         self::assertSame('alice', $r->resolve(['provider' => 'github', 'uid' => '7', 'client' => 'x'])->name);
-        $this->expectException(NotAllowed::class);
-        $r->resolve(['provider' => 'github', 'uid' => '42', 'client' => 'x']);
+        try {
+            $r->resolve(['provider' => 'github', 'uid' => '42', 'client' => 'x']);
+            self::fail('expected the read failure to surface');
+        } catch (NotAllowed) {
+            self::fail('a corrupt users.json must not read as "not allowed"');
+        } catch (\RuntimeException) {
+            self::assertTrue(true);
+        }
     }
 }

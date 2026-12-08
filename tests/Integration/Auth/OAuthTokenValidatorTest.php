@@ -7,7 +7,9 @@ namespace ChatCms\Tests\Integration\Auth;
 use ChatCms\Auth\Keys;
 use ChatCms\Auth\OAuthTokenValidator;
 use ChatCms\Auth\Upstream\Identity;
+use ChatCms\Role;
 use ChatCms\Tests\Support\OAuthHarness;
+use ChatCms\Users\ManagedUser;
 use Lcobucci\JWT\Encoding\ChainedFormatter;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer\Key\InMemory;
@@ -119,6 +121,27 @@ final class OAuthTokenValidatorTest extends TestCase
         self::assertNotFalse($res);
         openssl_pkey_export($res, $pem);
         self::assertNull($this->validator()->validate($this->craft([], [], $pem)));
+    }
+
+    public function test_corrupt_users_json_does_not_revoke_token_family(): void
+    {
+        $users = $this->h->app->users;
+        $users->update(static fn (array $before): array => [[new ManagedUser('carol@example.com', Role::Editor, 'Carol', 'github', '42', 'github:7', '2026-12-01T10:00:00Z', '2026-12-02T10:00:00Z')], null]);
+        $t = $this->h->fullLogin(new Identity('github', '42', 'Carol'));
+        $claims = ['provider' => 'github', 'uid' => '42', 'client' => 'Test Client'];
+        self::assertSame($claims, $this->validator()->validate($t['access_token']));
+
+        $good = (string) file_get_contents($users->file());
+        file_put_contents($users->file(), '{not json');
+        try {
+            $this->validator()->validate($t['access_token']);
+            self::fail('expected the read failure to surface');
+        } catch (\RuntimeException) {
+            // the request fails; nothing is revoked
+        }
+
+        file_put_contents($users->file(), $good);
+        self::assertSame($claims, $this->validator()->validate($t['access_token']));
     }
 
     public function test_revoked_family(): void
