@@ -14,6 +14,10 @@ use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
 use ChatCms\Auth\AuthApp;
 use ChatCms\Auth\AuthStore;
+use ChatCms\Auth\Http\Cookies;
+use ChatCms\Auth\Sessions\BrowserSessions;
+use ChatCms\Auth\TokenFamilies;
+use ChatCms\Auth\UserRevocation;
 use ChatCms\Auth\OAuthTokenValidator;
 use ChatCms\Mcp\Auth\CompositeTokenValidator;
 use ChatCms\Mcp\Auth\DevTokenValidator;
@@ -136,6 +140,20 @@ final class App
             $validators[] = $oauth;
         }
         return new McpEndpoint($this, new CompositeTokenValidator(...$validators));
+    }
+
+    /**
+     * Ends every token family and browser session of "provider:id" (audit 'user.revoked'). Needs no signin
+     * section: without one there is simply nothing to end.
+     *
+     * @return array{families:int, sessions:int}
+     */
+    public function revokeUser(string $user): array
+    {
+        $store = new AuthStore($this->paths, $this->clock);
+        $families = new TokenFamilies($store, $this->clock, $this->audit);
+        $sessions = new BrowserSessions($store, new Cookies($this->config), $this->clock);
+        return (new UserRevocation($families, $sessions, $this->audit))->revoke($user);
     }
 
     /** Null without a signin section: then no token was ever issued. The key path is resolved only when a token is checked. */

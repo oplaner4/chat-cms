@@ -100,9 +100,11 @@ final class McpEndpointTest extends TestCase
     public function test_tools_list_has_every_tool_with_schemas_and_annotations(): void
     {
         $tools = array_column($this->rpc('tools/list')['body']['result']['tools'], null, 'name');
-        self::assertSame(['check_upload', 'delete_entry', 'delete_media', 'describe_site', 'diff_releases', 'entry_history', 'export_site', 'get_audit_log', 'get_draft_changes', 'get_entry', 'get_media',
-            'import_media_from_url', 'list_entries', 'list_media', 'list_releases', 'patch_entry', 'preview', 'publish', 'purge_media', 'request_upload', 'rerender', 'restore_entry_version',
-            'rollback', 'save_entry', 'site_health', 'update_media'], array_keys(self::sorted($tools)));
+        self::assertSame(['add_user', 'check_upload', 'delete_entry', 'delete_media', 'describe_site', 'diff_releases', 'entry_history', 'export_site', 'get_audit_log', 'get_draft_changes', 'get_entry', 'get_media',
+            'import_media_from_url', 'list_entries', 'list_media', 'list_releases', 'list_users', 'patch_entry', 'preview', 'publish', 'purge_media', 'remove_user', 'request_upload', 'rerender', 'restore_entry_version',
+            'rollback', 'save_entry', 'set_user_role', 'site_health', 'update_media'], array_keys(self::sorted($tools)));
+        self::assertTrue($tools['remove_user']['annotations']['destructiveHint']);
+        self::assertTrue($tools['list_users']['annotations']['readOnlyHint']);
         self::assertTrue($tools['purge_media']['annotations']['destructiveHint']);
         self::assertTrue($tools['check_upload']['annotations']['readOnlyHint']);
         self::assertTrue($tools['publish']['annotations']['destructiveHint']);

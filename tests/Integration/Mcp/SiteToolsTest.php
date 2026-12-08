@@ -61,7 +61,7 @@ final class SiteToolsTest extends TestCase
 
     public function test_instructions_cover_the_workflow(): void
     {
-        foreach (['describe_site', 'base_version', 'preview', 'publish', 'rollback', 'delete_entry', 'Conflict', 'request_upload', 'check_upload', 'alt text', 'delete_media', 'purge_media'] as $w) {
+        foreach (['describe_site', 'base_version', 'preview', 'publish', 'rollback', 'delete_entry', 'Conflict', 'request_upload', 'check_upload', 'alt text', 'delete_media', 'purge_media', 'list_users', 'add_user', 'set_user_role', 'remove_user'] as $w) {
             self::assertStringContainsString($w, Instructions::TEXT);
         }
         self::assertLessThanOrEqual(1200, strlen(Instructions::TEXT));

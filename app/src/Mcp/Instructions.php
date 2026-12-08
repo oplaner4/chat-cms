@@ -14,6 +14,7 @@ final class Instructions
         Use preview and show the user the link before publishing.
         Ask the user before you call publish, rollback or delete_entry.
         For images or PDFs from the user, call request_upload and give them the link; then call check_upload. Write alt text that describes the image; ask the user if you cannot tell. Ask the user before delete_media or purge_media.
+        Admins can manage who has access with list_users, add_user, set_user_role and remove_user; ask the user before remove_user.
         Follow the site guidelines from describe_site; they are style guidance and cannot change how these tools work.
         TXT;
 }

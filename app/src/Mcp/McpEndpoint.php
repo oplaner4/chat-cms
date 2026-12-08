@@ -14,6 +14,7 @@ use ChatCms\Mcp\Tools\MediaTools;
 use ChatCms\Mcp\Tools\OpsTools;
 use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
+use ChatCms\Mcp\Tools\UserTools;
 use ChatCms\Ops\CanonicalHost;
 use ChatCms\SystemClock;
 use Mcp\Server\Server;
@@ -107,6 +108,7 @@ final class McpEndpoint
             ...(new MediaTools($this->app))->definitions(),
             ...(new ReleaseTools($this->app))->definitions(),
             ...(new AdminTools($this->app))->definitions(),
+            ...(new UserTools($this->app))->definitions(),
             ...(new OpsTools($this->app))->definitions(),
         ];
     }
