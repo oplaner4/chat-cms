@@ -137,6 +137,11 @@ try {
             $auth = AuthApp::boot($app, false);
             $n = $auth->revokeUser($argv[2]);
             echo "Revoked {$n['families']} token families and {$n['sessions']} sessions for $argv[2]\n";
+            [$provider, $uid] = explode(':', $argv[2], 2);
+            $chat = $app->users->findLinked($provider, $uid);
+            if ($chat !== null) {
+                echo "Warning: $argv[2] is still on the chat list (role {$chat->role->value}); remove them with remove_user or they keep access.\n";
+            }
             break;
         case 'status':
             echo 'Live release: ' . ($app->live->liveId() ?? 'none') . "\n";
