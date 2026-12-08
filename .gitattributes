@@ -1,0 +1,3 @@
+# Check out every text file with LF endings on every platform: the scripts and the
+# fingerprinted sources run and are hashed in Linux (Docker, CI), where CRLF breaks them.
+* text=auto eol=lf
