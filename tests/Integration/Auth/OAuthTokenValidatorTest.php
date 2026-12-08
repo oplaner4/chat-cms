@@ -133,12 +133,8 @@ final class OAuthTokenValidatorTest extends TestCase
 
         $good = (string) file_get_contents($users->file());
         file_put_contents($users->file(), '{not json');
-        try {
-            $this->validator()->validate($t['access_token']);
-            self::fail('expected the read failure to surface');
-        } catch (\RuntimeException) {
-            // the request fails; nothing is revoked
-        }
+        // validate() turns the read failure into null (401 on /mcp); it must not revoke the family.
+        self::assertNull($this->validator()->validate($t['access_token']));
 
         file_put_contents($users->file(), $good);
         self::assertSame($claims, $this->validator()->validate($t['access_token']));
