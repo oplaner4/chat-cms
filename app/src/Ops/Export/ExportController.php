@@ -48,7 +48,7 @@ final class ExportController
             return $this->gone();
         }
         $token = $r->getQueryParams()['t'] ?? null;
-        if ($actor->role !== Role::Publisher || !is_string($token)) {
+        if (!$actor->role->allows(Role::Publisher) || !is_string($token)) {
             return $this->gone();
         }
         $head = strtoupper($r->getMethod()) === 'HEAD';

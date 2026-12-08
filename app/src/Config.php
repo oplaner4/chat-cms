@@ -15,7 +15,7 @@ final readonly class Config
     /**
      * @param list<array{provider:string,id:string|int,name:string,role:string}> $users
      * @param array<string, array{provider:string, id:string|int, client:string}> $devTokens token => identity
-     * @param array{provider:string, client_id?:string, client_secret?:string, discovery_url?:string, require_verified_email?:bool}|null $signin
+     * @param array{provider:string, client_id?:string, client_secret?:string, discovery_url?:string, require_verified_email?:bool, trusted_email_domains:list<string>}|array{provider:'dev', trusted_email_domains:list<string>}|null $signin
      * @param array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool} $media
      * @param list<string> $cspOrigins extra https origins for the live site's Content-Security-Policy
      * @param list<string> $trustedProxies IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-*
@@ -32,6 +32,12 @@ final readonly class Config
         public array $trustedProxies = [],
         public int $exportMaxMediaBytes = self::EXPORT_MAX_MEDIA_BYTES,
     ) {
+    }
+
+    /** @return list<string> lower-case domains whose e-mail addresses may be let in on first sign-in; none without sign-in */
+    public function trustedEmailDomains(): array
+    {
+        return $this->signin['trusted_email_domains'] ?? [];
     }
 
     public static function fromFile(string $file): self
@@ -88,7 +94,7 @@ final readonly class Config
             }
             $role = $u['role'] ?? null;
             if (!is_string($role) || Role::tryFrom($role) === null) {
-                throw new SchemaError("Config: users[$i].role must be 'editor' or 'publisher'");
+                throw new SchemaError("Config: users[$i].role must be 'editor', 'publisher' or 'admin'");
             }
             $out[] = $u;
         }
@@ -228,7 +234,7 @@ final readonly class Config
         }
         $provider = $raw['provider'] ?? null;
         if ($provider === 'dev') {
-            return ['provider' => 'dev'];
+            return ['provider' => 'dev', 'trusted_email_domains' => []];
         }
         if ($provider !== 'github' && $provider !== 'oidc') {
             throw new SchemaError("Config: signin.provider must be 'github', 'oidc' or 'dev'");
@@ -255,6 +261,25 @@ final readonly class Config
             }
             $out['require_verified_email'] = $verified;
         }
+        $out['trusted_email_domains'] = self::trustedEmailDomainList($raw['trusted_email_domains'] ?? []);
         return $out;
+    }
+
+    /** @return list<string> */
+    private static function trustedEmailDomainList(mixed $raw): array
+    {
+        $valid = is_array($raw) && array_is_list($raw);
+        if ($valid) {
+            foreach ($raw as $domain) {
+                if (!is_string($domain) || preg_match('#^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$#D', $domain) !== 1) {
+                    $valid = false;
+                    break;
+                }
+            }
+        }
+        if (!$valid) {
+            throw new SchemaError('Config: signin.trusted_email_domains must be a list of lower-case domain names');
+        }
+        return $raw;
     }
 }

@@ -6,6 +6,7 @@ namespace ChatCms\Tests\Unit;
 
 use ChatCms\Config;
 use ChatCms\Error\SchemaError;
+use ChatCms\Role;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -147,8 +148,8 @@ final class ConfigTest extends TestCase
             'float id' => [['id' => 1.5] + $ok, 'users[2].id must be an integer or a non-empty string'],
             'missing name' => [array_diff_key($ok, ['name' => 1]), 'users[2].name must be a non-empty string'],
             'int name' => [['name' => 3] + $ok, 'users[2].name must be a non-empty string'],
-            'missing role' => [array_diff_key($ok, ['role' => 1]), "users[2].role must be 'editor' or 'publisher'"],
-            'bad role' => [['role' => 'admin'] + $ok, "users[2].role must be 'editor' or 'publisher'"],
+            'missing role' => [array_diff_key($ok, ['role' => 1]), "users[2].role must be 'editor', 'publisher' or 'admin'"],
+            'bad role' => [['role' => 'root'] + $ok, "users[2].role must be 'editor', 'publisher' or 'admin'"],
         ];
     }
 
@@ -174,6 +175,32 @@ final class ConfigTest extends TestCase
         self::assertArrayHasKey($ok, Config::fromFile($this->cfg(['base_url' => 'http://localhost:8080', 'dev_tokens' => [$ok => ['provider' => 'github', 'id' => 7]]]))->devTokens);
     }
 
+    public function test_admin_role_is_accepted(): void
+    {
+        $users = [['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'admin']];
+        $config = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'users' => $users]));
+        self::assertSame(Role::Admin, Role::from($config->users[0]['role']));
+    }
+
+    public function test_trusted_email_domains_default_and_validation(): void
+    {
+        $base = ['base_url' => 'https://example.com'];
+        $gh = ['provider' => 'github', 'client_id' => 'id', 'client_secret' => 's3cret'];
+        self::assertSame([], Config::fromFile($this->cfg($base))->trustedEmailDomains());
+        self::assertSame([], Config::fromFile($this->cfg($base + ['signin' => $gh]))->trustedEmailDomains());
+        $domains = ['dlubal.com', 'mail.example.org'];
+        self::assertSame($domains, Config::fromFile($this->cfg($base + ['signin' => $gh + ['trusted_email_domains' => $domains]]))->trustedEmailDomains());
+
+        foreach ([['Dlubal.com'], ['localhost'], ['a b.com'], [5], 'dlubal.com', ['a.com' => 'b.com']] as $bad) {
+            try {
+                Config::fromFile($this->cfg($base + ['signin' => $gh + ['trusted_email_domains' => $bad]]));
+                self::fail('expected SchemaError');
+            } catch (SchemaError $e) {
+                self::assertStringContainsString('Config: signin.trusted_email_domains must be a list of lower-case domain names', $e->getMessage());
+            }
+        }
+    }
+
     public function test_signin_absent_is_null(): void
     {
         self::assertNull(Config::fromFile($this->cfg(['base_url' => 'https://example.com']))->signin);
@@ -183,13 +210,13 @@ final class ConfigTest extends TestCase
     {
         $base = ['base_url' => 'https://example.com'];
         $gh = ['provider' => 'github', 'client_id' => 'id', 'client_secret' => 's3cret'];
-        self::assertSame($gh, Config::fromFile($this->cfg($base + ['signin' => $gh]))->signin);
+        self::assertSame($gh + ['trusted_email_domains' => []], Config::fromFile($this->cfg($base + ['signin' => $gh]))->signin);
 
         $oidc = ['provider' => 'oidc', 'discovery_url' => 'https://idp.example/.well-known/openid-configuration', 'client_id' => 'id', 'client_secret' => 's3cret'];
-        self::assertSame($oidc + ['require_verified_email' => true], Config::fromFile($this->cfg($base + ['signin' => $oidc]))->signin);
+        self::assertSame($oidc + ['require_verified_email' => true, 'trusted_email_domains' => []], Config::fromFile($this->cfg($base + ['signin' => $oidc]))->signin);
         self::assertFalse(Config::fromFile($this->cfg($base + ['signin' => $oidc + ['require_verified_email' => false]]))->signin['require_verified_email']);
 
-        self::assertSame(['provider' => 'dev'], Config::fromFile($this->cfg($base + ['signin' => ['provider' => 'dev']]))->signin);
+        self::assertSame(['provider' => 'dev', 'trusted_email_domains' => []], Config::fromFile($this->cfg($base + ['signin' => ['provider' => 'dev']]))->signin);
     }
 
     /** @param array<string,mixed> $signin */
