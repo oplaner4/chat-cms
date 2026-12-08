@@ -28,7 +28,7 @@ final class GitHubProvider implements UpstreamProvider
     public function authorizationUrl(string $state, string $redirectUri): array
     {
         $p = $this->league($redirectUri);
-        $url = $p->getAuthorizationUrl(['state' => $state, 'scope' => ['read:user']]);
+        $url = $p->getAuthorizationUrl(['state' => $state, 'scope' => ['read:user', 'user:email']]);
         return ['url' => $url, 'verifier' => (string) $p->getPkceCode()];
     }
 
@@ -50,7 +50,32 @@ final class GitHubProvider implements UpstreamProvider
             throw new UpstreamFailed();
         }
         $email = $user['email'] ?? null;
-        return new Identity('github', (string) $id, $login, is_string($email) && $email !== '' ? $email : null, null);
+        $email = is_string($email) && $email !== '' ? $email : null;
+        $verified = null;
+        $primary = $this->primaryEmail($p, $token);
+        if ($primary !== null) {
+            [$email, $verified] = $primary;
+        }
+        return new Identity('github', (string) $id, $login, $email, $verified);
+    }
+
+    /**
+     * The primary address from /user/emails with GitHub's verified flag; null on any failure, so sign-in never depends on it.
+     *
+     * @return array{string, bool}|null
+     */
+    private function primaryEmail(Github $p, AccessToken $token): ?array
+    {
+        try {
+            $list = $p->getParsedResponse($p->getAuthenticatedRequest('GET', 'https://api.github.com/user/emails', $token));
+            foreach (is_array($list) ? $list : [] as $row) {
+                if (is_array($row) && ($row['primary'] ?? null) === true && is_string($row['email'] ?? null) && $row['email'] !== '') {
+                    return [$row['email'], ($row['verified'] ?? null) === true];
+                }
+            }
+        } catch (\Throwable) {
+        }
+        return null;
     }
 
     private function league(string $redirectUri): Github

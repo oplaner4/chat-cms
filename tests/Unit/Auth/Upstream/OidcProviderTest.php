@@ -95,6 +95,18 @@ final class OidcProviderTest extends TestCase
         $p->identity('c', 'v', 'https://cms.test/cb');
     }
 
+    public function test_xms_edov_true_counts_as_verified(): void
+    {
+        $p = $this->provider(self::flow(['sub' => 'u1', 'name' => 'Alice', 'email' => 'a@x.test', 'xms_edov' => true]));
+        self::assertEquals(new Identity('oidc', 'u1', 'Alice', 'a@x.test', true), $p->identity('c', 'v', 'https://cms.test/cb'));
+    }
+
+    public function test_xms_edov_string_is_not_verified(): void
+    {
+        $p = $this->provider(self::flow(['sub' => 'u1', 'email' => 'a@x.test', 'xms_edov' => 'true']), false);
+        self::assertFalse($p->identity('c', 'v', 'https://cms.test/cb')->emailVerified);
+    }
+
     public function test_verified_email_gives_identity(): void
     {
         $p = $this->provider(self::flow(['sub' => 'u1', 'name' => 'Alice', 'email' => 'a@x.test', 'email_verified' => true]));
