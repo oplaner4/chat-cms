@@ -1,7 +1,5 @@
 # chat-cms
 
-[![M8ven Score](https://m8ven.ai/badge/mcp/oplaner4/chat-cms)](https://m8ven.ai/mcp/oplaner4/chat-cms?s=readme)
-
 A small website whose content is managed only from an AI chat. You connect an AI agent to your site over MCP and ask
 it to write pages, add images, preview and publish. Any MCP client that supports remote servers with OAuth sign-in
 works; it is developed with Claude and tested with Claude Code. There is no admin panel. Visitors get plain static
