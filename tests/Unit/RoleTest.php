@@ -16,4 +16,12 @@ final class RoleTest extends TestCase
         self::assertTrue(Role::Editor->allows(Role::Editor));
         self::assertFalse(Role::Editor->allows(Role::Publisher));
     }
+
+    public function test_roles_rank_editor_publisher_admin(): void
+    {
+        self::assertTrue(Role::Admin->allows(Role::Publisher));
+        self::assertTrue(Role::Admin->allows(Role::Admin));
+        self::assertFalse(Role::Publisher->allows(Role::Admin));
+        self::assertFalse(Role::Editor->allows(Role::Admin));
+    }
 }

@@ -18,4 +18,9 @@ final class Actors
     {
         return new Actor('github:' . $name, $name, Role::Publisher, 'test');
     }
+
+    public static function admin(string $name = 'adm'): Actor
+    {
+        return new Actor('github:' . $name, $name, Role::Admin, 'test');
+    }
 }

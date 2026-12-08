@@ -116,4 +116,17 @@ final class ExportControllerTest extends TestCase
         self::assertSame(410, $this->get($token, $this->session('99'))->getStatusCode());
         self::assertSame(200, $this->get($token, $this->session('7'))->getStatusCode());
     }
+
+    public function test_admin_may_download_backup(): void
+    {
+        $c = $this->h->app->config;
+        $users = [...$c->users, ['provider' => 'github', 'id' => 9, 'name' => 'carol', 'role' => 'admin']];
+        $controller = new ExportController($this->exporter, $this->sessions, new \ChatCms\Config($c->baseUrl, $c->allowSetup, $c->retention, $users));
+        $built = $this->exporter->build();
+        $carol = new \ChatCms\Actor('github:9', 'carol', \ChatCms\Role::Admin, 'test');
+        $token = $this->exporter->issueDownload($carol, $built['file'])['url_token'];
+        $r = (new Psr17Factory())->createServerRequest('GET', 'http://localhost:8080/export?t=' . $token)
+            ->withQueryParams(['t' => $token])->withHeader('Cookie', 'chatcms_session=' . $this->session('9'));
+        self::assertSame(200, $controller->download($r)->getStatusCode());
+    }
 }

@@ -18,9 +18,10 @@ return [
 
     // People allowed to use the chat and the preview (the allow-list). Removing someone here cuts their access at once.
     // provider: 'github' (numeric account id) or 'oidc' (the sub claim). Roles: 'editor' edits the draft;
-    // 'publisher' also publishes, rolls back, purges media, makes backups and runs site_health.
+    // 'publisher' also publishes, rolls back, purges media, makes backups and runs site_health; 'admin' can do
+    // everything a publisher can.
     'users' => [
-        // ['provider' => 'github', 'id' => 1234567, 'name' => 'alice', 'role' => 'publisher'],
+        // ['provider' => 'github', 'id' => 1234567, 'name' => 'alice', 'role' => 'admin'],
     ],
 
     // Development only: honoured only when the environment variable CHATCMS_DEV_AUTH=1.
@@ -38,6 +39,11 @@ return [
     //     'client_secret' => '...',
     //     'require_verified_email' => true, // default true
     // ],
+    // Either provider also takes, inside 'signin':
+    //     // Only domains whose mailboxes your organisation manages, and only with a sign-in app restricted to your
+    //     // organisation (Entra: single-tenant). People added from the chat with such an address are let in on first
+    //     // sign-in.
+    //     'trusted_email_domains' => ['example.com'],
     // Development only: no upstream login; usable only when the environment variable CHATCMS_DEV_AUTH=1.
     // 'signin' => ['provider' => 'dev'],
 
