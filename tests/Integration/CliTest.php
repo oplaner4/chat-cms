@@ -209,6 +209,24 @@ final class CliTest extends TestCase
         self::assertStringNotContainsString('Warning', $out . $err);
     }
 
+    public function test_revoke_user_succeeds_when_the_chat_list_is_unreadable(): void
+    {
+        $this->cms('init');
+        $paths = new Paths($this->site->paths->app, $this->tmpData, $this->tmpPublic);
+        $clock = new FixedClock(gmdate('Y-m-d\TH:i:s\Z')); // the CLI runs on the real clock
+        $store = new AuthStore($paths, $clock);
+        $bob = (new TokenFamilies($store, $clock, new AuditLog($paths, $clock)))->start('github:8', 'c_000000000000000000000001', 'http://localhost:8080/mcp');
+        file_put_contents($this->tmpData . '/users.json', '{not json');
+
+        [$code, $out, $err] = $this->cms('revoke-user', 'github:8');
+        self::assertSame(0, $code, $err);
+        self::assertSame("Revoked 1 token families and 0 sessions for github:8\n", $out);
+        self::assertStringStartsWith('Warning: could not read the chat list (data/users.json): Invalid JSON in ', $err);
+        self::assertStringEndsWith("; check it with list_users once it is repaired.\n", $err);
+        self::assertStringNotContainsString('Error:', $err);
+        self::assertNotNull($store->get('oauth_families', $bob)['revoked_at']);
+    }
+
     public function test_backup_then_restore_on_an_empty_site(): void
     {
         $this->cms('init');
