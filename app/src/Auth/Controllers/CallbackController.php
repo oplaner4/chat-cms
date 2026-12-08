@@ -252,10 +252,13 @@ final class CallbackController
         );
     }
 
-    /** Ends the flow with the denied page; audit signin.denied (no actor). */
+    /** Ends the flow with the denied page; audit signin.denied (no actor); the cause of a failure goes to the auth error log. */
     private function deny(string $flowId, ?UpstreamFailed $e, string $provider, ?Identity $who = null, bool $emailNotTrusted = false): ResponseInterface
     {
         $this->flows->delete($flowId);
+        if ($e?->detail !== null) {
+            $this->errors->log(UpstreamFailed::class, "callback ({$provider}): {$e->detail}");
+        }
         $this->audit->append(null, 'signin.denied', [
             'provider' => $who?->provider ?? $provider,
             'uid' => $who?->uid,

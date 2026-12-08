@@ -165,6 +165,86 @@ final class OidcProviderTest extends TestCase
         self::assertEquals(new Identity('oidc', 'u1', 'Alice', null, true), $p->identity('c', 'v', 'https://cms.test/cb'));
     }
 
+    /** @return list<Response> discovery cached by an earlier call: token (with ID token) and userinfo */
+    private static function tokenFlow(array $idClaims, array $userinfo): array
+    {
+        return [
+            self::json(['access_token' => 't', 'token_type' => 'Bearer', 'id_token' => self::idToken($idClaims + ['iss' => 'https://idp.test'])]),
+            self::json($userinfo),
+        ];
+    }
+
+    public function test_verification_in_the_id_token_counts(): void
+    {
+        // Entra's userinfo has no email_verified and no xms_edov; only its ID token can carry them.
+        $this->provider([self::json(self::doc())])->authorizationUrl('s', 'https://cms.test/cb');
+        foreach (['xms_edov' => true, 'email_verified' => true] as $claim => $v) {
+            $p = $this->provider(self::tokenFlow(['sub' => 'u1', 'email' => 'a@x.test', $claim => $v], ['sub' => 'u1', 'name' => 'Alice', 'email' => 'a@x.test']));
+            self::assertEquals(new Identity('oidc', 'u1', 'Alice', 'a@x.test', true), $p->identity('c', 'v', 'https://cms.test/cb'), $claim);
+        }
+        // The e-mail of the ID token is used when userinfo has none.
+        $p = $this->provider(self::tokenFlow(['sub' => 'u1', 'email' => 'a@x.test', 'xms_edov' => true], ['sub' => 'u1', 'name' => 'Alice']));
+        self::assertEquals(new Identity('oidc', 'u1', 'Alice', 'a@x.test', true), $p->identity('c', 'v', 'https://cms.test/cb'));
+    }
+
+    public function test_id_token_verification_of_another_address_does_not_count(): void
+    {
+        $this->provider([self::json(self::doc())])->authorizationUrl('s', 'https://cms.test/cb');
+        $p = $this->provider(self::tokenFlow(['sub' => 'u1', 'email' => 'a@x.test', 'xms_edov' => true], ['sub' => 'u1', 'email' => 'b@x.test']), false);
+        $who = $p->identity('c', 'v', 'https://cms.test/cb');
+        self::assertSame('b@x.test', $who->email);
+        self::assertFalse($who->emailVerified);
+        // Without an e-mail in the ID token its flag vouches for nothing.
+        $p = $this->provider(self::tokenFlow(['sub' => 'u1', 'xms_edov' => true], ['sub' => 'u1', 'email' => 'a@x.test']), false);
+        self::assertFalse($p->identity('c', 'v', 'https://cms.test/cb')->emailVerified);
+    }
+
+    public function test_userinfo_of_another_subject_is_refused(): void
+    {
+        $this->provider([self::json(self::doc())])->authorizationUrl('s', 'https://cms.test/cb');
+        $p = $this->provider(self::tokenFlow(['sub' => 'u1'], ['sub' => 'u2', 'email_verified' => true]));
+        try {
+            $p->identity('c', 'v', 'https://cms.test/cb');
+            self::fail('expected UpstreamFailed');
+        } catch (UpstreamFailed $e) {
+            self::assertSame(UpstreamFailed::GENERIC, $e->getMessage());
+            self::assertStringContainsString('subject', (string) $e->detail);
+        }
+    }
+
+    public function test_failures_keep_their_cause_for_the_log(): void
+    {
+        // Token endpoint error: the provider's own description (Entra: AADSTS…), never shown to the person.
+        $p = $this->provider([self::json(self::doc()), new Response(401, ['Content-Type' => 'application/json'], '{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided."}')]);
+        try {
+            $p->identity('c', 'v', 'https://cms.test/cb');
+            self::fail('expected UpstreamFailed');
+        } catch (UpstreamFailed $e) {
+            self::assertSame(UpstreamFailed::GENERIC, $e->getMessage());
+            self::assertStringContainsString('invalid_client', (string) $e->detail);
+            self::assertStringContainsString('AADSTS7000215', (string) $e->detail);
+        }
+        // Issuer mismatch names both issuers.
+        $p = $this->provider([self::json(['access_token' => 't', 'token_type' => 'Bearer', 'id_token' => self::idToken(['iss' => 'https://other.test', 'sub' => 'u1'])]), self::json(['sub' => 'u1'])]);
+        try {
+            $p->identity('c', 'v', 'https://cms.test/cb');
+            self::fail('expected UpstreamFailed');
+        } catch (UpstreamFailed $e) {
+            self::assertStringContainsString('https://other.test', (string) $e->detail);
+            self::assertStringContainsString('https://idp.test', (string) $e->detail);
+        }
+        // Discovery that cannot be read.
+        $this->site->destroy();
+        $this->site = TempSite::create();
+        $p = $this->provider([new Response(404)]);
+        try {
+            $p->authorizationUrl('s', 'https://cms.test/cb');
+            self::fail('expected UpstreamFailed');
+        } catch (UpstreamFailed $e) {
+            self::assertStringContainsString('discovery', (string) $e->detail);
+        }
+    }
+
     public function test_discovery_must_be_complete_and_https(): void
     {
         foreach ([self::doc(['userinfo_endpoint' => 'http://idp.test/userinfo']), array_diff_key(self::doc(), ['issuer' => 1])] as $bad) {

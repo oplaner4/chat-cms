@@ -60,10 +60,20 @@ Register a web application with the provider, redirect URI `{base_url}/oauth/cal
 'users' => [['provider' => 'oidc', 'id' => '<the sub claim>', 'name' => 'alice', 'role' => 'publisher']],
 ```
 
-Sign-ins with an unverified e-mail are refused unless `'require_verified_email' => false`.
+Register it as a confidential client (one with a client secret, for a server-side web application, not a
+single-page or mobile app). The discovery URL must name a single issuer: multi-tenant endpoints whose discovery
+document names a placeholder issuer do not work, since the ID token never matches it.
 
-With Microsoft Entra, the optional claim `xms_edov` (the e-mail domain is verified) is honoured when the token carries
-it; see [Managing people from the chat](#managing-people-from-the-chat).
+Sign-ins with an unverified e-mail are refused unless `'require_verified_email' => false`. The site takes
+`email_verified` from the userinfo answer or from the ID token; the ID token's flag counts only for the address in
+that same token. With Microsoft Entra, the optional claim `xms_edov` (the e-mail domain is verified) in the ID token
+counts too; see [Managing people from the chat](#managing-people-from-the-chat).
+
+To find your `sub`, sign in once before you are in `users`: you get "This account is not allowed to edit this site",
+and the last `signin.denied` line in `data/audit-YYYY.log` carries it as `uid`.
+
+If a sign-in does not complete, the page shows only a generic message; the cause (the provider's error answer, an
+issuer mismatch, a discovery document that cannot be read) goes to `data/logs/auth-errors.log`.
 
 ### Local testing without an outside account
 
@@ -107,8 +117,9 @@ neither does the dev sign-in (it reports no e-mail, so `add_user` refuses with i
 
 `trusted_email_domains` is a security setting. List only domains whose mailboxes your organisation manages, and only
 with a sign-in app restricted to your organisation (Entra: single-tenant). Otherwise someone outside it who can
-register an address at that domain could take over an invitation. Microsoft Entra often reports no verified flag; use
-`trusted_email_domains`, or turn on the `xms_edov` optional claim in the app registration, which the site honours.
+register an address at that domain could take over an invitation. Microsoft Entra reports no verified flag unless the
+ID token carries the `xms_edov` optional claim; use `trusted_email_domains`, or add `email` and `xms_edov` to the ID
+token in the app registration.
 
 **Roles and limits.**
 

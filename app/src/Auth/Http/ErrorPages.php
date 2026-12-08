@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Auth\Http;
 
 use ChatCms\Clock;
+use ChatCms\Error\UpstreamFailed;
 use ChatCms\Paths;
 use Psr\Http\Message\ResponseInterface;
 
@@ -33,7 +34,8 @@ final class ErrorPages
 
     public function unexpected(\Throwable $e): ResponseInterface
     {
-        return $this->page(500, 'Something went wrong', 'The sign-in could not be completed. Please try again.', $e->getMessage(), $e);
+        $detail = $e instanceof UpstreamFailed && $e->detail !== null ? $e->detail : $e->getMessage();
+        return $this->page(500, 'Something went wrong', 'The sign-in could not be completed. Please try again.', $detail, $e);
     }
 
     /** @return string the incident id */
