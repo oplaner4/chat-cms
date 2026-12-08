@@ -50,7 +50,7 @@ final class MediaToolsTest extends TestCase
         $app = $this->h->app;
         $controller = new UploadController(
             new UploadTickets(new AuthStore($app->paths, $app->clock), $app->clock),
-            new ActorResolver($app->config),
+            new ActorResolver($app->config, $app->users),
             $app->media,
             new MediaLimits($app->config),
             new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent')),
@@ -141,7 +141,7 @@ final class MediaToolsTest extends TestCase
             $clock = new FixedClock('2026-12-03T10:00:00Z');
             $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock);
             $app->installer->install();
-            $runner = new ToolRunner(new ActorResolver($app->config), new ErrorPresenter($app->paths, $clock));
+            $runner = new ToolRunner(new ActorResolver($app->config, $app->users), new ErrorPresenter($app->paths, $clock));
             $tool = null;
             foreach ((new MediaTools($app))->definitions() as $d) {
                 $tool = $d->name === 'request_upload' ? $d : $tool;
@@ -164,7 +164,7 @@ final class MediaToolsTest extends TestCase
         $withoutBob = new Config('http://localhost:8080', false, 20, [['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher']]);
         $controller = new UploadController(
             new UploadTickets(new AuthStore($app->paths, $app->clock), $app->clock),
-            new ActorResolver($withoutBob),
+            new ActorResolver($withoutBob, $app->users),
             $app->media,
             new MediaLimits($app->config),
             new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent')),

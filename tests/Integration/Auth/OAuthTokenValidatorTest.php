@@ -32,7 +32,7 @@ final class OAuthTokenValidatorTest extends TestCase
     private function validator(): OAuthTokenValidator
     {
         $server = $this->h->auth->server;
-        return new OAuthTokenValidator(static fn (): string => $server->publicKeyPath(), $this->h->auth->families, $this->h->app->config, $this->h->app->clock);
+        return new OAuthTokenValidator(static fn (): string => $server->publicKeyPath(), $this->h->auth->families, $this->h->app->config, $this->h->app->clock, $this->h->app->users);
     }
 
     /** @return array<string, mixed> */

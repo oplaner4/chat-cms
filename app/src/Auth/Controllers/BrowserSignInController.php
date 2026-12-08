@@ -17,6 +17,7 @@ use ChatCms\Auth\Upstream\UpstreamProvider;
 use ChatCms\Config;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Mcp\ActorResolver;
+use ChatCms\Users\UserStore;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -45,6 +46,7 @@ final class BrowserSignInController
     /** @param \Closure(): UpstreamProvider $upstream */
     public function __construct(
         private readonly Config $config,
+        UserStore $users,
         private readonly bool $devAuth,
         private readonly Flows $flows,
         private readonly AuthStore $store,
@@ -55,7 +57,7 @@ final class BrowserSignInController
         private readonly \Closure $upstream,
     ) {
         $this->http = new Psr17Factory();
-        $this->resolver = new ActorResolver($config);
+        $this->resolver = new ActorResolver($config, $users);
     }
 
     /**

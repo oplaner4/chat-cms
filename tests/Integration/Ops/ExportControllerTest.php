@@ -29,7 +29,7 @@ final class ExportControllerTest extends TestCase
         $store = new AuthStore($app->paths, $app->clock);
         $this->exporter = new SiteExporter($app, $store, $app->clock);
         $this->sessions = new BrowserSessions($store, new Cookies($app->config), $app->clock);
-        $this->controller = new ExportController($this->exporter, $this->sessions, $app->config);
+        $this->controller = new ExportController($this->exporter, $this->sessions, $app->config, $app->users);
     }
 
     protected function tearDown(): void
@@ -121,7 +121,7 @@ final class ExportControllerTest extends TestCase
     {
         $c = $this->h->app->config;
         $users = [...$c->users, ['provider' => 'github', 'id' => 9, 'name' => 'carol', 'role' => 'admin']];
-        $controller = new ExportController($this->exporter, $this->sessions, new \ChatCms\Config($c->baseUrl, $c->allowSetup, $c->retention, $users));
+        $controller = new ExportController($this->exporter, $this->sessions, new \ChatCms\Config($c->baseUrl, $c->allowSetup, $c->retention, $users), $this->h->app->users);
         $built = $this->exporter->build();
         $carol = new \ChatCms\Actor('github:9', 'carol', \ChatCms\Role::Admin, 'test');
         $token = $this->exporter->issueDownload($carol, $built['file'])['url_token'];

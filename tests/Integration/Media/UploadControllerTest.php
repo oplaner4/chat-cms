@@ -46,7 +46,7 @@ final class UploadControllerTest extends TestCase
         $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true, 'exif' => true]);
         // The system pages ship with the code.
         $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
-        $this->c = new UploadController($this->tickets, new ActorResolver($config), $this->app->media, $limits, $html);
+        $this->c = new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $this->app->media, $limits, $html);
         $this->f = new Psr17Factory();
     }
 
@@ -174,7 +174,7 @@ final class UploadControllerTest extends TestCase
         ], [], null, ['max_bytes' => 1000] + Config::MEDIA_DEFAULTS);
         $limits = new MediaLimits($config, static fn (string $n): string => '-1');
         $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
-        $c = new UploadController($this->tickets, new ActorResolver($config), $this->app->media, $limits, $html);
+        $c = new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $this->app->media, $limits, $html);
         $issued = $this->tickets->issue(self::ALICE, 'alt', 'purpose');
         $r = $c->receive($this->raw($issued['url_token'], str_repeat('x', 5000)));
         self::assertSame(422, $r->getStatusCode());

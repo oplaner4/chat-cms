@@ -24,6 +24,7 @@ use ChatCms\Error\NotAllowed;
 use ChatCms\Error\UpstreamFailed;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Store\AuditLog;
+use ChatCms\Users\UserStore;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
@@ -45,6 +46,7 @@ final class CallbackController
     /** @param \Closure(): UpstreamProvider $upstream */
     public function __construct(
         private readonly Config $config,
+        UserStore $users,
         private readonly ClientRegistry $clients,
         private readonly ServerFactory $server,
         private readonly Flows $flows,
@@ -56,7 +58,7 @@ final class CallbackController
         private readonly \Closure $upstream,
     ) {
         $this->http = new Psr17Factory();
-        $this->resolver = new ActorResolver($config);
+        $this->resolver = new ActorResolver($config, $users);
     }
 
     public function callback(ServerRequestInterface $r): ResponseInterface

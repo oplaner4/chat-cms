@@ -93,12 +93,12 @@ try {
             $auth = AuthApp::boot($app, $devAuth);
             $auth->routes($router);
             // Backup downloads need the browser session of the publisher who asked (HEAD never uses the link up).
-            $router->add('GET', '/export', static fn ($request) => (new ExportController($app->exporter(), $auth->sessions, $config))->download($request));
+            $router->add('GET', '/export', static fn ($request) => (new ExportController($app->exporter(), $auth->sessions, $config, $app->users))->download($request));
         }
         // Upload links work without sign-in (the ticket is the credential), so these routes always exist.
         $upload = static fn (): UploadController => new UploadController(
             new UploadTickets(new AuthStore($paths, $app->clock), $app->clock),
-            new ActorResolver($config),
+            new ActorResolver($config, $app->users),
             $app->media,
             new MediaLimits($config),
             $html,
