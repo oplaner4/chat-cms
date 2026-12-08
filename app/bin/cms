@@ -138,7 +138,13 @@ try {
             $n = $auth->revokeUser($argv[2]);
             echo "Revoked {$n['families']} token families and {$n['sessions']} sessions for $argv[2]\n";
             [$provider, $uid] = explode(':', $argv[2], 2);
-            $chat = $app->users->findLinked($provider, $uid);
+            // The revocation is done: an unreadable chat list only costs the reminder, not the exit code.
+            try {
+                $chat = $app->users->findLinked($provider, $uid);
+            } catch (\RuntimeException $e) {
+                fwrite(STDERR, "Warning: could not read the chat list (data/users.json): {$e->getMessage()}; check it with list_users once it is repaired.\n");
+                break;
+            }
             if ($chat !== null) {
                 echo "Warning: $argv[2] is still on the chat list (role {$chat->role->value}); remove them with remove_user or they keep access.\n";
             }
