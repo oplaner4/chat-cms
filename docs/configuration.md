@@ -40,7 +40,7 @@ The same sign-in serves the chat connector (OAuth) and the draft preview at `{ba
 3. Add yourself to `users` with your **numeric** GitHub id (not the login name), from
    `https://api.github.com/users/<login>` (field `id`):
    ```php
-   'users' => [['provider' => 'github', 'id' => 1234567, 'name' => 'alice', 'role' => 'publisher']],
+   'users' => [['provider' => 'github', 'id' => 1234567, 'name' => 'alice', 'role' => 'admin']],
    ```
 
 GitHub sign-in asks for the `user:email` permission so the site can read your verified e-mail addresses (only
@@ -89,7 +89,8 @@ the chat; nobody needs to edit a PHP file for that.
 **When is a person linked?** Only when the e-mail the sign-in provider reports is trusted:
 
 - the provider confirmed it is verified (`email_verified` for OpenID Connect; for GitHub the primary address
-  with its verified flag, which needs the `user:email` permission the sign-in asks for), or
+  with its verified flag, which needs the `user:email` permission the sign-in asks for; GitHub links only the
+  primary verified address of the account, so the invited address must be that one), or
 - its domain is in `signin.trusted_email_domains`. The match is exact: `example.com` does not cover
   `mail.example.com`.
 
@@ -118,7 +119,9 @@ register an address at that domain could take over an invitation. Microsoft Entr
 - A role change applies to the person's next request. Removing someone ends their tokens and browser sessions
   at once.
 - Someone listed in both places keeps the role from `config.php`; `site_health` warns about it, and `remove_user`
-  clears only the chat entry.
+  clears only the chat entry. Taking them out of `config.php` does not cut their access while the chat entry
+  remains: they keep their chat role, possibly admin. `list_users` marks them `also_in_chat`; remove them with
+  `remove_user` too.
 - Every change goes into the audit log (`user.added`, `user.role_changed`, `user.removed`, `user.linked`).
 
 The list of chat-added people is `data/users.json`. It is in backups, and a restore keeps the file the site already
@@ -129,7 +132,8 @@ has; see [Operating](operating.md#restore-with-a-shell).
 The MCP address of your site is `{base_url}/mcp` (Streamable HTTP). The server is standard MCP with standard OAuth
 2.1 sign-in, so it is not tied to one vendor: any client that can add a remote MCP server with OAuth works. The
 client registers itself (Client ID Metadata Documents or dynamic client registration), you approve it on this site's
-consent page and sign in, and your role comes from `users`. In other clients, add a remote (HTTP) MCP server with the
+consent page and sign in, and your role comes from `users` in `config.php` or from the list of people added from the
+chat. In other clients, add a remote (HTTP) MCP server with the
 URL `{base_url}/mcp` as their documentation describes.
 
 Claude, the client it is developed with:
