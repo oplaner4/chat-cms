@@ -343,6 +343,17 @@ final class AuthorizeFlowTest extends TestCase
         self::assertSame(0, $this->flows());
         self::assertCount(2, $this->h->app->audit->read(10, null, 'signin.denied'));
 
+        // A failure with a cause: the person sees the generic message, the cause goes to the auth error log.
+        $this->h->jar = [];
+        $up = $this->h->browse('POST', '/oauth/consent', ['csrf' => OAuthHarness::csrf($this->authorize($id)), 'decision' => 'approve']);
+        $state = OAuthHarness::query($up->getHeaderLine('Location'))['state'];
+        $this->h->upstream->willFail(new UpstreamFailed(UpstreamFailed::GENERIC, 'token endpoint: invalid_client: AADSTS7000215'));
+        $res = $this->h->browse('GET', '/oauth/callback?code=x&state=' . $state);
+        self::assertSame(403, $res->getStatusCode());
+        self::assertStringNotContainsString('AADSTS7000215', (string) $res->getBody());
+        $log = (string) file_get_contents($this->h->site->paths->data . '/logs/auth-errors.log');
+        self::assertStringContainsString('token endpoint: invalid_client: AADSTS7000215', $log);
+
         // The upstream reports an error itself (person cancelled): denied page, nothing exchanged.
         $this->h->jar = [];
         $before = count($this->h->upstream->exchanges);
