@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Mcp;
 
 use ChatCms\App;
+use ChatCms\Mcp\Auth\OncePerRequestTokenValidator;
 use ChatCms\Mcp\Auth\SdkValidatorAdapter;
 use ChatCms\Mcp\Auth\TokenValidator;
 use ChatCms\Mcp\Tools\AdminTools;
@@ -66,11 +67,12 @@ final class McpEndpoint
             $request = $request->withUri($request->getUri()->withPath($metadata->getMetadataPath()));
         }
 
+        $tokens = new OncePerRequestTokenValidator($this->tokens);
         $actors = new ActorResolver($this->app->config, $this->app->users);
         $runner = new ToolRunner($actors, new ErrorPresenter($this->app->paths, new SystemClock()));
         // Only the tools the caller's role may call are offered; the others are not registered at all, so
         // tools/list leaves them out and calling one is an unknown tool. The runner still checks the role.
-        $role = $this->callerRole($request, $actors);
+        $role = self::callerRole($request, $tokens, $actors);
         $definitions = array_values(array_filter(
             $this->definitions(),
             static fn (ToolDefinition $d): bool => $role === null || $role->allows($d->minRole),
@@ -100,7 +102,7 @@ final class McpEndpoint
                 new ProtectedResourceMetadataMiddleware($metadata, $factory, $factory),
                 // Safeguard: every request needs the scope site. Our validators already refuse a token without
                 // it (401), so the policy's 403 insufficient_scope is not expected in practice.
-                new AuthorizationMiddleware(new SdkValidatorAdapter($this->tokens), $metadata, new ScopePolicy(default: ['site']), responseFactory: $factory, streamFactory: $factory),
+                new AuthorizationMiddleware(new SdkValidatorAdapter($tokens), $metadata, new ScopePolicy(default: ['site']), responseFactory: $factory, streamFactory: $factory),
             ],
         );
         return $builder->build()->run($transport);
@@ -111,13 +113,14 @@ final class McpEndpoint
      * (the middleware answers 401), a person not on the allow-list or an unreadable users.json. Then every
      * tool is registered, so a call is answered with the reason it fails.
      */
-    private function callerRole(ServerRequestInterface $request, ActorResolver $actors): ?Role
+    private static function callerRole(ServerRequestInterface $request, TokenValidator $tokens, ActorResolver $actors): ?Role
     {
-        if (preg_match('/^Bearer\s+(\S+)$/i', trim($request->getHeaderLine('Authorization')), $m) !== 1) {
+        // The SDK's own pattern (AuthorizationMiddleware), so both read the same token or none.
+        if (preg_match('/^Bearer +([A-Za-z0-9\-._~+\/]+=*) *$/i', $request->getHeaderLine('Authorization'), $m) !== 1) {
             return null;
         }
         try {
-            $claims = $this->tokens->validate($m[1]);
+            $claims = $tokens->validate($m[1]);
             return $claims === null ? null : $actors->resolve($claims)->role;
         } catch (\Throwable) {
             return null;
