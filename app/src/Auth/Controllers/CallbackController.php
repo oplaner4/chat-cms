@@ -46,9 +46,13 @@ final class CallbackController
 
     private readonly Psr17Factory $http;
     private readonly ActorResolver $resolver;
-    private readonly UserLinker $linker;
+    /** @var \Closure(Identity): bool */
+    private readonly \Closure $link;
 
-    /** @param \Closure(): UpstreamProvider $upstream */
+    /**
+     * @param \Closure(): UpstreamProvider     $upstream
+     * @param (\Closure(Identity): bool)|null $link     tests inject one; otherwise UserLinker::link()
+     */
     public function __construct(
         private readonly Config $config,
         private readonly UserStore $users,
@@ -62,10 +66,11 @@ final class CallbackController
         private readonly Html $html,
         private readonly ErrorPages $errors,
         private readonly \Closure $upstream,
+        ?\Closure $link = null,
     ) {
         $this->http = new Psr17Factory();
         $this->resolver = new ActorResolver($config, $users);
-        $this->linker = new UserLinker($users, $config, $audit, $clock);
+        $this->link = $link ?? (new UserLinker($users, $config, $audit, $clock))->link(...);
     }
 
     public function callback(ServerRequestInterface $r): ResponseInterface
@@ -168,7 +173,7 @@ final class CallbackController
             // Not allowed yet: maybe a person added from the chat whose e-mail this sign-in proves.
             // When nothing was linked, a second callback of the same identity may have linked it just now:
             // resolving again either finds that or denies.
-            $this->linker->link($who);
+            ($this->link)($who);
             return $this->resolver->resolve($subject);
         }
     }
