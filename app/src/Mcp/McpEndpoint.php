@@ -16,6 +16,7 @@ use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
 use ChatCms\Mcp\Tools\UserTools;
 use ChatCms\Ops\CanonicalHost;
+use ChatCms\Role;
 use ChatCms\SystemClock;
 use Mcp\Server\Server;
 use Mcp\Server\Capability\Discovery\SchemaValidator;
@@ -65,11 +66,18 @@ final class McpEndpoint
             $request = $request->withUri($request->getUri()->withPath($metadata->getMetadataPath()));
         }
 
-        $runner = new ToolRunner(new ActorResolver($this->app->config, $this->app->users), new ErrorPresenter($this->app->paths, new SystemClock()));
-        $definitions = $this->definitions();
+        $actors = new ActorResolver($this->app->config, $this->app->users);
+        $runner = new ToolRunner($actors, new ErrorPresenter($this->app->paths, new SystemClock()));
+        // Only the tools the caller's role may call are offered; the others are not registered at all, so
+        // tools/list leaves them out and calling one is an unknown tool. The runner still checks the role.
+        $role = $this->callerRole($request, $actors);
+        $definitions = array_values(array_filter(
+            $this->definitions(),
+            static fn (ToolDefinition $d): bool => $role === null || $role->allows($d->minRole),
+        ));
         $builder = Server::builder()
             ->setServerInfo('chat-cms', self::version())
-            ->setInstructions(Instructions::TEXT)
+            ->setInstructions(Instructions::for($role))
             ->setSchemaValidator(self::passThroughInputValidator($definitions));
         foreach ($definitions as $definition) {
             $runner->register($builder, $definition);
@@ -96,6 +104,24 @@ final class McpEndpoint
             ],
         );
         return $builder->build()->run($transport);
+    }
+
+    /**
+     * The role of the bearer token's person, or null when there is none to go by: no or an invalid token
+     * (the middleware answers 401), a person not on the allow-list or an unreadable users.json. Then every
+     * tool is registered, so a call is answered with the reason it fails.
+     */
+    private function callerRole(ServerRequestInterface $request, ActorResolver $actors): ?Role
+    {
+        if (preg_match('/^Bearer\s+(\S+)$/i', trim($request->getHeaderLine('Authorization')), $m) !== 1) {
+            return null;
+        }
+        try {
+            $claims = $this->tokens->validate($m[1]);
+            return $claims === null ? null : $actors->resolve($claims)->role;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /** @return list<ToolDefinition> */

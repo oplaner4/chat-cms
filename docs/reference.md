@@ -36,7 +36,7 @@
 
 ## People tools (admin only)
 
-Set up in [Managing people from the chat](configuration.md#managing-people-from-the-chat). Only admins can use these tools; anyone else gets Forbidden.
+Set up in [Managing people from the chat](configuration.md#managing-people-from-the-chat). Only admins see and can use these tools.
 
 | Tool | Arguments | What it does |
 |---|---|---|
@@ -45,7 +45,10 @@ Set up in [Managing people from the chat](configuration.md#managing-people-from-
 | `set_user_role` | `user`, `role` | Changes the role of a person added from the chat (`user` is an e-mail or `provider:id`). Applies to their next call |
 | `remove_user` | `user` | Removes a person added from the chat and ends their tokens and browser sessions. Destructive |
 
-Roles are `editor`, `publisher` and `admin`. The tools refuse people set in `config.php`, changing yourself, and
+Roles are `editor`, `publisher` and `admin`. The MCP server offers each person only the tools their role allows:
+`get_audit_log`, `site_health`, `export_site` and `purge_media` need publisher, the people tools admin. A hidden tool
+is not in the tool list, and a call to it is answered as an unknown tool. A role change shows in the tool list at the
+client's next reconnect. The tools refuse people set in `config.php`, changing yourself, and
 removing or demoting the last admin. The audit log records `user.added`, `user.role_changed` (old and new role),
 `user.removed` and `user.linked` (a person's first sign-in).
 

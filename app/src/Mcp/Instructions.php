@@ -4,9 +4,27 @@ declare(strict_types=1);
 
 namespace ChatCms\Mcp;
 
+use ChatCms\Role;
+
 /** The server instructions an MCP client shows the agent on connect. */
 final class Instructions
 {
+    private const string ADMIN_LINE = "Admins can manage who has access with list_users, add_user, set_user_role and remove_user; ask the user before remove_user.
+";
+
+    /** TEXT without the tools the role may not call; null (not yet known) gets the whole TEXT. */
+    public static function for(?Role $role): string
+    {
+        $text = self::TEXT;
+        if ($role !== null && !$role->allows(Role::Admin)) {
+            $text = str_replace(self::ADMIN_LINE, '', $text);
+        }
+        if ($role !== null && !$role->allows(Role::Publisher)) {
+            $text = str_replace('Ask the user before delete_media or purge_media.', 'Ask the user before delete_media.', $text);
+        }
+        return $text;
+    }
+
     public const string TEXT = <<<'TXT'
         You manage the content of a website. Call describe_site first: it lists the content types, blocks, pages, the site guidelines and what is live.
         Content is pages made of blocks; layout and design are not editable.
