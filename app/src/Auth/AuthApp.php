@@ -103,7 +103,7 @@ final class AuthApp
         $r->add('GET', '/oauth/authorize', $authorize->authorize(...));
         $r->add('POST', '/oauth/consent', $authorize->consent(...));
 
-        $callback = new CallbackController($config, $this->app->users, $this->clients, $this->server, $this->flows, $this->store, $this->sessions, $this->app->audit, $this->html, $this->errors, $upstream);
+        $callback = new CallbackController($config, $this->app->users, $this->clients, $this->server, $this->flows, $this->store, $this->sessions, $this->app->audit, $this->app->clock, $this->html, $this->errors, $upstream);
         $r->add('GET', '/oauth/callback', $callback->callback(...));
         $r->add('POST', '/oauth/continue', $callback->continue(...));
 

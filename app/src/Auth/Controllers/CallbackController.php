@@ -19,11 +19,14 @@ use ChatCms\Auth\ServerFactory;
 use ChatCms\Auth\Sessions\BrowserSessions;
 use ChatCms\Auth\Upstream\Identity;
 use ChatCms\Auth\Upstream\UpstreamProvider;
+use ChatCms\Actor;
+use ChatCms\Clock;
 use ChatCms\Config;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Error\UpstreamFailed;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Store\AuditLog;
+use ChatCms\Users\UserLinker;
 use ChatCms\Users\UserStore;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -42,6 +45,7 @@ final class CallbackController
 
     private readonly Psr17Factory $http;
     private readonly ActorResolver $resolver;
+    private readonly UserLinker $linker;
 
     /** @param \Closure(): UpstreamProvider $upstream */
     public function __construct(
@@ -53,12 +57,14 @@ final class CallbackController
         private readonly AuthStore $store,
         private readonly BrowserSessions $sessions,
         private readonly AuditLog $audit,
+        Clock $clock,
         private readonly Html $html,
         private readonly ErrorPages $errors,
         private readonly \Closure $upstream,
     ) {
         $this->http = new Psr17Factory();
         $this->resolver = new ActorResolver($config, $users);
+        $this->linker = new UserLinker($users, $config, $audit, $clock);
     }
 
     public function callback(ServerRequestInterface $r): ResponseInterface
@@ -110,7 +116,7 @@ final class CallbackController
 
         $clientId = $kind === 'oauth' ? (string) $flow['client_id'] : BrowserSignInController::CLIENT;
         try {
-            $actor = $this->resolver->resolve(['provider' => $who->provider, 'uid' => $who->uid, 'client' => $clientId]);
+            $actor = $this->resolveOrLink($who, $clientId);
         } catch (NotAllowed) {
             return $this->deny($flowId, null, $who->provider, $who);
         }
@@ -149,6 +155,21 @@ final class CallbackController
             'csrf' => $csrf,
         ], 200, AuthorizeController::origin((string) $flow['redirect_uri']));
         return $this->sessions->start($res, $who, $r);
+    }
+
+    /** @throws NotAllowed */
+    private function resolveOrLink(Identity $who, string $clientId): Actor
+    {
+        $subject = ['provider' => $who->provider, 'uid' => $who->uid, 'client' => $clientId];
+        try {
+            return $this->resolver->resolve($subject);
+        } catch (NotAllowed $e) {
+            // Not allowed yet: maybe a person added from the chat whose e-mail this sign-in proves.
+            if (!$this->linker->link($who)) {
+                throw $e;
+            }
+            return $this->resolver->resolve($subject);
+        }
     }
 
     private function doContinue(ServerRequestInterface $r): ResponseInterface
