@@ -30,7 +30,8 @@ history (`entry_history`, `restore_entry_version`), and `rollback` makes an earl
 1. Edit the schema, the templates, the styles or the seed.
 2. Build: `scripts/css` for styles (and `scripts/js` if you changed an island).
 3. `scripts/test --group site` while you work (seconds), the full `scripts/test` before you commit (about two
-   minutes; it also checks chat-cms itself, and CI runs it too). You don't edit tests: the Shipped* tests
+   minutes on Linux, macOS or WSL2, see [Contributing](../CONTRIBUTING.md#development) for Windows; it also checks
+   chat-cms itself, and CI runs it too). You don't edit tests: the Shipped* tests
    (`ShippedThemeTest`, `ShippedStylesTest` and `ShippedIslandsTest` in `tests/Integration/`) check whatever site is
    in your `app/` (the seed fits the schema, every block has a template and renders with its content escaped, no
    outside or inline scripts, built files current). The rest of the suite runs against a frozen copy of the demo site
