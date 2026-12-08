@@ -21,6 +21,11 @@ the first line they print says which, and why. `--docker` as the first argument,
 `scripts/css` unless you set `TAILWINDCSS` (see Styling). Optional: the `exif` extension and the `rsync` program;
 without them a few tests are skipped.
 
+**On Windows,** clone the repository inside WSL2 (for example to `~/chat-cms` in Ubuntu on WSL) and work from there,
+with PHP installed in WSL or with Docker Desktop's WSL integration. A clone on the Windows drive works, but Docker
+reaches its files through slow file sharing: the full `scripts/test` takes many times longer than on Linux. Line
+endings need no setup: `.gitattributes` checks every file out with LF.
+
 ```bash
 scripts/test              # the test suite (PHPUnit; local PHP or the dev container)
 scripts/test --group site # only the tests of the site in app/ (the Shipped* tests), in seconds
