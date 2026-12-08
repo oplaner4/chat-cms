@@ -7,10 +7,14 @@ namespace ChatCms\Tests\Integration;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Auth\TokenFamilies;
 use ChatCms\Paths;
+use ChatCms\Role;
 use ChatCms\Store\AuditLog;
+use ChatCms\Store\WriteLock;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\Process;
 use ChatCms\Tests\Support\TempSite;
+use ChatCms\Users\ManagedUser;
+use ChatCms\Users\UserStore;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -187,6 +191,22 @@ final class CliTest extends TestCase
         self::assertSame(0, $code, $err);
         self::assertSame("Revoked 1 token families and 0 sessions for oidc:urn:x:42\n", $out);
         self::assertNotNull($store->get('oauth_families', $urn)['revoked_at']);
+    }
+
+    public function test_revoke_user_warns_when_still_on_the_chat_list(): void
+    {
+        $this->cms('init');
+        $paths = new Paths($this->site->paths->app, $this->tmpData, $this->tmpPublic);
+        $store = new UserStore($paths, new WriteLock($paths));
+        $store->update(static fn (array $all): array => [[...$all, new ManagedUser('bob@example.org', Role::Admin, 'Bob', 'github', '8', 'github:7', '2026-12-01T10:00:00Z', '2026-12-02T10:00:00Z')], null]);
+
+        [$code, $out, $err] = $this->cms('revoke-user', 'github:8');
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('Revoked 0 token families and 0 sessions for github:8', $out);
+        self::assertStringContainsString('Warning: github:8 is still on the chat list (role admin); remove them with remove_user or they keep access.', $out . $err);
+
+        [, $out, $err] = $this->cms('revoke-user', 'github:9');
+        self::assertStringNotContainsString('Warning', $out . $err);
     }
 
     public function test_backup_then_restore_on_an_empty_site(): void

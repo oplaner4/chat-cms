@@ -16,7 +16,8 @@ final class EmailTrust
      */
     public static function trusted(Identity $who, array $domains): ?string
     {
-        if ($who->email === null) {
+        // Non-ASCII could be folded by lower-casing (U+212A Kelvin sign becomes k) into a trusted domain.
+        if ($who->email === null || preg_match('/[^\x00-\x7F]/', $who->email) === 1) {
             return null;
         }
         $email = UserStore::normaliseEmail($who->email);

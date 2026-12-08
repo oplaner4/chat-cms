@@ -265,6 +265,12 @@ final class UserToolsTest extends TestCase
         }
     }
 
+    public function test_github_message_names_the_primary_verified_address(): void
+    {
+        $text = $this->h->call('add_user', ['email' => 'kim@other.org', 'role' => 'editor'], 'carol')['structured']['message'];
+        self::assertStringContainsString('primary, verified e-mail of their GitHub account', $text);
+    }
+
     public function test_message_contains_connector_url(): void
     {
         $trusted = $this->h->call('add_user', ['email' => 'jana@example.com', 'role' => 'editor'], 'carol')['structured']['message'];
@@ -275,6 +281,6 @@ final class UserToolsTest extends TestCase
         $other = $this->h->call('add_user', ['email' => 'Kim@Other.org', 'role' => 'publisher'], 'carol')['structured']['message'];
         self::assertStringContainsString('http://localhost:8080/mcp', $other);
         self::assertStringContainsString('sign in with kim@other.org', $other);
-        self::assertStringContainsString('Access starts once their sign-in provider confirms this address.', $other);
+        self::assertStringContainsString('Access starts once your sign-in provider confirms this address.', $other);
     }
 }

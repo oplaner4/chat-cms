@@ -28,7 +28,14 @@ final class UserLinker
             return false;
         }
         $at = $this->clock->now()->format('Y-m-d\TH:i:s\Z');
-        $linked = $this->users->update(static function (array $all) use ($who, $email, $at): array {
+        $id = $who->provider . ':' . $who->uid;
+        $linked = $this->users->update(static function (array $all) use ($who, $email, $at, $id): array {
+            // One account links one entry: a second callback of the same identity must not take another.
+            foreach ($all as $u) {
+                if ($u->id() === $id) {
+                    return [$all, false];
+                }
+            }
             foreach ($all as $i => $u) {
                 if ($u->email === $email && $u->pending()) {
                     $all[$i] = $u->linked($who->provider, $who->uid, $who->displayName, $at);
@@ -38,7 +45,7 @@ final class UserLinker
             return [$all, false];
         });
         if ($linked === true) {
-            $this->audit->append(null, 'user.linked', ['email' => $email, 'id' => $who->provider . ':' . $who->uid]);
+            $this->audit->append(null, 'user.linked', ['email' => $email, 'id' => $id]);
         }
         return $linked === true;
     }

@@ -38,6 +38,14 @@ final class EmailTrustTest extends TestCase
         self::assertNull(EmailTrust::trusted(self::who('', true), ['dlubal.com']));
     }
 
+    public function test_non_ascii_look_alikes_are_not_folded(): void
+    {
+        // U+212A KELVIN SIGN lower-cases to a plain k, so this would pass for dlubal.co.uk.
+        $email = "x@dlubal.co.u\u{212A}";
+        self::assertNull(EmailTrust::trusted(self::who($email, false), ['dlubal.co.uk']));
+        self::assertNull(EmailTrust::trusted(self::who($email, true), ['dlubal.co.uk']));
+    }
+
     public function test_domain_match_is_exact(): void
     {
         foreach (['x@evil-dlubal.com', 'x@mail.dlubal.com', 'x@dlubal.com.evil.org'] as $email) {

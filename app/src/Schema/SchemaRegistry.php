@@ -129,9 +129,11 @@ final class SchemaRegistry
         }
         // A type is writable by editors or publishers; admins pass every publisher check.
         $role = Role::tryFrom((string) $spec['write_role']);
-        return $role === null || $role === Role::Admin
-            ? throw new SchemaError("Type '$name': unknown write_role '{$spec['write_role']}'")
-            : $role;
+        return match (true) {
+            $role === null => throw new SchemaError("Type '$name': unknown write_role '{$spec['write_role']}'"),
+            $role === Role::Admin => throw new SchemaError("Type '$name': write_role must be editor or publisher"),
+            default => $role,
+        };
     }
 
     public function type(string $name): TypeDef

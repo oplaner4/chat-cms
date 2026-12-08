@@ -84,6 +84,28 @@ final class UserLinkingTest extends TestCase
         self::assertNull($this->h->app->users->findLinked('github', '44'));
         self::assertTrue($this->h->app->users->findByEmail('new@example.org')?->pending());
         self::assertCount(0, $this->h->app->audit->read(10, null, 'user.linked'));
+        $denied = $this->h->app->audit->read(10, null, 'signin.denied');
+        self::assertSame('email_not_trusted', $denied[0]['details']['reason'] ?? null);
+        self::assertStringNotContainsString('new@example.org', json_encode($denied));
+    }
+
+    public function test_plain_denial_has_no_reason(): void
+    {
+        [$status] = $this->callbackFor(new Identity('github', '49', 'Nobody', 'nobody@example.org', false));
+        self::assertSame(403, $status);
+        $denied = $this->h->app->audit->read(10, null, 'signin.denied');
+        self::assertArrayNotHasKey('reason', $denied[0]['details']);
+    }
+
+    public function test_identity_already_linked_does_not_take_a_second_entry(): void
+    {
+        $this->addPending('a@example.org');
+        $this->h->fullLogin(new Identity('github', '50', 'Twice', 'a@example.org', true));
+        $this->addPending('b@example.org');
+        $linker = new \ChatCms\Users\UserLinker($this->h->app->users, $this->h->app->config, $this->h->app->audit, $this->h->app->clock);
+        self::assertFalse($linker->link(new Identity('github', '50', 'Twice', 'b@example.org', true)));
+        self::assertTrue($this->h->app->users->findByEmail('b@example.org')?->pending());
+        self::assertSame('a@example.org', $this->h->app->users->findLinked('github', '50')?->email);
     }
 
     public function test_links_case_insensitively(): void
