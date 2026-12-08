@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Users;
+
+use ChatCms\Auth\Upstream\Identity;
+use ChatCms\Role;
+use ChatCms\Tests\Support\OAuthHarness;
+use ChatCms\Users\ManagedUser;
+
+use PHPUnit\Framework\TestCase;
+
+final class UserLinkingTest extends TestCase
+{
+    private const REDIRECT = 'http://127.0.0.1:33418/cb';
+
+    private OAuthHarness $h;
+
+    protected function setUp(): void
+    {
+        $this->h = OAuthHarness::create();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->h->destroy();
+    }
+
+    private function addPending(string $email, Role $role = Role::Editor): void
+    {
+        $this->h->app->users->update(static fn (array $all): array => [
+            [...$all, new ManagedUser($email, $role, null, null, null, 'github:7', '2026-12-08T09:00:00Z', null)],
+            null,
+        ]);
+    }
+
+    /** @return array{0:int, 1:string} callback status and body for a fresh browser flow */
+    private function callbackFor(Identity $who): array
+    {
+        $this->h->jar = [];
+        $client = $this->h->registerClient(self::REDIRECT);
+        [, $challenge] = OAuthHarness::pkce();
+        $res = $this->h->browse('GET', OAuthHarness::authorizeUri($client, self::REDIRECT, $challenge));
+        if ($res->getStatusCode() === 200) {
+            $res = $this->h->browse('POST', '/oauth/consent', ['csrf' => OAuthHarness::csrf($res), 'decision' => 'approve']);
+        }
+        $state = OAuthHarness::query($res->getHeaderLine('Location'))['state'];
+        $this->h->signInAs($who);
+        $cb = $this->h->browse('GET', '/oauth/callback?' . http_build_query(['code' => 'c', 'state' => $state]));
+        return [$cb->getStatusCode(), (string) $cb->getBody()];
+    }
+
+    public function test_verified_email_links_and_signs_in(): void
+    {
+        $this->addPending('new@example.org');
+        $t = $this->h->fullLogin(new Identity('github', '42', 'Newbie', 'new@example.org', true));
+        self::assertNotEmpty($t['access_token']);
+
+        $u = $this->h->app->users->findLinked('github', '42');
+        self::assertNotNull($u);
+        self::assertSame('new@example.org', $u->email);
+        self::assertSame('Newbie', $u->name);
+        self::assertSame('2026-12-03T10:00:00Z', $u->linkedAt);
+
+        $rows = $this->h->app->audit->read(10, null, 'user.linked');
+        self::assertCount(1, $rows);
+        self::assertSame(['email' => 'new@example.org', 'id' => 'github:42'], $rows[0]['details']);
+    }
+
+    public function test_trusted_domain_links_unverified_email(): void
+    {
+        $this->h->reconfigure(static fn (array $c): array => $c + ['signin' => ['provider' => 'github', 'client_id' => 'x', 'client_secret' => 'y', 'trusted_email_domains' => ['example.com']]]);
+        $this->addPending('pat@example.com');
+        $this->h->fullLogin(new Identity('github', '43', 'Pat', 'pat@example.com', false));
+        self::assertNotNull($this->h->app->users->findLinked('github', '43'));
+    }
+
+    public function test_untrusted_unverified_email_is_denied(): void
+    {
+        $this->addPending('new@example.org');
+        [$status] = $this->callbackFor(new Identity('github', '44', 'Mallory', 'new@example.org', false));
+        self::assertSame(403, $status);
+        self::assertNull($this->h->app->users->findLinked('github', '44'));
+        self::assertTrue($this->h->app->users->findByEmail('new@example.org')?->pending());
+        self::assertCount(0, $this->h->app->audit->read(10, null, 'user.linked'));
+    }
+
+    public function test_links_case_insensitively(): void
+    {
+        $this->addPending('New.Person@Example.org');
+        $this->h->fullLogin(new Identity('github', '45', 'NP', 'NEW.person@EXAMPLE.org', true));
+        self::assertNotNull($this->h->app->users->findLinked('github', '45'));
+    }
+
+    public function test_linked_entry_is_not_taken_by_another_account(): void
+    {
+        $this->addPending('new@example.org');
+        $this->h->fullLogin(new Identity('github', '46', 'First', 'new@example.org', true));
+        [$status] = $this->callbackFor(new Identity('github', '47', 'Second', 'new@example.org', true));
+        self::assertSame(403, $status);
+        self::assertNull($this->h->app->users->findLinked('github', '47'));
+        self::assertNotNull($this->h->app->users->findLinked('github', '46'));
+    }
+
+    public function test_later_email_change_keeps_access(): void
+    {
+        $this->addPending('new@example.org');
+        $this->h->fullLogin(new Identity('github', '48', 'First', 'new@example.org', true));
+        $this->h->fullLogin(new Identity('github', '48', 'First', 'other@elsewhere.net', false));
+        self::assertCount(1, $this->h->app->audit->read(10, null, 'user.linked'));
+    }
+}
