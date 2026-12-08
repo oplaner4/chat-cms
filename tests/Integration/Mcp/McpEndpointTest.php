@@ -19,7 +19,16 @@ final class McpEndpointTest extends TestCase
     private const USERS = [
         ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'],
         ['provider' => 'github', 'id' => 8, 'name' => 'bob', 'role' => 'editor'],
+        ['provider' => 'github', 'id' => 9, 'name' => 'carol', 'role' => 'admin'],
     ];
+    private const BOB = 'bob-dev-token-0123456789abcdef012345';
+    private const CAROL = 'carol-dev-token-0123456789abcdef0123';
+    private const STRANGER = 'stranger-dev-token-0123456789abcdef0';
+    private const EDITOR_TOOLS = ['check_upload', 'delete_entry', 'delete_media', 'describe_site', 'diff_releases', 'entry_history', 'get_draft_changes', 'get_entry', 'get_media',
+        'import_media_from_url', 'list_entries', 'list_media', 'list_releases', 'patch_entry', 'preview', 'publish', 'request_upload', 'rerender', 'restore_entry_version',
+        'rollback', 'save_entry', 'update_media'];
+    private const PUBLISHER_TOOLS = ['export_site', 'get_audit_log', 'purge_media', 'site_health'];
+    private const ADMIN_TOOLS = ['add_user', 'list_users', 'remove_user', 'set_user_role'];
 
     private McpHarness $h;
     private string $token = 'alice-dev-token-0123456789abcdef0123';
@@ -44,7 +53,12 @@ final class McpEndpointTest extends TestCase
         $config = [
             'base_url' => 'http://localhost:8080',
             'users' => $users,
-            'dev_tokens' => [$this->token => ['provider' => 'github', 'id' => 7, 'client' => 'test']],
+            'dev_tokens' => [
+                $this->token => ['provider' => 'github', 'id' => 7, 'client' => 'test'],
+                self::BOB => ['provider' => 'github', 'id' => 8, 'client' => 'test'],
+                self::CAROL => ['provider' => 'github', 'id' => 9, 'client' => 'test'],
+                self::STRANGER => ['provider' => 'github', 'id' => 99, 'client' => 'test'],
+            ],
         ];
         file_put_contents($this->h->site->paths->app . '/config.php', '<?php return ' . var_export($config, true) . ';');
     }
@@ -71,9 +85,9 @@ final class McpEndpointTest extends TestCase
     }
 
     /** @return array{status:int, body:mixed} */
-    private function rpc(string $method, ?array $params = null): array
+    private function rpc(string $method, ?array $params = null, ?string $token = null): array
     {
-        $r = $this->raw($method, $this->token, $params);
+        $r = $this->raw($method, $token ?? $this->token, $params);
         return $this->last = ['status' => $r->getStatusCode(), 'body' => json_decode((string) $r->getBody(), true)];
     }
 
@@ -82,27 +96,68 @@ final class McpEndpointTest extends TestCase
         return $this->endpoint()->handle(new ServerRequest('GET', "http://localhost:8080$path", ['Host' => 'localhost:8080']));
     }
 
-    private static function sorted(array $a): array
-    {
-        ksort($a);
-        return $a;
-    }
-
     public function test_initialize_reports_instructions_and_tools_capability(): void
     {
         $r = $this->rpc('initialize', ['protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => ['name' => 't', 'version' => '1']]);
         self::assertSame(200, $r['status']);
-        self::assertSame(Instructions::TEXT, $r['body']['result']['instructions']);
+        self::assertSame(Instructions::for(\ChatCms\Role::Publisher), $r['body']['result']['instructions']);
         self::assertArrayHasKey('tools', $r['body']['result']['capabilities']);
         self::assertSame('chat-cms', $r['body']['result']['serverInfo']['name']);
     }
 
-    public function test_tools_list_has_every_tool_with_schemas_and_annotations(): void
+    /** @return list<string> the tool names tools/list gives this token, sorted */
+    private function toolNames(string $token): array
     {
-        $tools = array_column($this->rpc('tools/list')['body']['result']['tools'], null, 'name');
-        self::assertSame(['add_user', 'check_upload', 'delete_entry', 'delete_media', 'describe_site', 'diff_releases', 'entry_history', 'export_site', 'get_audit_log', 'get_draft_changes', 'get_entry', 'get_media',
-            'import_media_from_url', 'list_entries', 'list_media', 'list_releases', 'list_users', 'patch_entry', 'preview', 'publish', 'purge_media', 'remove_user', 'request_upload', 'rerender', 'restore_entry_version',
-            'rollback', 'save_entry', 'set_user_role', 'site_health', 'update_media'], array_keys(self::sorted($tools)));
+        $names = array_column($this->rpc('tools/list', null, $token)['body']['result']['tools'], 'name');
+        sort($names);
+        return $names;
+    }
+
+    /** @param list<string> ...$groups */
+    private static function merged(array ...$groups): array
+    {
+        $all = array_merge(...$groups);
+        sort($all);
+        return $all;
+    }
+
+    public function test_tools_list_shows_only_the_tools_the_role_may_call(): void
+    {
+        self::assertSame(self::merged(self::EDITOR_TOOLS), $this->toolNames(self::BOB));
+        self::assertSame(self::merged(self::EDITOR_TOOLS, self::PUBLISHER_TOOLS), $this->toolNames($this->token));
+        self::assertSame(self::merged(self::EDITOR_TOOLS, self::PUBLISHER_TOOLS, self::ADMIN_TOOLS), $this->toolNames(self::CAROL));
+    }
+
+    public function test_a_hidden_tool_cannot_be_called(): void
+    {
+        $r = $this->rpc('tools/call', ['name' => 'list_users', 'arguments' => new \stdClass()], self::BOB);
+        self::assertSame(200, $r['status']);
+        self::assertArrayNotHasKey('result', $r['body']);
+        self::assertStringContainsString('list_users', $r['body']['error']['message']);
+    }
+
+    public function test_a_person_not_on_the_list_sees_every_tool_and_is_told_why_a_call_fails(): void
+    {
+        self::assertSame(self::merged(self::EDITOR_TOOLS, self::PUBLISHER_TOOLS, self::ADMIN_TOOLS), $this->toolNames(self::STRANGER));
+        $err = $this->rpc('tools/call', ['name' => 'describe_site', 'arguments' => new \stdClass()], self::STRANGER)['body']['result'];
+        self::assertSame('NotAllowed', $err['structuredContent']['error']);
+    }
+
+    public function test_instructions_name_only_the_tools_the_role_may_call(): void
+    {
+        $init = ['protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => ['name' => 't', 'version' => '1']];
+        $editor = $this->rpc('initialize', $init, self::BOB)['body']['result']['instructions'];
+        self::assertStringNotContainsString('purge_media', $editor);
+        self::assertStringNotContainsString('list_users', $editor);
+        $publisher = $this->rpc('initialize', $init)['body']['result']['instructions'];
+        self::assertStringContainsString('purge_media', $publisher);
+        self::assertStringNotContainsString('list_users', $publisher);
+        self::assertSame(Instructions::TEXT, $this->rpc('initialize', $init, self::CAROL)['body']['result']['instructions']);
+    }
+
+    public function test_tools_list_has_schemas_and_annotations(): void
+    {
+        $tools = array_column($this->rpc('tools/list', null, self::CAROL)['body']['result']['tools'], null, 'name');
         self::assertTrue($tools['remove_user']['annotations']['destructiveHint']);
         self::assertTrue($tools['list_users']['annotations']['readOnlyHint']);
         self::assertTrue($tools['purge_media']['annotations']['destructiveHint']);
