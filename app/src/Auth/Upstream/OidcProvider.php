@@ -74,7 +74,8 @@ final class OidcProvider implements UpstreamProvider
         }
         $str = static fn (mixed $v): ?string => is_string($v) && $v !== '' ? $v : null;
         $email = $str($user['email'] ?? null);
-        $verified = ($user['email_verified'] ?? null) === true;
+        // Entra ID reports a verified e-mail domain as xms_edov rather than email_verified.
+        $verified = ($user['email_verified'] ?? null) === true || ($user['xms_edov'] ?? null) === true;
         if ($this->requireVerifiedEmail && !$verified) {
             throw new UpstreamFailed('Your e-mail address is not verified with the sign-in provider.');
         }

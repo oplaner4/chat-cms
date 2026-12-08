@@ -33,7 +33,7 @@ final class GitHubProviderTest extends TestCase
         parse_str((string) parse_url($r['url'], PHP_URL_QUERY), $q);
         self::assertSame('cid', $q['client_id']);
         self::assertSame('st4te', $q['state']);
-        self::assertSame('read:user', $q['scope']);
+        self::assertSame('read:user,user:email', $q['scope']);
         self::assertSame('S256', $q['code_challenge_method']);
         self::assertSame(rtrim(strtr(base64_encode(hash('sha256', $r['verifier'], true)), '+/', '-_'), '='), $q['code_challenge']);
     }
@@ -43,12 +43,42 @@ final class GitHubProviderTest extends TestCase
         $p = $this->provider([
             new Response(200, ['Content-Type' => 'application/json'], '{"access_token":"t","token_type":"bearer"}'),
             new Response(200, ['Content-Type' => 'application/json'], '{"id":1234567,"login":"alice","email":"a@example.com"}'),
+            new Response(200, ['Content-Type' => 'application/json'], '[]'),
         ]);
         $i = $p->identity('code', 'the-verifier', 'https://cms.test/cb');
         self::assertEquals(new Identity('github', '1234567', 'alice', 'a@example.com', null), $i);
         parse_str((string) $this->history[0]['request']->getBody(), $body);
         self::assertSame('the-verifier', $body['code_verifier']);
-        self::assertCount(2, $this->history, 'no extra e-mail API call');
+        self::assertCount(3, $this->history);
+        self::assertSame('https://api.github.com/user/emails', (string) $this->history[2]['request']->getUri());
+    }
+
+    private function withEmails(Response $emails): GitHubProvider
+    {
+        return $this->provider([
+            new Response(200, ['Content-Type' => 'application/json'], '{"access_token":"t","token_type":"bearer"}'),
+            new Response(200, ['Content-Type' => 'application/json'], '{"id":1234567,"login":"alice","email":"pub@x.org"}'),
+            $emails,
+        ]);
+    }
+
+    public function test_identity_uses_primary_verified_email(): void
+    {
+        $p = $this->withEmails(new Response(200, ['Content-Type' => 'application/json'], '[{"email":"a2@x.org","primary":false,"verified":true},{"email":"a@x.org","primary":true,"verified":true}]'));
+        self::assertEquals(new Identity('github', '1234567', 'alice', 'a@x.org', true), $p->identity('c', 'v', 'https://cms.test/cb'));
+        self::assertSame('Bearer t', $this->history[2]['request']->getHeaderLine('Authorization'));
+    }
+
+    public function test_unverified_primary_is_reported_unverified(): void
+    {
+        $p = $this->withEmails(new Response(200, ['Content-Type' => 'application/json'], '[{"email":"a@x.org","primary":true,"verified":false}]'));
+        self::assertEquals(new Identity('github', '1234567', 'alice', 'a@x.org', false), $p->identity('c', 'v', 'https://cms.test/cb'));
+    }
+
+    public function test_emails_call_failure_falls_back(): void
+    {
+        $p = $this->withEmails(new Response(500, [], 'boom'));
+        self::assertEquals(new Identity('github', '1234567', 'alice', 'pub@x.org', null), $p->identity('c', 'v', 'https://cms.test/cb'));
     }
 
     public function test_upstream_error_is_generic(): void
