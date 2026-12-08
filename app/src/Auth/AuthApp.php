@@ -79,7 +79,7 @@ final class AuthApp
      */
     public function revokeUser(string $user): array
     {
-        return (new UserRevocation($this->families, $this->sessions, $this->app->audit))->revoke($user);
+        return $this->app->revokeUser($user);
     }
 
     /** The upstream sign-in provider (GitHub, OIDC or dev), built on first use. */

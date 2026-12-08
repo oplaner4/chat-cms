@@ -23,13 +23,21 @@ use ChatCms\Ops\Health\HttpProbes;
 use ChatCms\Render\FixedRoutes;
 use ChatCms\Mcp\Tools\ReleaseTools;
 use ChatCms\Mcp\Tools\SiteTools;
+use ChatCms\Mcp\Tools\UserTools;
 
-/** An installed temp site with users alice (github 7, publisher) and bob (github 8, editor), and a runner over all tools. */
+/**
+ * An installed temp site with config users alice (github 7, publisher), bob (github 8, editor) and carol (github 9,
+ * admin), and a runner over all tools. dave (github 10) and erin (github 11) are not in config.php: tests link them
+ * as people added from the chat.
+ */
 final class McpHarness
 {
     private const CLAIMS = [
         'alice' => ['provider' => 'github', 'uid' => '7', 'client' => 'test'],
         'bob' => ['provider' => 'github', 'uid' => '8', 'client' => 'test'],
+        'carol' => ['provider' => 'github', 'uid' => '9', 'client' => 'test'],
+        'dave' => ['provider' => 'github', 'uid' => '10', 'client' => 'test'],
+        'erin' => ['provider' => 'github', 'uid' => '11', 'client' => 'test'],
     ];
 
     /** The HTTP transport behind site_health: a healthy site by default, replaceable per test; no test opens a socket. */
@@ -60,15 +68,20 @@ final class McpHarness
         }
     }
 
-    /** @param ?SafeFetcher $fetcher for import_media_from_url; tests pass one with fake resolver/transport */
-    public static function create(?SafeFetcher $fetcher = null): self
+    /**
+     * @param ?SafeFetcher $fetcher for import_media_from_url; tests pass one with fake resolver/transport
+     * @param array<string,mixed> $config config.php keys that replace the defaults (such as signin or users)
+     */
+    public static function create(?SafeFetcher $fetcher = null, array $config = []): self
     {
         $site = TempSite::createDemo();
         $users = [
             ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'],
             ['provider' => 'github', 'id' => 8, 'name' => 'bob', 'role' => 'editor'],
+            ['provider' => 'github', 'id' => 9, 'name' => 'carol', 'role' => 'admin'],
         ];
-        file_put_contents($site->paths->app . '/config.php', '<?php return ' . var_export(['base_url' => 'http://localhost:8080', 'users' => $users], true) . ';');
+        $config = array_replace(['base_url' => 'http://localhost:8080', 'users' => $users], $config);
+        file_put_contents($site->paths->app . '/config.php', '<?php return ' . var_export($config, true) . ';');
         $clock = new FixedClock('2026-12-03T10:00:00Z');
         $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock, $fetcher);
         $app->installer->install();
@@ -86,6 +99,7 @@ final class McpHarness
             ...(new MediaTools($this->app))->definitions(),
             ...(new ReleaseTools($this->app))->definitions(),
             ...(new AdminTools($this->app))->definitions(),
+            ...(new UserTools($this->app))->definitions(),
             ...(new OpsTools($this->app, new HealthCheck($this->app->localChecks(), new HttpProbes($this->app->config, fn (string $m, string $u, array $h): array => ($this->transport)($m, $u, $h), 'http://probe.invalid', fn (): ?string => $this->app->live->liveId())), $this->exporter()))->definitions(),
         ];
     }
