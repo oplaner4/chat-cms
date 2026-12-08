@@ -134,7 +134,7 @@ final class SchemaRegistryTest extends TestCase
             'reserved media' => [['types' => ['media' => ['kind' => 'singleton', 'fields' => []]], 'blocks' => []], "'media' is a built-in type"],
             'bad field type' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => ['type' => 'html']]]], 'blocks' => []], "unknown field type 'html'"],
             'slug declared' => [['types' => ['page' => ['kind' => 'page', 'fields' => ['slug' => ['type' => 'string']]]], 'blocks' => []], "'slug' is added automatically"],
-            'bad write role' => [['types' => ['s' => ['kind' => 'singleton', 'write_role' => 'admin', 'fields' => []]], 'blocks' => []], "unknown write_role 'admin'"],
+            'bad write role' => [['types' => ['s' => ['kind' => 'singleton', 'write_role' => 'admin', 'fields' => []]], 'blocks' => []], "Type 's': write_role must be editor or publisher"],
             'bad type name' => [['types' => ['Bad_Name' => ['kind' => 'singleton', 'fields' => []]], 'blocks' => []], 'Bad_Name'],
             'bad block name' => [['types' => [], 'blocks' => ['bad-name' => ['fields' => []]]], 'bad-name'],
         ];

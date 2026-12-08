@@ -106,7 +106,10 @@ final class UserTools
         $text = "You now have {$u->role->value} access to edit the website {$this->app->config->baseUrl}. In Claude or another AI app that supports MCP connectors, add a custom connector with the URL {$this->app->config->baseUrl}/mcp, then sign in with {$u->email}.";
         $domain = substr($u->email, (int) strrpos($u->email, '@') + 1);
         if (!in_array($domain, $this->app->config->trustedEmailDomains(), true)) {
-            $text .= ' Access starts once their sign-in provider confirms this address.';
+            $text .= ' Access starts once your sign-in provider confirms this address.';
+        }
+        if (($this->app->config->signin['provider'] ?? null) === 'github') {
+            $text .= ' With GitHub the address must be the primary, verified e-mail of their GitHub account.';
         }
         return $text;
     }

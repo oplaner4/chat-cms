@@ -26,6 +26,7 @@ use ChatCms\Error\NotAllowed;
 use ChatCms\Error\UpstreamFailed;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Store\AuditLog;
+use ChatCms\Users\EmailTrust;
 use ChatCms\Users\UserLinker;
 use ChatCms\Users\UserStore;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
@@ -50,7 +51,7 @@ final class CallbackController
     /** @param \Closure(): UpstreamProvider $upstream */
     public function __construct(
         private readonly Config $config,
-        UserStore $users,
+        private readonly UserStore $users,
         private readonly ClientRegistry $clients,
         private readonly ServerFactory $server,
         private readonly Flows $flows,
@@ -118,7 +119,7 @@ final class CallbackController
         try {
             $actor = $this->resolveOrLink($who, $clientId);
         } catch (NotAllowed) {
-            return $this->deny($flowId, null, $who->provider, $who);
+            return $this->deny($flowId, null, $who->provider, $who, $this->untrustedPending($who));
         }
         if ($kind === 'browser') {
             // Browser sign-in: the flow ends here; a session, then back to the page that asked.
@@ -165,11 +166,21 @@ final class CallbackController
             return $this->resolver->resolve($subject);
         } catch (NotAllowed $e) {
             // Not allowed yet: maybe a person added from the chat whose e-mail this sign-in proves.
-            if (!$this->linker->link($who)) {
-                throw $e;
-            }
+            // When nothing was linked, a second callback of the same identity may have linked it just now:
+            // resolving again either finds that or denies.
+            $this->linker->link($who);
             return $this->resolver->resolve($subject);
         }
+    }
+
+    /** True when a pending entry exists for the identity's e-mail but the provider did not vouch for it. */
+    private function untrustedPending(Identity $who): bool
+    {
+        if ($who->email === null || EmailTrust::trusted($who, $this->config->trustedEmailDomains()) !== null) {
+            return false;
+        }
+        $pending = $this->users->findByEmail($who->email);
+        return $pending !== null && $pending->pending();
     }
 
     private function doContinue(ServerRequestInterface $r): ResponseInterface
@@ -237,14 +248,14 @@ final class CallbackController
     }
 
     /** Ends the flow with the denied page; audit signin.denied (no actor). */
-    private function deny(string $flowId, ?UpstreamFailed $e, string $provider, ?Identity $who = null): ResponseInterface
+    private function deny(string $flowId, ?UpstreamFailed $e, string $provider, ?Identity $who = null, bool $emailNotTrusted = false): ResponseInterface
     {
         $this->flows->delete($flowId);
         $this->audit->append(null, 'signin.denied', [
             'provider' => $who?->provider ?? $provider,
             'uid' => $who?->uid,
             'display_name' => $who?->displayName,
-        ]);
+        ] + ($emailNotTrusted ? ['reason' => 'email_not_trusted'] : []));
         $res = $this->html->page('denied.html.twig', [
             'title' => $e === null ? 'Access denied' : 'Sign-in did not complete',
             'message' => $e === null ? self::NOT_ALLOWED : $e->getMessage(),
