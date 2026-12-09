@@ -51,7 +51,7 @@ final class UploadController
             'alt' => $data['alt'],
             'types' => $types->describe(plural: true),
             'type' => $types->describe(),
-            'accept' => implode(',', $types->mimes()),
+            'accept' => $types->accept(),
             'extensions' => json_encode($types->fileExtensions(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
             'max_size' => MediaProcessor::humanBytes($this->limits->maxBytes()),
             'max_bytes' => $this->limits->maxBytes(),

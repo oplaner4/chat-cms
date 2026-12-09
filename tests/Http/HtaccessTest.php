@@ -145,6 +145,10 @@ final class HtaccessTest extends TestCase
             $this->write("$dir/$name", self::PHP_PAYLOAD);
         }
         $this->write("$dir/doc.pdf", "%PDF-1.4\n%%EOF\n");
+        $this->write("$dir/doc.docx", "PK\x03\x04 not really a document");
+        $this->write("$dir/data.csv", "a,b\n1,2\n");
+        $this->write("$dir/clip.mp4", "\0\0\0\x18ftypmp42");
+        $this->write("$dir/w800.webp", 'RIFF....WEBPVP8 ');
         $this->write("$dir/pic.jpg", (string) base64_decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=='));
         $this->write($this->siteDir() . '/media/.staging', null);
         $this->write($this->siteDir() . '/media/.staging/a.jpg', 'staged');
@@ -182,6 +186,25 @@ final class HtaccessTest extends TestCase
         self::assertSame(200, $jpg['status']);
         self::assertSame('image/jpeg', $jpg['headers']['content-type'] ?? null);
         self::assertSame('nosniff', $jpg['headers']['x-content-type-options'] ?? null);
+        self::assertArrayNotHasKey('content-disposition', $jpg['headers'], 'images are shown in pages');
+        $webp = $this->request('GET', '/' . self::MEDIA . '/w800.webp');
+        self::assertSame(200, $webp['status']);
+        self::assertArrayNotHasKey('content-disposition', $webp['headers']);
+
+        // Every other file is a download, with its own type whatever the host's mime.types says.
+        $downloads = [
+            'doc.pdf' => 'application/pdf',
+            'doc.docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'data.csv' => 'text/csv; charset=utf-8',
+            'clip.mp4' => 'video/mp4',
+        ];
+        foreach ($downloads as $name => $type) {
+            $r = $this->request('GET', '/' . self::MEDIA . '/' . $name);
+            self::assertSame(200, $r['status'], $name);
+            self::assertStringStartsWith('attachment', $r['headers']['content-disposition'] ?? '', $name);
+            self::assertSame($type, $r['headers']['content-type'] ?? null, $name);
+            self::assertSame('nosniff', $r['headers']['x-content-type-options'] ?? null, $name);
+        }
     }
 
     public function test_private_dirs_denied(): void
