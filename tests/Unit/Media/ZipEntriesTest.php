@@ -41,6 +41,17 @@ final class ZipEntriesTest extends TestCase
         self::assertNull(ZipEntries::names($broken));
     }
 
+    public function test_reads_an_entry(): void
+    {
+        $zip = FileFixtures::zipOf(['a.txt' => 'stored?', 'b.xml' => str_repeat('<deflated/>', 50)]);
+        self::assertSame('stored?', ZipEntries::read($zip, 'a.txt', 1000));
+        self::assertSame(str_repeat('<deflated/>', 50), ZipEntries::read($zip, 'b.xml', 1000));
+        self::assertSame('hi', ZipEntries::read(FileFixtures::zip64(), 'a.txt', 1000));
+        self::assertNull(ZipEntries::read($zip, 'missing', 1000));
+        self::assertNull(ZipEntries::read($zip, 'b.xml', 100), 'larger than the limit');
+        self::assertNull(ZipEntries::read(substr($zip, 0, 20) . str_repeat("\0", strlen($zip) - 20), 'a.txt', 1000));
+    }
+
     public function test_not_a_zip_gives_null(): void
     {
         self::assertNull(ZipEntries::names('hello'));

@@ -128,6 +128,7 @@ final class MediaToolsTest extends TestCase
         self::assertStringNotContainsString($s['upload_id'], $s['url']);
         self::assertStringContainsString('curl --data-binary @<file>', $s['upload_hint']);
         self::assertStringContainsString('X-File-Name', $s['upload_hint']);
+        self::assertStringContainsString('-H "Content-Type: application/octet-stream"', $s['upload_hint']);
         self::assertStringContainsString('"' . $s['url'] . '"', $s['upload_hint']);
 
         $c = $this->h->call('check_upload', ['upload_id' => $s['upload_id']], 'bob')['structured'];

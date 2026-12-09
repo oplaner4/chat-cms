@@ -111,7 +111,7 @@ final class MediaTools
         return [
             'upload_id' => $t['upload_id'],
             'url' => $url,
-            'upload_hint' => sprintf('If you can read the file yourself: curl --data-binary @<file> -H "X-File-Name: <the file\'s name, percent-encoded>" "%s". The answer is JSON. Otherwise give the user the url.', $url),
+            'upload_hint' => sprintf('If you can read the file yourself: curl --data-binary @<file> -H "Content-Type: application/octet-stream" -H "X-File-Name: <the file\'s name, percent-encoded>" "%s". The answer is JSON. Otherwise give the user the url.', $url),
             'expires_at' => $t['expires_at'],
             'max_bytes' => $this->limits->maxBytes(),
             'types' => $this->limits->types()->names(),

@@ -364,6 +364,11 @@ final class MediaProcessorTest extends TestCase
         self::assertSame('unsupported_type', $this->reason($this->proc(), FileFixtures::csv())->reason, 'text only when configured');
     }
 
+    public function test_macro_workbook_is_refused_not_stored_as_xlsx(): void
+    {
+        self::assertSame('unsupported_type', $this->reason($this->proc(['types' => ['xlsx', 'zip']]), FileFixtures::xlsm())->reason);
+    }
+
     public function test_unreadable_zip_is_corrupt(): void
     {
         self::assertSame('corrupt', $this->reason($this->proc(['types' => ['zip', 'docx']]), substr(FileFixtures::docx(), 0, -10))->reason);

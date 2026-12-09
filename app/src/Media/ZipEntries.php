@@ -19,6 +19,43 @@ final class ZipEntries
     /** @return list<string>|null */
     public static function names(string $bytes): ?array
     {
+        $entries = self::entries($bytes);
+        return $entries === null ? null : array_column($entries, 'name');
+    }
+
+    /**
+     * One entry's contents, when it is stored or deflated and at most $max bytes; null otherwise. For small
+     * metadata parts such as [Content_Types].xml only.
+     */
+    public static function read(string $bytes, string $name, int $max): ?string
+    {
+        foreach (self::entries($bytes) ?? [] as $e) {
+            if ($e['name'] !== $name) {
+                continue;
+            }
+            if ($e['size'] > $max || $e['csize'] > $max || !in_array($e['method'], [0, 8], true)) {
+                return null;
+            }
+            $local = $e['local'];
+            if ($local + 30 > strlen($bytes) || substr($bytes, $local, 4) !== "PK\x03\x04") {
+                return null;
+            }
+            /** @var array{n:int, e:int} $h */
+            $h = unpack('vn/ve', $bytes, $local + 26);
+            $start = $local + 30 + $h['n'] + $h['e'];
+            if ($start + $e['csize'] > strlen($bytes)) {
+                return null;
+            }
+            $data = substr($bytes, $start, $e['csize']);
+            $out = $e['method'] === 0 ? $data : @gzinflate($data, $max);
+            return is_string($out) && strlen($out) === $e['size'] ? $out : null;
+        }
+        return null;
+    }
+
+    /** @return list<array{name:string, method:int, csize:int, size:int, local:int}>|null */
+    private static function entries(string $bytes): ?array
+    {
         $eocd = self::findEnd($bytes);
         if ($eocd === null) {
             return null;
@@ -71,7 +108,7 @@ final class ZipEntries
         return $end['count'] < 0 || $end['size'] < 0 || $end['offset'] < 0 ? null : $end;
     }
 
-    /** @return list<string>|null */
+    /** @return list<array{name:string, method:int, csize:int, size:int, local:int}>|null */
     private static function walk(string $bytes, int $pos, int $limit, int $count): ?array
     {
         $names = [];
@@ -79,13 +116,14 @@ final class ZipEntries
             if ($pos + 46 > $limit || substr($bytes, $pos, 4) !== "PK\x01\x02") {
                 return null;
             }
-            /** @var array{n:int, e:int, c:int} $h */
-            $h = unpack('vn/ve/vc', $bytes, $pos + 28);
+            /** @var array{method:int, csize:int, size:int, n:int, e:int, c:int, local:int} $h */
+            $h = unpack('x10/vmethod/x8/Vcsize/Vsize/vn/ve/vc/x8/Vlocal', $bytes, $pos);
             $next = $pos + 46 + $h['n'] + $h['e'] + $h['c'];
             if ($next > $limit) {
                 return null;
             }
-            $names[] = substr($bytes, $pos + 46, $h['n']);
+            // ZIP64 sizes and offsets (0xFFFFFFFF here) are only listed: read() refuses them.
+            $names[] = ['name' => substr($bytes, $pos + 46, $h['n']), 'method' => $h['method'], 'csize' => $h['csize'], 'size' => $h['size'], 'local' => $h['local']];
             $pos = $next;
         }
         return $names;

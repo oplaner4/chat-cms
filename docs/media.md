@@ -23,7 +23,9 @@ the one exception: see below); SVG and every type not listed here are refused, a
 **Images** are shown in pages, so each is processed before it is stored (see Processing below). **Files for
 download** are stored exactly as they came and always served as a download, never shown in the page. They keep a
 readable name: `Price List 2026.xlsx` is stored as `/media/<id>/price-list-2026.xlsx` (letters a to z, digits and
-dashes, `file` when nothing is left). DOCX, XLSX and PPTX are told apart from a plain ZIP by what the archive contains.
+dashes, `file` when nothing is left). DOCX, XLSX and PPTX are told apart from a plain ZIP by what the archive contains;
+files with macros (`.docm`, `.xlsm`, `.pptm`), templates (`.dotx`, `.xltx`, `.potx`) and other Office packages are
+refused, because Office does not open them under the plain extension.
 CSV and plain text look the same inside, so a text file whose name ends in `.csv` is stored as CSV and any other as
 text. A Word file on a site that accepts ZIP but not DOCX is refused, not stored as a ZIP.
 
@@ -38,7 +40,8 @@ text. A Word file on a site that accepts ZIP but not DOCX is refused, not stored
   the upload link itself instead of giving you the link (`request_upload` tells it how, in `upload_hint`):
 
   ```bash
-  curl --data-binary @price-list.xlsx -H "X-File-Name: price-list.xlsx" "https://example.com/upload?t=…"
+  curl --data-binary @price-list.xlsx -H "Content-Type: application/octet-stream" \
+       -H "X-File-Name: price-list.xlsx" "https://example.com/upload?t=…"
   ```
 
   The answer is JSON: `{"status":"done","media_id":"m_…"}`, or `{"status":"rejected","reason":…,"message":…,
