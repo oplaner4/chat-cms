@@ -151,9 +151,17 @@ rsync_public() {
         "$src/public_html/" "$DEPLOY_TARGET:$DEPLOY_PUBLIC/"
 }
 
+# Reads the version from `php -v`, not `php -r`: some hosts' php is a wrapper that runs scripts and answers -v but
+# refuses other options ("Passing parameters to PHP interpreter is not allowed") and code on stdin. The version line is
+# looked for anywhere in the output, since startup warnings can come before it.
 check_server_php() {
-    remote "$DEPLOY_PHP -r 'exit(PHP_VERSION_ID >= 80300 ? 0 : 1);'" ||
-        fail "the server's PHP ($DEPLOY_PHP) is missing or older than 8.3, or the server can't be reached: set DEPLOY_PHP to the PHP 8.3+ command on the host"
+    local out version_line=$'\n''PHP ([0-9]+)\.([0-9]+)\.([0-9]+)'
+    out="$(remote "$DEPLOY_PHP -v")" || out=
+    [[ $'\n'"$out" =~ $version_line ]] ||
+        fail "the server's PHP ($DEPLOY_PHP) is missing, or the server can't be reached: set DEPLOY_PHP to the PHP 8.3+ command on the host"
+    local major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}" patch="${BASH_REMATCH[3]}"
+    ((major > 8 || (major == 8 && minor >= 3))) ||
+        fail "the server's PHP ($DEPLOY_PHP) is $major.$minor.$patch, older than 8.3: set DEPLOY_PHP to the PHP 8.3+ command on the host (e.g. php8.3)"
 }
 
 # Resolves the settings' folders on the server and refuses the ones that would let `rsync --delete` on app/ remove
