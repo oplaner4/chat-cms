@@ -1,0 +1,6 @@
+#!/bin/sh
+# CaptainHook for the git hooks (captainhook.json runs them through this script): on the local PHP when it can run it,
+# otherwise in the dev container, like scripts/test. Not meant to be run by hand; see CONTRIBUTING.md, "Commit messages".
+cd "$(dirname "$0")/.."
+. scripts/lib/dev-php.sh
+dev_php_exec captainhook -T app/vendor/bin/captainhook "$@"

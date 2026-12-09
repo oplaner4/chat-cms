@@ -7,10 +7,12 @@ description: Use when writing, amending or fixing a git commit message in this r
 
 Every new commit must pass `ramsey/conventional-commits` with the rules in `conventional-commits.json`. The `commit-msg` hook enforces it, but it only prints "Validation failed" — validate the message yourself first so you see the reason.
 
-If `.git/hooks/commit-msg` does not exist, enable the check once per clone:
-- with Docker: `docker compose run --rm dev composer install && docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`;
-- with local PHP instead: `echo '{"run": {"mode": "shell"}}' > captainhook.config.json` (git-ignored; it overrides the
-  Docker run mode of `captainhook.json` on this machine), then `composer install && app/vendor/bin/captainhook install -f --only-enabled`.
+If `.git/hooks/commit-msg` does not exist, or does not call `scripts/captainhook` (an older hook always starts the dev
+container), enable the check once per clone:
+- with local PHP: `composer install && app/vendor/bin/captainhook install -f --only-enabled`;
+- without it: `docker compose run --rm dev composer install && docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`.
+
+The hook runs through `scripts/captainhook`: the local PHP when it can run it, otherwise the dev container, like `scripts/test`.
 
 ## Format
 

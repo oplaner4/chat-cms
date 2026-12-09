@@ -150,6 +150,30 @@ final class DevScriptsTest extends TestCase
         self::assertStringContainsString('lint: Docker dev container', $err);
     }
 
+    public function test_git_hooks_run_captainhook_on_the_local_php(): void
+    {
+        [$code, $log, $err] = $this->runScript('captainhook', ['--configuration=captainhook.json', 'hook:commit-msg', '.git/COMMIT_EDITMSG'], $this->localPhp());
+        self::assertSame(0, $code, $err);
+        self::assertSame("php\napp/vendor/bin/captainhook\n--configuration=captainhook.json\nhook:commit-msg\n.git/COMMIT_EDITMSG\n--\n", $log);
+        self::assertStringContainsString('captainhook: local PHP 8.6.0', $err);
+    }
+
+    public function test_git_hooks_fall_back_to_the_container_without_a_tty(): void
+    {
+        [$code, $log, $err] = $this->runScript('captainhook', ['hook:commit-msg', 'msg'], ['CHATCMS_PHP_BIN' => self::MISSING]);
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\n-T\ndev\napp/vendor/bin/captainhook\nhook:commit-msg\nmsg\n--\n", $log);
+        self::assertStringContainsString('captainhook: no local PHP; using Docker', $err);
+    }
+
+    /** The installed hooks call scripts/captainhook, which picks local PHP or the container like the other scripts. */
+    public function test_captainhook_config_runs_hooks_through_the_script(): void
+    {
+        $config = json_decode((string) file_get_contents(self::REPO . '/captainhook.json'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($config);
+        self::assertSame(['mode' => 'shell', 'path' => 'scripts/captainhook'], $config['config']['run'] ?? null);
+    }
+
     public function test_js_uses_local_pnpm_of_the_pinned_version(): void
     {
         // The fake pnpm fails the install, so the build stops before it would touch app/templates/.
