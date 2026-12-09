@@ -59,7 +59,8 @@ final class ZipEntries
     private static function entries(string $bytes): ?array
     {
         foreach (self::endRecords($bytes) as $eocd) {
-            $entries = self::fromEnd($bytes, $eocd);
+            $dir = self::directory($bytes, $eocd);
+            $entries = $dir === null ? null : self::walk($bytes, $dir['offset'], $dir['offset'] + $dir['size'], $dir['count']);
             if ($entries !== null) {
                 return $entries;
             }
@@ -67,21 +68,15 @@ final class ZipEntries
         return null;
     }
 
-    /** @return list<array{name:string, method:int, csize:int, size:int, local:int}>|null */
-    private static function fromEnd(string $bytes, int $eocd): ?array
+    /** @return array{count:int, size:int, offset:int}|null where the central directory of the end record at $eocd is */
+    private static function directory(string $bytes, int $eocd): ?array
     {
         /** @var array{count:int, size:int, offset:int} $end */
         $end = unpack('x10/vcount/Vsize/Voffset', $bytes, $eocd);
         if ($end['count'] === 0xFFFF || $end['size'] === 0xFFFFFFFF || $end['offset'] === 0xFFFFFFFF) {
             $end = self::zip64End($bytes, $eocd);
-            if ($end === null) {
-                return null;
-            }
         }
-        if ($end['count'] > self::MAX_ENTRIES || $end['offset'] + $end['size'] > $eocd) {
-            return null;
-        }
-        return self::walk($bytes, $end['offset'], $end['offset'] + $end['size'], $end['count']);
+        return $end === null || $end['count'] > self::MAX_ENTRIES || $end['offset'] + $end['size'] > $eocd ? null : $end;
     }
 
     /**
