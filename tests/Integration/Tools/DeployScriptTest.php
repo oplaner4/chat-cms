@@ -89,6 +89,25 @@ final class DeployScriptTest extends TestCase
         self::assertStringContainsString('DEPLOY_PHP', $err);
     }
 
+    public function test_server_php_older_than_8_3_is_refused_before_the_build(): void
+    {
+        $this->server();
+        $php = $this->fakePhp('[ "$1" = -v ] && { echo "PHP 8.2.29 (cli) (built: Jan  1 2026 00:00:00) (NTS)"; exit 0; }');
+        [$code, , $err] = $this->deploy(['DEPLOY_PHP' => $php], '--dry-run');
+        self::assertSame(1, $code, $err);
+        self::assertStringContainsString('DEPLOY_PHP', $err);
+        self::assertStringContainsString('8.2.29', $err);
+    }
+
+    /** Some hosts' `php` is a wrapper that runs scripts and answers -v, but refuses other options such as -r. */
+    public function test_server_php_wrapper_that_refuses_options_is_accepted(): void
+    {
+        $this->server();
+        $php = $this->fakePhp('case "$1" in -v) ;; -*) echo "Passing parameters to PHP interpreter is not allowed"; exit 1 ;; esac');
+        [$code, $out, $err] = $this->deploy(['DEPLOY_PHP' => $php], '--dry-run');
+        self::assertSame(0, $code, $out . $err);
+    }
+
     public function test_dry_run_lists_changes_and_deletions_and_changes_nothing(): void
     {
         $this->server();
@@ -307,6 +326,15 @@ final class DeployScriptTest extends TestCase
         copy("$repo/index.php", "$to/index.php");
         copy("$repo/.htaccess", "$to/.htaccess");
         copy("$repo/media/.htaccess", "$to/media/.htaccess");
+    }
+
+    /** A `php` for DEPLOY_PHP: runs $prelude (sh), then hands its arguments to the real php. Returns its path. */
+    private function fakePhp(string $prelude): string
+    {
+        $path = "$this->root/fake-php";
+        file_put_contents($path, "#!/bin/sh\n$prelude\nexec php \"\$@\"\n");
+        chmod($path, 0755);
+        return $path;
     }
 
     /**
