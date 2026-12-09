@@ -40,6 +40,6 @@ final class MediaImporter
             throw new FetchRefused("the server answered HTTP {$res->status}");
         }
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-        return $this->lib->add($a, $res->body, $alt, $caption, 'import', $host !== '' ? $host : null);
+        return $this->lib->add($a, $res->body, $alt, $caption, 'import', $host !== '' ? $host : null, FileNames::fromUrl($url));
     }
 }

@@ -10,12 +10,14 @@ final readonly class ProcessedMedia
     /**
      * @param string $sha256 of the received bytes
      * @param int $bytes size of the stored original
+     * @param string $file the stored original's name inside the staging dir, e.g. 'original.jpg' or 'price-list.pdf'
      * @param array<int,string> $variants width => file name inside the staging dir, e.g. 800 => 'w800.webp'
      * @param list<string> $warnings e.g. 'orientation_not_checked'
      */
     public function __construct(
         public string $mime,
         public string $ext,
+        public string $file,
         public ?int $width,
         public ?int $height,
         public string $sha256,

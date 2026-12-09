@@ -174,7 +174,7 @@ final class ContentSnapshot
         return $this->singletons[$type] ?? null;
     }
 
-    /** @return array{url:string,alt:string,width:?int,height:?int,variants:array<int|string,string>}|null */
+    /** @return array{url:string,alt:string,width:?int,height:?int,mime:string,bytes:int,variants:array<int|string,string>}|null */
     public function media(string $id): ?array
     {
         $d = $this->media[$id] ?? null;
@@ -190,6 +190,8 @@ final class ContentSnapshot
             'alt' => (string) $d['alt'],
             'width' => isset($d['width']) ? (int) $d['width'] : null,
             'height' => isset($d['height']) ? (int) $d['height'] : null,
+            'mime' => (string) ($d['mime'] ?? ''),
+            'bytes' => (int) ($d['bytes'] ?? 0),
             'variants' => $variants,
         ];
     }

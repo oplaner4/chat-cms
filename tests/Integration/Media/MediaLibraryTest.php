@@ -14,6 +14,7 @@ use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
+use ChatCms\Render\ContentSnapshot;
 use ChatCms\Schema\FieldError;
 use ChatCms\Tests\Support\Actors;
 use ChatCms\Tests\Support\FixedClock;
@@ -188,13 +189,47 @@ final class MediaLibraryTest extends TestCase
         self::assertSame('', $e->data['alt']);
         self::assertSame([], $e->data['variants']);
         self::assertArrayNotHasKey('width', $e->data);
-        self::assertFileExists("{$this->public}/media/{$pdf->id}/original.pdf");
+        self::assertFileExists("{$this->public}/media/{$pdf->id}/file.pdf");
 
         self::assertSame(['/caption'], $this->errorPaths(fn () => $this->lib->add($ed, ImageFixtures::png(12, 12), 'ok', str_repeat('c', 1001))));
         $trimmed = $this->lib->add($ed, ImageFixtures::png(13, 13), '  Alt  ', '  Cap ');
         $d = $this->s->draft->get('media', $trimmed->id)->data;
         self::assertSame(['Alt', 'Cap'], [$d['alt'], $d['caption']]);
         self::assertTrue($this->stagingEmpty());
+    }
+
+    public function test_attachment_url_uses_its_name(): void
+    {
+        $r = $this->lib->add(Actors::editor(), ImageFixtures::pdf(), '', null, 'upload', null, 'Price List.pdf');
+        self::assertSame("/media/{$r->id}/price-list.pdf", $this->lib->get($r->id)['url']);
+        self::assertSame("{$r->id}/price-list.pdf", $this->s->draft->get('media', $r->id)->data['file']);
+    }
+
+    public function test_existing_original_pdf_entry_still_works(): void
+    {
+        $id = 'm_0123456789ab';
+        $bytes = ImageFixtures::pdf();
+        mkdir("{$this->public}/media/$id", 0775, true);
+        file_put_contents("{$this->public}/media/$id/original.pdf", $bytes);
+        $data = ['file' => "$id/original.pdf", 'variants' => [], 'mime' => 'application/pdf', 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'alt' => ''];
+        $this->s->draft->putMedia(null, $id, $data, null, 'media.add');
+
+        self::assertSame("/media/$id/original.pdf", $this->lib->list()[0]['url']);
+        self::assertSame("/media/$id/original.pdf", $this->lib->get($id)['url']);
+        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator);
+        self::assertSame("/media/$id/original.pdf", $snapshot->media($id)['url']);
+        $again = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'Other.pdf');
+        self::assertSame([$id, true], [$again->id, $again->deduplicated], 'the same bytes keep the first file');
+        self::assertTrue($this->lib->purge(Actors::publisher(), $id, true)['purged']);
+        self::assertDirectoryDoesNotExist("{$this->public}/media/$id");
+    }
+
+    public function test_template_media_gives_type_and_size(): void
+    {
+        $r = $this->lib->add(Actors::editor(), ImageFixtures::pdf(), 'Prices', null, 'upload', null, 'prices.pdf');
+        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator);
+        $m = $snapshot->media($r->id);
+        self::assertSame(['application/pdf', strlen(ImageFixtures::pdf()), "/media/{$r->id}/prices.pdf"], [$m['mime'], $m['bytes'], $m['url']]);
     }
 
     public function test_entry_tools_still_refuse_media(): void
@@ -252,7 +287,7 @@ final class MediaLibraryTest extends TestCase
         $list = $this->lib->list();
         self::assertSame([$pdf, $id], array_column($list, 'id'), 'newest first');
         self::assertSame("/media/$id/original.jpg", $list[1]['url']);
-        self::assertSame("/media/$pdf/original.pdf", $list[0]['url']);
+        self::assertSame("/media/$pdf/file.pdf", $list[0]['url']);
         self::assertNull($list[0]['width']);
         self::assertNull($list[0]['caption']);
         self::assertSame('2026-12-04T10:01:00Z', $list[0]['at']);
