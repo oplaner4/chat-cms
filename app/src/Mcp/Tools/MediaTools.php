@@ -54,7 +54,7 @@ final class MediaTools
 
         return [
             $def('request_upload', 'Request an upload link',
-                'Get a one-time link where the user uploads one image or PDF from their device. Pass alt (a description of the image, 1-500 characters) and purpose (what it is for, shown on the upload page). Give the user the url; it works for 15 minutes and 3 attempts. Then call check_upload with upload_id. Uploaded files are reachable by their direct link immediately, before publish. An identical file already in the library keeps its existing alt text; use update_media to change it.',
+                'Get a one-time link for one image or file. If you can read the file yourself (for example with a shell), POST its bytes to the url with the header X-File-Name; otherwise the user opens the link on their device. Pass alt (a description of the image, 1-500 characters) and purpose (what it is for, shown on the upload page). Give the user the url; it works for 15 minutes and 3 attempts. Then call check_upload with upload_id. Uploaded files are reachable by their direct link immediately, before publish. An identical file already in the library keeps its existing alt text; use update_media to change it.',
                 $schema(['alt' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_ALT], 'purpose' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_PURPOSE]], ['alt', 'purpose']),
                 [], fn (ToolArgs $a, Actor $u): array => $this->requestUpload($a, $u)),
             $def('check_upload', 'Check an upload',
@@ -62,7 +62,7 @@ final class MediaTools
                 $schema(['upload_id' => ['type' => 'string']], ['upload_id']),
                 ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->checkUpload($a)),
             $def('import_media_from_url', 'Import a file from a URL',
-                'Download an image or PDF from a public http(s) URL into the media library. Pass alt (required for images) and optionally caption. Identical files are stored once (deduplicated: true). An identical file already in the library keeps its existing alt text; use update_media to change it.',
+                'Download an image or file from a public http(s) URL into the media library. Pass alt (required for images) and optionally caption. Identical files are stored once (deduplicated: true). An identical file already in the library keeps its existing alt text; use update_media to change it.',
                 $schema(['url' => ['type' => 'string'], 'alt' => ['type' => 'string', 'maxLength' => self::MAX_ALT], 'caption' => ['type' => 'string', 'maxLength' => 1000]], ['url', 'alt']),
                 [], fn (ToolArgs $a, Actor $u): array => $this->import($a, $u)),
             $def('list_media', 'List media',
@@ -107,9 +107,11 @@ final class MediaTools
             throw new ValidationFailed($errors);
         }
         $t = $this->tickets->issue($a->claims(), $alt, $purpose);
+        $url = $this->app->config->baseUrl . '/upload?t=' . $t['url_token'];
         return [
             'upload_id' => $t['upload_id'],
-            'url' => $this->app->config->baseUrl . '/upload?t=' . $t['url_token'],
+            'url' => $url,
+            'upload_hint' => sprintf('If you can read the file yourself: curl --data-binary @<file> -H "X-File-Name: <the file\'s name, percent-encoded>" "%s". The answer is JSON. Otherwise give the user the url.', $url),
             'expires_at' => $t['expires_at'],
             'max_bytes' => $this->limits->maxBytes(),
             'types' => $this->limits->types()->names(),
