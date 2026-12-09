@@ -166,7 +166,7 @@ ssh user@host 'php app/bin/cms render'
 ### Deploy from a fork
 
 `scripts/deploy` does the rsync upgrade above in one command, for the committed state of your fork. It builds the
-release folder (`scripts/release --dir`, so Docker is needed), shows what will change and what will be deleted, asks,
+release folder (`scripts/release --dir`: with your local PHP 8.3+ and Composer, otherwise in Docker), shows what will change and what will be deleted, asks,
 syncs `app/` and the web root, re-renders the live release (`cms render`) and checks the site. The same script runs in
 GitHub Actions (`.github/workflows/deploy.yml`). It needs SSH; FTP-only hosts keep the steps above. Scripts are not in
 the release zip: this is for forks.

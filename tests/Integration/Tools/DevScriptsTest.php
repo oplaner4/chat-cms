@@ -17,6 +17,8 @@ final class DevScriptsTest extends TestCase
     private const string MISSING = '/nonexistent/chatcms-no-such-binary';
 
     private string $dir;
+    /** The version scripts/release builds in a test, so tearDown can remove its dist/ folder. */
+    private ?string $release = null;
 
     protected function setUp(): void
     {
@@ -27,6 +29,10 @@ final class DevScriptsTest extends TestCase
     protected function tearDown(): void
     {
         Fs::removeTree($this->dir);
+        if ($this->release !== null) {
+            Fs::removeTree(self::REPO . "/dist/chat-cms-$this->release");
+            Fs::removeTree(self::REPO . "/dist/.build-$this->release");
+        }
     }
 
     public function test_qualifying_local_php_runs_phpunit_locally(): void
@@ -174,6 +180,38 @@ final class DevScriptsTest extends TestCase
         self::assertSame(['mode' => 'shell', 'path' => 'scripts/captainhook'], $config['config']['run'] ?? null);
     }
 
+    public function test_release_builds_on_the_local_php_and_composer(): void
+    {
+        [$code, $log, $err] = $this->runRelease([], $this->localPhp());
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('release: local PHP 8.6.0', $err);
+        self::assertStringStartsWith("composer\ninstall\n--no-dev\n", $log);
+        self::assertStringContainsString("php\n-r\n", $log);
+        self::assertStringContainsString("php\ntools/release-bundle.php\n", $log);
+        self::assertStringNotContainsString('docker', $log);
+        self::assertDirectoryExists(self::REPO . "/dist/chat-cms-$this->release");
+    }
+
+    public function test_release_without_local_composer_builds_in_the_container(): void
+    {
+        $env = $this->localPhp() + ['CHATCMS_COMPOSER_BIN' => self::MISSING];
+        [$code, $log, $err] = $this->runRelease([], $env);
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('release: local PHP 8.6.0 but no local Composer; using Docker', $err);
+        self::assertSame(3, substr_count($log, "docker\ncompose\nrun\n--rm\n-T\n--no-deps\ndev\n"), $log);
+        self::assertStringNotContainsString("--\nphp\n", "--\n$log", 'no call of the local php');
+    }
+
+    public function test_release_docker_flag_forces_the_container(): void
+    {
+        [$code, $log, $err] = $this->runRelease(['--docker'], $this->localPhp());
+        self::assertSame(0, $code, $err);
+        self::assertStringContainsString('release: Docker dev container', $err);
+        self::assertSame(3, substr_count($log, "docker\ncompose\nrun\n--rm\n-T\n--no-deps\ndev\n"), $log);
+        self::assertStringNotContainsString("--\nphp\n", "--\n$log", 'no call of the local php');
+        self::assertStringNotContainsString("--\ncomposer\n", "--\n$log", 'no call of the local composer');
+    }
+
     public function test_js_uses_local_pnpm_of_the_pinned_version(): void
     {
         // The fake pnpm fails the install, so the build stops before it would touch app/templates/.
@@ -251,6 +289,19 @@ final class DevScriptsTest extends TestCase
     }
 
     /** @return array<string, string> */
+    /**
+     * Runs scripts/release --dir with the fakes, under a version of its own (its dist/ folder is removed in tearDown).
+     *
+     * @param list<string> $args
+     * @param array<string, string> $env
+     * @return array{int, string, string}
+     */
+    private function runRelease(array $args, array $env): array
+    {
+        $this->release = 'devscripts-' . bin2hex(random_bytes(4));
+        return $this->runScript('release', [...$args, '--dir', $this->release], $env);
+    }
+
     private function localPhp(): array
     {
         return ['FAKE_PHP_CHECK_OUT' => '8.6.0', 'FAKE_PHP_CHECK_STATUS' => '0'];
@@ -267,6 +318,7 @@ final class DevScriptsTest extends TestCase
         $env += [
             'CHATCMS_PHP_BIN' => self::REPO . '/tests/Support/fake-php',
             'CHATCMS_PNPM_BIN' => self::REPO . '/tests/Support/fake-pnpm',
+            'CHATCMS_COMPOSER_BIN' => self::REPO . '/tests/Support/fake-composer',
             'CHATCMS_DOCKER_BIN' => self::REPO . '/tests/Support/fake-docker',
         ];
         $env += ['FAKE_LOG' => $log, 'PATH' => (string) getenv('PATH'), 'HOME' => $this->dir];
