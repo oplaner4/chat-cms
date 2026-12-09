@@ -5,41 +5,73 @@ declare(strict_types=1);
 namespace ChatCms\Media;
 
 /**
- * The one list of file types the media library accepts (SVG never). Each needs its own handling in
- * MediaProcessor, so this is code, not configuration. Everything that names the types for people or browsers
- * (the upload page and its script, rejection messages, the agent's reasons) takes them from here.
+ * The file types the media library can accept (the catalogue, SVG never), and the ones this site accepts
+ * (media.types in config.php). Each type needs its own content check in MediaProcessor, so the catalogue is code;
+ * the site only picks from it. Everything that names the types for people, browsers or agents (the upload page and
+ * its script, rejection messages, the agent's reasons, describe_site) takes them from here.
  */
 final class MediaTypes
 {
-    /** finfo type => [stored extension, other file name extensions, name for people] */
-    private const array TYPES = [
-        'image/jpeg' => ['jpg', ['jpeg'], 'JPEG'],
-        'image/png' => ['png', [], 'PNG'],
-        'image/webp' => ['webp', [], 'WebP'],
-        'image/gif' => ['gif', [], 'GIF'],
-        'application/pdf' => ['pdf', [], 'PDF'],
+    /** config name => [type, kind, stored extension, other file name extensions, name for people with its article] */
+    private const array CATALOGUE = [
+        'jpeg' => ['image/jpeg', MediaKind::Inline, 'jpg', ['jpeg'], 'a JPEG'],
+        'png' => ['image/png', MediaKind::Inline, 'png', [], 'a PNG'],
+        'webp' => ['image/webp', MediaKind::Inline, 'webp', [], 'a WebP'],
+        'gif' => ['image/gif', MediaKind::Inline, 'gif', [], 'a GIF'],
+        'pdf' => ['application/pdf', MediaKind::Attachment, 'pdf', [], 'a PDF'],
     ];
 
-    /** @return list<string> */
-    public static function mimes(): array
+    /** @var array<string, array{string, MediaKind, string, list<string>, string}> the accepted part of the catalogue */
+    private readonly array $types;
+
+    /** @param list<string> $names catalogue names, already checked by Config */
+    public function __construct(array $names)
     {
-        return array_keys(self::TYPES);
+        $this->types = array_intersect_key(self::CATALOGUE, array_flip($names));
     }
 
-    /** The extension a file of this type is stored with, or null when the type is not accepted. */
-    public static function extension(string $mime): ?string
+    /** @return list<string> */
+    public static function catalogueNames(): array
     {
-        return self::TYPES[$mime][0] ?? null;
+        return array_keys(self::CATALOGUE);
+    }
+
+    /** The extension a file of this type is stored with, for any type in the catalogue; null for any other type. */
+    public static function extensionOf(string $mime): ?string
+    {
+        return self::row($mime)[2] ?? null;
+    }
+
+    public static function kindOf(string $mime): ?MediaKind
+    {
+        return self::row($mime)[1] ?? null;
+    }
+
+    /** @return list<string> the accepted types' config names, in catalogue order */
+    public function names(): array
+    {
+        return array_keys($this->types);
+    }
+
+    /** @return list<string> */
+    public function mimes(): array
+    {
+        return array_values(array_map(static fn (array $t): string => $t[0], $this->types));
+    }
+
+    public function accepts(string $mime): bool
+    {
+        return in_array($mime, $this->mimes(), true);
     }
 
     /**
      * Every file name extension of an accepted type, for a browser that cannot tell a file's type.
      * @return array<string, string> extension => type
      */
-    public static function fileExtensions(): array
+    public function fileExtensions(): array
     {
         $out = [];
-        foreach (self::TYPES as $mime => [$ext, $aliases]) {
+        foreach ($this->types as [$mime, , $ext, $aliases]) {
             foreach ([$ext, ...$aliases] as $e) {
                 $out[$e] = $mime;
             }
@@ -48,23 +80,34 @@ final class MediaTypes
     }
 
     /** "a JPEG, PNG, WebP or GIF image, or a PDF"; plural: "JPEG, PNG, WebP or GIF images, or a PDF". */
-    public static function describe(bool $plural = false): string
+    public function describe(bool $plural = false): string
     {
-        $images = [];
+        $inline = [];
         $others = [];
-        foreach (self::TYPES as $mime => [, , $name]) {
-            if (str_starts_with($mime, 'image/')) {
-                $images[] = $name;
+        foreach ($this->types as [, $kind, , , $name]) {
+            if ($kind === MediaKind::Inline) {
+                $inline[] = substr($name, strpos($name, ' ') + 1);
             } else {
-                $others[] = 'a ' . $name;
+                $others[] = $name;
             }
         }
         $parts = [];
-        if ($images !== []) {
-            $parts[] = ($plural ? '' : 'a ') . self::orList($images) . ($plural ? ' images' : ' image');
+        if ($inline !== []) {
+            $parts[] = ($plural ? '' : 'a ') . self::orList($inline) . ($plural ? ' images' : ' image');
         }
         array_push($parts, ...$others);
         return count($parts) > 1 ? implode(', ', array_slice($parts, 0, -1)) . ', or ' . end($parts) : $parts[0];
+    }
+
+    /** @return array{string, MediaKind, string, list<string>, string}|null */
+    private static function row(string $mime): ?array
+    {
+        foreach (self::CATALOGUE as $t) {
+            if ($t[0] === $mime) {
+                return $t;
+            }
+        }
+        return null;
     }
 
     /** @param non-empty-list<string> $names "A, B or C" */

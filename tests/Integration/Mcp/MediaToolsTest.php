@@ -94,6 +94,12 @@ final class MediaToolsTest extends TestCase
         self::assertStringContainsString('used_in_draft', $this->h->definition('purge_media')->description);
     }
 
+    public function test_request_upload_reports_the_configured_types(): void
+    {
+        $h = McpHarness::create(null, ['media' => ['types' => ['pdf']]]);
+        self::assertSame(['pdf'], $h->call('request_upload', ['alt' => 'Price list', 'purpose' => 'download'], 'bob')['structured']['types']);
+    }
+
     public function test_request_upload_then_check(): void
     {
         $r = $this->h->call('request_upload', ['alt' => 'A red and blue square', 'purpose' => 'hero image'], 'bob');

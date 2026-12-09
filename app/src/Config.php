@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace ChatCms;
 
 use ChatCms\Error\SchemaError;
+use ChatCms\Media\MediaTypes;
 
 final readonly class Config
 {
-    public const array MEDIA_DEFAULTS = ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false];
+    public const array MEDIA_DEFAULTS = ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false, 'types' => ['jpeg', 'png', 'webp', 'gif', 'pdf']];
 
     public const int EXPORT_MAX_MEDIA_BYTES = 200_000_000;
 
@@ -16,7 +17,7 @@ final readonly class Config
      * @param list<array{provider:string,id:string|int,name:string,role:string}> $users
      * @param array<string, array{provider:string, id:string|int, client:string}> $devTokens token => identity
      * @param array{provider:string, client_id?:string, client_secret?:string, discovery_url?:string, require_verified_email?:bool, trusted_email_domains:list<string>}|array{provider:'dev', trusted_email_domains:list<string>}|null $signin
-     * @param array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool} $media
+     * @param array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>} $media
      * @param list<string> $cspOrigins extra https origins for the live site's Content-Security-Policy
      * @param list<string> $trustedProxies IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-*
      */
@@ -181,7 +182,7 @@ final readonly class Config
         return $raw;
     }
 
-    /** @return array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool} */
+    /** @return array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>} */
     private static function media(mixed $raw): array
     {
         if (!is_array($raw)) {
@@ -220,7 +221,24 @@ final readonly class Config
             }
             $out['allow_http_import'] = $raw['allow_http_import'];
         }
+        if (array_key_exists('types', $raw)) {
+            $out['types'] = self::mediaTypes($raw['types']);
+        }
         return $out;
+    }
+
+    /** @return list<string> */
+    private static function mediaTypes(mixed $t): array
+    {
+        $known = MediaTypes::catalogueNames();
+        $valid = is_array($t) && $t !== [] && array_is_list($t);
+        foreach ($valid ? $t : [] as $name) {
+            $valid = $valid && is_string($name) && in_array($name, $known, true);
+        }
+        if (!$valid || count(array_unique($t)) !== count($t)) {
+            throw new SchemaError('Config: media.types must be a non-empty list of distinct names from: ' . implode(', ', $known));
+        }
+        return $t;
     }
 
     /** @return array<string, mixed>|null */

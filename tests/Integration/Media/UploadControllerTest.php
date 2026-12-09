@@ -270,9 +270,10 @@ final class UploadControllerTest extends TestCase
         // What the script needs to check a file before sending it, from the server's own list; the form still
         // works without it.
         self::assertStringContainsString('data-max-bytes="10000000"', $html);
-        self::assertStringContainsString('accept="' . implode(',', MediaTypes::mimes()) . '"', $html);
-        self::assertStringContainsString('data-extensions="' . htmlspecialchars(json_encode(MediaTypes::fileExtensions(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"', $html);
-        self::assertStringContainsString('data-types="' . MediaTypes::describe() . '"', $html);
+        $types = new MediaTypes(Config::MEDIA_DEFAULTS['types']);
+        self::assertStringContainsString('accept="' . implode(',', $types->mimes()) . '"', $html);
+        self::assertStringContainsString('data-extensions="' . htmlspecialchars(json_encode($types->fileExtensions(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"', $html);
+        self::assertStringContainsString('data-types="' . $types->describe() . '"', $html);
         self::assertStringNotContainsString('JPEG', $script, 'the script takes the list from the page');
         self::assertStringContainsString('action="/upload?t=' . $issued['url_token'] . '"', $html);
     }
