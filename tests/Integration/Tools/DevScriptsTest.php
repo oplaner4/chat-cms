@@ -212,6 +212,51 @@ final class DevScriptsTest extends TestCase
         self::assertStringNotContainsString("--\ncomposer\n", "--\n$log", 'no call of the local composer');
     }
 
+    public function test_css_builds_with_the_local_tailwind_of_the_pinned_version(): void
+    {
+        [$code, $log, $err] = $this->runScript('css', [], ['FAKE_TW_VERSION' => $this->pinnedTailwind()]);
+        self::assertSame(7, $code, $err);
+        self::assertStringStartsWith("tailwindcss\n-i\napp/styles/site.css\n", $log);
+        self::assertStringContainsString('css: local Tailwind CSS ' . $this->pinnedTailwind(), $err);
+    }
+
+    public function test_css_with_another_local_tailwind_builds_in_the_container(): void
+    {
+        [$code, $log, $err] = $this->runScript('css', [], ['FAKE_TW_VERSION' => '4.0.0']);
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\n-T\ndev\nscripts/css\n--\n", $log);
+        self::assertStringContainsString('css: local Tailwind CSS 4.0.0, not ' . $this->pinnedTailwind() . '; using Docker', $err);
+    }
+
+    public function test_css_without_local_tailwind_watches_in_the_container(): void
+    {
+        [$code, $log, $err] = $this->runScript('css', ['--watch'], ['CHATCMS_TAILWIND_BIN' => self::MISSING]);
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\ndev\nscripts/css\n--watch\n--\n", $log);
+        self::assertStringContainsString('css: no local Tailwind CSS; using Docker', $err);
+    }
+
+    public function test_css_docker_flag_forces_the_container(): void
+    {
+        [$code, $log, $err] = $this->runScript('css', ['--docker'], ['FAKE_TW_VERSION' => $this->pinnedTailwind()]);
+        self::assertSame(0, $code, $err);
+        self::assertSame("docker\ncompose\nrun\n--rm\n-T\ndev\nscripts/css\n--\n", $log);
+        self::assertStringContainsString('css: Docker dev container', $err);
+    }
+
+    /** TAILWINDCSS names the executable to use: no container, and a wrong version is an error, not a fallback. */
+    public function test_css_tailwindcss_setting_is_used_without_fallback(): void
+    {
+        $tw = self::REPO . '/tests/Support/fake-tailwindcss';
+        [$code, $log, $err] = $this->runScript('css', [], ['TAILWINDCSS' => $tw, 'FAKE_TW_VERSION' => '4.0.0']);
+        self::assertSame(1, $code, $err);
+        self::assertSame('', $log);
+        self::assertStringContainsString('TAILWINDCSS', $err);
+        [$code, $log, $err] = $this->runScript('css', [], ['TAILWINDCSS' => $tw, 'FAKE_TW_VERSION' => $this->pinnedTailwind()]);
+        self::assertSame(7, $code, $err);
+        self::assertStringStartsWith("tailwindcss\n", $log);
+    }
+
     public function test_js_uses_local_pnpm_of_the_pinned_version(): void
     {
         // The fake pnpm fails the install, so the build stops before it would touch app/templates/.
@@ -302,6 +347,12 @@ final class DevScriptsTest extends TestCase
         return $this->runScript('release', [...$args, '--dir', $this->release], $env);
     }
 
+    private function pinnedTailwind(): string
+    {
+        preg_match('/^version (\S+)$/m', (string) file_get_contents(self::REPO . '/app/styles/tailwind.lock'), $m);
+        return $m[1] ?? self::fail('app/styles/tailwind.lock has no version line');
+    }
+
     private function localPhp(): array
     {
         return ['FAKE_PHP_CHECK_OUT' => '8.6.0', 'FAKE_PHP_CHECK_STATUS' => '0'];
@@ -319,6 +370,7 @@ final class DevScriptsTest extends TestCase
             'CHATCMS_PHP_BIN' => self::REPO . '/tests/Support/fake-php',
             'CHATCMS_PNPM_BIN' => self::REPO . '/tests/Support/fake-pnpm',
             'CHATCMS_COMPOSER_BIN' => self::REPO . '/tests/Support/fake-composer',
+            'CHATCMS_TAILWIND_BIN' => self::REPO . '/tests/Support/fake-tailwindcss',
             'CHATCMS_DOCKER_BIN' => self::REPO . '/tests/Support/fake-docker',
         ];
         $env += ['FAKE_LOG' => $log, 'PATH' => (string) getenv('PATH'), 'HOME' => $this->dir];

@@ -49,10 +49,7 @@ zip="dist/$name.zip"
 dir="dist/$name"
 build="dist/.build-$version"
 
-# compose.yaml runs the dev container as this user, so the files it writes stay ours (bash has UID already).
-: "${UID:=$(id -u)}"
-GID="$(id -g)"
-export UID GID
+export_docker_user
 
 dev_php_select release "$force_docker" composer
 

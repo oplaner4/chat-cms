@@ -4,9 +4,15 @@
 #        scripts/css --watch              rebuild on change, without the banner
 #        scripts/css --fingerprint [dir]  print the fingerprint of the sources (dir = the app folder, default app/)
 #
-# On a machine with Docker this re-runs itself in the dev image, which has the pinned Tailwind (no Node).
-# TAILWINDCSS=/path/to/tailwindcss uses your own executable instead (Docker is then skipped); its version must match
-# app/styles/tailwind.lock.
+#        scripts/css --docker [--watch]   always build in the dev image
+#
+# It builds with the local tailwindcss when its version equals app/styles/tailwind.lock, and otherwise re-runs itself
+# in the dev image, which has the pinned Tailwind (no Node); the first line it prints says which, and why. --docker as
+# the first argument, or CHATCMS_DOCKER=1 (or true, yes), forces the container. TAILWINDCSS=/path/to/tailwindcss uses
+# that executable and never the container; its version must match too.
+#
+# Internal test overrides (DevScriptsTest), not for users: CHATCMS_TAILWIND_BIN (default tailwindcss) and
+# CHATCMS_DOCKER_BIN (default docker, see scripts/lib/local-or-docker.sh).
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,33 +45,57 @@ if [ "${1:-}" = "--fingerprint" ]; then
     exit 0
 fi
 
-if [ -z "${CHATCMS_IN_DOCKER:-}" ] && [ -z "${TAILWINDCSS:-}" ] && command -v docker >/dev/null 2>&1; then
-    # compose.yaml runs the dev container as this user, so the files it writes stay ours (bash has UID already).
-    : "${UID:=$(id -u)}"
-    GID="$(id -g)"
-    export UID GID
-    cd "$repo"
-    if [ "${1:-}" = "--watch" ]; then
-        exec docker compose run --rm dev scripts/css "$@"
-    fi
-    exec docker compose run --rm -T dev scripts/css "$@"
-fi
-
 cd "$repo"
 src=app/styles/site.css
 out=app/templates/site.css
 [ -f "$src" ] || { echo "css: $src does not exist; there is nothing to build" >&2; exit 1; }
 
 pinned="$(sed -n 's/^version //p' app/styles/tailwind.lock)"
-tw="${TAILWINDCSS:-tailwindcss}"
-found="$("$tw" --help 2>/dev/null | sed -n '1s/^.*tailwindcss v\([0-9][0-9.]*\).*$/\1/p' || true)"
-if [ "$found" != "$pinned" ]; then
-    if [ -n "${CHATCMS_IN_DOCKER:-}" ]; then
-        echo "css: the dev image has Tailwind CSS ${found:-none}, v$pinned is required; rebuild it: docker compose build dev" >&2
-    else
-        echo "css: Tailwind CSS v$pinned is required (found: ${found:-none}); install it or set TAILWINDCSS" >&2
+tw="${TAILWINDCSS:-${CHATCMS_TAILWIND_BIN:-tailwindcss}}"
+
+# The CHECK of local_or_docker: the local tailwindcss must be the pinned one.
+tailwind_check() {
+    if ! command -v "$tw" >/dev/null 2>&1; then
+        found=
+        echo "no local Tailwind CSS"
+        return 1
     fi
-    exit 1
+    found="$("$tw" --help 2>/dev/null | sed -n '1s/^.*tailwindcss v\([0-9][0-9.]*\).*$/\1/p' || true)"
+    if [ "$found" != "$pinned" ]; then
+        echo "local Tailwind CSS ${found:-of unknown version}, not $pinned"
+        return 1
+    fi
+    echo "local Tailwind CSS $found"
+}
+
+if [ -n "${CHATCMS_IN_DOCKER:-}" ]; then
+    # Inside the dev image: its tailwindcss must be the pinned one.
+    if ! tailwind_check >/dev/null; then
+        echo "css: the dev image has Tailwind CSS ${found:-none}, v$pinned is required; rebuild it: docker compose build dev" >&2
+        exit 1
+    fi
+elif [ -n "${TAILWINDCSS:-}" ]; then
+    # An executable named by the user: that one or none.
+    if ! tailwind_check >/dev/null; then
+        echo "css: TAILWINDCSS ($TAILWINDCSS) is Tailwind CSS ${found:-none}, v$pinned is required (app/styles/tailwind.lock)" >&2
+        exit 1
+    fi
+    echo "css: Tailwind CSS $found from TAILWINDCSS" >&2
+else
+    force=
+    if [ "${1:-}" = "--docker" ]; then
+        force=1
+        shift
+    fi
+    . scripts/lib/local-or-docker.sh
+    local_or_docker css "$force" dev "Tailwind CSS v$pinned (app/styles/tailwind.lock; or set TAILWINDCSS)" tailwind_check
+    if [ -z "$use_local" ]; then
+        export_docker_user
+        if [ "${1:-}" = "--watch" ]; then
+            exec "$docker" compose run --rm dev scripts/css "$@"
+        fi
+        exec "$docker" compose run --rm -T dev scripts/css "$@"
+    fi
 fi
 
 if [ "${1:-}" = "--watch" ]; then

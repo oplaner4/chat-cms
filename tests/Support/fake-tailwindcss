@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in for tailwindcss in DevScriptsTest (CHATCMS_TAILWIND_BIN, TAILWINDCSS). Asked for --help it prints the
+# banner line of $FAKE_TW_VERSION (nothing and status 1 when unset); otherwise it logs its arguments to $FAKE_LOG (its
+# name, one argument per line, then --) and exits $FAKE_TW_EXIT (default 7, so scripts/css stops before it would write
+# app/templates/site.css).
+if [ "${1:-}" = "--help" ]; then
+    [ -n "${FAKE_TW_VERSION:-}" ] || exit 1
+    printf '≈ tailwindcss v%s\n' "$FAKE_TW_VERSION"
+    exit 0
+fi
+{ echo tailwindcss; printf '%s\n' "$@"; echo --; } >> "$FAKE_LOG"
+exit "${FAKE_TW_EXIT:-7}"

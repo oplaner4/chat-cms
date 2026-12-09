@@ -111,9 +111,10 @@ scripts/css --watch       # rebuild while you edit; writes no fingerprint
 scripts/css --fingerprint # print the hash of the built stylesheet
 ```
 
-`scripts/css` uses Docker when it is available, unless `TAILWINDCSS=/path/to/tailwindcss` is set: then that executable
-is used and Docker is skipped. Without Docker it uses a host `tailwindcss` executable. Either way its version must match
-`app/styles/tailwind.lock`. After pulling a change to `app/styles/tailwind.lock`, run `docker compose build dev` (the
+`scripts/css` uses a `tailwindcss` executable on your `PATH` when its version matches `app/styles/tailwind.lock`, and
+otherwise the dev image; the first line it prints says which, and why. `--docker` as the first argument, or
+`CHATCMS_DOCKER=1`, always uses the image. `TAILWINDCSS=/path/to/tailwindcss` uses that executable and never the image;
+its version must match too. After pulling a change to `app/styles/tailwind.lock`, run `docker compose build dev` (the
 dev image holds the pinned Tailwind). Run `scripts/css` (without `--watch`) before you commit, and commit `app/styles/`
 and `app/templates/` together (the server's check fingerprints both; build the zip with `scripts/release`). `cms check`
 reports `styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
