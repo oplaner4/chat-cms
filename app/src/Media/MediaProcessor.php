@@ -17,15 +17,6 @@ use Intervention\Image\ImageManager;
  */
 final class MediaProcessor
 {
-    /** finfo type => extension; nothing else is accepted (SVG never). */
-    private const array TYPES = [
-        'image/jpeg' => 'jpg',
-        'image/png' => 'png',
-        'image/webp' => 'webp',
-        'image/gif' => 'gif',
-        'application/pdf' => 'pdf',
-    ];
-
     /** WebP cannot encode (or describe) an image larger than this in either dimension. */
     private const int WEBP_MAX_SIDE = 16383;
 
@@ -53,10 +44,10 @@ final class MediaProcessor
         }
 
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-        if (!is_string($mime) || !isset(self::TYPES[$mime])) {
-            throw new MediaRejected('unsupported_type', 'This type of file is not accepted. Please upload a JPEG, PNG, WebP or GIF image, or a PDF.');
+        if (!is_string($mime) || MediaTypes::extension($mime) === null) {
+            throw new MediaRejected('unsupported_type', 'This type of file is not accepted. Please upload ' . MediaTypes::describe() . '.');
         }
-        $ext = self::TYPES[$mime];
+        $ext = MediaTypes::extension($mime);
         if ($mime === 'image/webp' && self::webpHasChunk($bytes, 'ANIM')) {
             throw new MediaRejected('unsupported_type', 'Animated WebP is not supported; upload a GIF or a still image.');
         }
@@ -124,7 +115,7 @@ final class MediaProcessor
                 $vh = max(1, (int) round($vw / ($w / $h)));
                 $gd = self::scaled($gd, $vw, $vh);
                 $outMime = $variantMime === 'image/webp' && max($vw, $vh) > self::WEBP_MAX_SIDE ? $fallbackMime : $variantMime;
-                $name = "w$vw." . self::TYPES[$outMime];
+                $name = "w$vw." . MediaTypes::extension($outMime);
                 $written[] = "$stagingDir/$name";
                 $this->encode($gd, $outMime, self::QUALITY_VARIANT, "$stagingDir/$name");
                 $variants[$vw] = $name;

@@ -22,7 +22,9 @@
   const maxBytes = Number(form.dataset.maxBytes);
   const maxSize = form.dataset.maxSize;
   const types = input.accept.split(',');
-  const extensions = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf' };
+  // The server's list (MediaTypes): accepted types in `accept`, file name extensions and their wording here.
+  const extensions = JSON.parse(form.dataset.extensions);
+  const typesText = form.dataset.types;
 
   let file = null;
   let preview = null;
@@ -75,7 +77,7 @@
     clear();
     const type = typeOf(f);
     if (!types.includes(type)) {
-      say('This file type is not accepted: choose a JPEG, PNG, WebP or GIF image, or a PDF. Nothing was sent.', true);
+      say('This file type is not accepted: choose ' + typesText + '. Nothing was sent.', true);
       return;
     }
     if (f.size > maxBytes) {

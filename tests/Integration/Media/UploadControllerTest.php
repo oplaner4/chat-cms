@@ -10,6 +10,7 @@ use ChatCms\Auth\Http\Html;
 use ChatCms\Config;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Media\MediaTypes;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Paths;
@@ -266,8 +267,13 @@ final class UploadControllerTest extends TestCase
             "default-src 'none'; script-src 'sha256-$hash'; connect-src 'self'; img-src blob:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
             $r->getHeaderLine('Content-Security-Policy'),
         );
-        // What the script needs to check a file before sending it; the form still works without it.
+        // What the script needs to check a file before sending it, from the server's own list; the form still
+        // works without it.
         self::assertStringContainsString('data-max-bytes="10000000"', $html);
+        self::assertStringContainsString('accept="' . implode(',', MediaTypes::mimes()) . '"', $html);
+        self::assertStringContainsString('data-extensions="' . htmlspecialchars(json_encode(MediaTypes::fileExtensions(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"', $html);
+        self::assertStringContainsString('data-types="' . MediaTypes::describe() . '"', $html);
+        self::assertStringNotContainsString('JPEG', $script, 'the script takes the list from the page');
         self::assertStringContainsString('action="/upload?t=' . $issued['url_token'] . '"', $html);
     }
 
