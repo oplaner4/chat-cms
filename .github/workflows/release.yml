@@ -48,5 +48,8 @@ jobs:
         run: |
           flags=()
           case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          # The notes start at the last release, not the last tag: a tag whose release failed has no notes of its own.
+          previous="$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // empty')"
+          [ -z "$previous" ] || flags+=(--notes-start-tag "$previous")
           gh release create "$TAG" "dist/chat-cms-$TAG.zip" dist/SHA256SUMS \
             --title "$TAG" --generate-notes --verify-tag "${flags[@]}"
