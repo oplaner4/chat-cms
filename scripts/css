@@ -1,8 +1,11 @@
 #!/bin/sh
-# Builds app/templates/site.css from app/styles/site.css with the pinned Tailwind CSS standalone CLI.
+# Builds app/templates/site.css from app/styles/site.css with the pinned Tailwind CSS standalone CLI, then the
+# stylesheet of chat-cms's own pages, app/templates-system/system.css from app/styles-system/system.css (--watch: the
+# site's only).
 # Usage: scripts/css                      build, with the fingerprint banner (commit the result)
 #        scripts/css --watch              rebuild on change, without the banner
 #        scripts/css --fingerprint [dir]  print the fingerprint of the sources (dir = the app folder, default app/)
+#        scripts/css --fingerprint-system [dir]  the same for the stylesheet of chat-cms's own pages
 #
 #        scripts/css --docker [--watch]   always build in the dev image
 #
@@ -19,29 +22,44 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 
 if command -v sha256sum >/dev/null 2>&1; then sha=sha256sum; else sha="shasum -a 256"; fi
 
-if [ "${1:-}" = "--fingerprint" ]; then
-    app="${2:-$repo/app}"
+# fingerprint <app dir> <source> <dirs> <excluded build outputs>: the hash of every file below <dirs> (relative to
+# the app folder, dotfiles skipped), as FileFingerprint computes it in PHP. Exits when <source> does not exist.
+fingerprint() {
+    app="$1" source="$2" dirs="$3" skip="$4"
     cd "$app"
-    [ -f styles/site.css ] || { echo "css: $app/styles/site.css does not exist" >&2; exit 1; }
-    # islands/ is optional (an app without islands has none); find would fail on a missing folder.
-    dirs="styles templates"
-    [ -d islands ] && dirs="$dirs islands"
+    [ -f "$source" ] || { echo "css: $app/$source does not exist" >&2; exit 1; }
+    not=
+    for path in $skip; do
+        not="$not ! -path $path"
+    done
     # Files are regular files and symlinks to regular files (symlinked folders are not followed), like PHP.
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT INT TERM
     # Each step is its own command, so a failure anywhere stops the script before a fingerprint is printed.
+    # shellcheck disable=SC2086 # $dirs and $not are lists of words
     find $dirs -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) \
-        ! -path templates/site.css ! -path templates/islands.js ! -path templates/islands.css \( -path '*\\*' -o -path '*
+        $not \( -path '*\\*' -o -path '*
 *' \) -print > "$work/bad"
     if [ -s "$work/bad" ]; then
         echo "css: a path may not contain a backslash or a newline: $(head -n 1 "$work/bad")" >&2
         exit 1
     fi
-    find $dirs -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) \
-        ! -path templates/site.css ! -path templates/islands.js ! -path templates/islands.css -print0 > "$work/list"
+    # shellcheck disable=SC2086
+    find $dirs -name '.*' -prune -o \( -type f -o \( -type l -exec test -f {} \; \) \) $not -print0 > "$work/list"
     LC_ALL=C sort -z < "$work/list" > "$work/sorted"
     xargs -0 $sha < "$work/sorted" > "$work/lines"
     $sha < "$work/lines" | cut -d ' ' -f 1
+}
+
+if [ "${1:-}" = "--fingerprint" ]; then
+    # islands/ is optional (an app without islands has none); find would fail on a missing folder.
+    dirs="styles templates"
+    [ -d "${2:-$repo/app}/islands" ] && dirs="$dirs islands"
+    fingerprint "${2:-$repo/app}" styles/site.css "$dirs" "templates/site.css templates/islands.js templates/islands.css"
+    exit 0
+fi
+if [ "${1:-}" = "--fingerprint-system" ]; then
+    fingerprint "${2:-$repo/app}" styles-system/system.css "styles-system templates-system" templates-system/system.css
     exit 0
 fi
 
@@ -103,11 +121,19 @@ if [ "${1:-}" = "--watch" ]; then
     exec "$tw" -i "$src" -o "$out" --watch=always
 fi
 
-# The Tailwind output goes outside app/ so it can't enter the fingerprint; the final file is moved into place.
-tmpcss="$(mktemp)"
-tmp="app/templates/.site.css.$$"
-trap 'rm -f "$tmp" "$tmpcss"' EXIT INT TERM
-"$tw" -i "$src" -o "$tmpcss" --minify
-fp="$("$repo/scripts/css" --fingerprint)"
-{ printf '/*! chat-cms-styles %s */\n' "$fp"; cat "$tmpcss"; } > "$tmp"
-mv "$tmp" "$out"
+# build <source> <output> <banner name> <fingerprint flag>. The Tailwind output goes outside app/ so it can't enter the
+# fingerprint; the final file is moved into place.
+build() {
+    tmpcss="$(mktemp)"
+    tmp="$(dirname "$2")/.$(basename "$2").$$"
+    trap 'rm -f "$tmp" "$tmpcss"' EXIT INT TERM
+    "$tw" -i "$1" -o "$tmpcss" --minify
+    fp="$("$repo/scripts/css" "$4")"
+    { printf '/*! %s %s */\n' "$3" "$fp"; cat "$tmpcss"; } > "$tmp"
+    mv "$tmp" "$2"
+    rm -f "$tmpcss"
+}
+build "$src" "$out" chat-cms-styles --fingerprint
+if [ -f app/styles-system/system.css ]; then
+    build app/styles-system/system.css app/templates-system/system.css chat-cms-system-styles --fingerprint-system
+fi

@@ -6,7 +6,9 @@ The chat adds images (JPEG, PNG, WebP, GIF) and PDFs to the media library; pages
 The type is decided from the file's content, never its name; SVG and every other type are refused.
 
 - **Upload links.** For a file on your device, the agent calls `request_upload` and gives you a link
-  `{base_url}/upload?t=…`. Open it, pick the file and send it; the agent then calls `check_upload`.
+  `{base_url}/upload?t=…`. Open it, pick the file (or drop it on the page, or paste an image) and send it; the
+  page previews the file, refuses a wrong type or size before sending, and shows the upload's progress. The
+  agent then calls `check_upload`.
   A link is for one file and the person who asked for it, works for 15 minutes and allows 3 attempts
   (a refused file can be retried with the same link). No sign-in is needed on that page: the link is the key,
   so do not share it.

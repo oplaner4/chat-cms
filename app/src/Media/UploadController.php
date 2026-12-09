@@ -17,7 +17,8 @@ use Psr\Http\Message\StreamInterface;
 use Psr\Http\Message\UploadedFileInterface;
 
 /**
- * The one-time upload link /upload?t=<ticket>. GET shows a plain form (no JavaScript); POST takes one file,
+ * The one-time upload link /upload?t=<ticket>. GET shows a plain form; its one inline script (upload.js) adds drag
+ * and drop, paste, a preview, checks and progress, and sends the file as the raw body. POST takes one file,
  * either as the `file` part of a multipart form (answered with HTML) or as the raw request body (answered
  * with JSON, for agents with a shell). No sign-in: the ticket is the credential, and the allow-list is
  * checked again for the user it was issued to. Messages are for people and never name a path.
@@ -49,8 +50,9 @@ final class UploadController
             'alt' => $data['alt'],
             'types' => 'JPEG, PNG, WebP or GIF images, or a PDF',
             'max_size' => MediaProcessor::humanBytes($this->limits->maxBytes()),
+            'max_bytes' => $this->limits->maxBytes(),
             'attempts_left' => $data['attempts_left'],
-        ]);
+        ], 200, null, ['upload.js']);
     }
 
     /** POST /upload?t= */

@@ -119,6 +119,11 @@ dev image holds the pinned Tailwind). Run `scripts/css` (without `--watch`) befo
 and `app/templates/` together (the server's check fingerprints both; build the zip with `scripts/release`). `cms check`
 reports `styles_built`, and `scripts/test` (`ShippedStylesTest`) and `scripts/release` fail on a stale stylesheet.
 
+chat-cms's own pages (sign-in, consent, setup, upload, errors) have a separate stylesheet that a fork does not need to
+touch: `app/styles-system/system.css`, built by the same `scripts/css` into `app/templates-system/system.css`
+(first line `/*! chat-cms-system-styles <hash> */`, `--fingerprint-system` prints it), which every system page inlines.
+It scans only `app/templates-system/`; `ShippedSystemStylesTest` and `scripts/release` fail when it is stale.
+
 To drop Tailwind, delete `app/styles/site.css` and write plain CSS; the check then reports "not used" and
 `ShippedStylesTest` skips itself.
 Agents that style templates should use the `tailwind-design-system` skill in `.agents/skills`

@@ -3,5 +3,5 @@
 {% block body %}
 <h1>{{ title }}</h1>
 <p>{{ message }}</p>
-{% if incident_id is defined and incident_id %}<p class="muted">Incident id: {{ incident_id }}</p>{% endif %}
+{% if incident_id is defined and incident_id %}<p class="text-sm text-muted-foreground">Incident id: {{ incident_id }}</p>{% endif %}
 {% endblock %}
