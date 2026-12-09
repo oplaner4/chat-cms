@@ -1,0 +1,132 @@
+/*
+ * The stylesheet of chat-cms's own pages (sign-in, consent, setup, upload, errors), not of the site: the site's is
+ * app/styles/site.css, which a fork may change freely. Build it with scripts/css (writes
+ * app/templates-system/system.css, which Html::page inlines) and commit both files. Templates use the semantic
+ * tokens below, never palette colours or arbitrary values.
+ */
+@import "tailwindcss" source(none);
+
+@source "../templates-system";
+@source not "../templates-system/system.css";
+
+@theme {
+  --color-*: initial;
+  --color-background: oklch(99.38% 0.0013 106.42);
+  --color-foreground: oklch(23% 0.0038 106.69);
+  --color-muted-foreground: oklch(47.67% 0.0079 106.69);
+  --color-muted: oklch(95.75% 0.0067 97.35);
+  --color-border: oklch(90.91% 0.0068 97.36);
+  --color-primary: oklch(50.16% 0.1641 258.98);
+  --color-primary-foreground: oklch(100% 0 0);
+  --color-warning: oklch(93.69% 0.0857 91.56);
+  --color-warning-foreground: oklch(30.96% 0.0633 89.07);
+  --color-danger: oklch(50.5% 0.19 27.5);
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background: oklch(19.98% 0.002 106.58);
+    --color-foreground: oklch(93.94% 0.0068 97.36);
+    --color-muted-foreground: oklch(71.13% 0.0086 98.93);
+    --color-muted: oklch(24.28% 0.0037 106.67);
+    --color-border: oklch(31.97% 0.0069 106.79);
+    --color-primary: oklch(76.93% 0.1175 261.56);
+    --color-primary-foreground: oklch(21.89% 0.0426 261.62);
+    --color-warning: oklch(45.2% 0.0924 88.21);
+    --color-warning-foreground: oklch(96.38% 0.0522 92.93);
+    --color-danger: oklch(72% 0.16 25);
+  }
+}
+
+/* Plain elements look right without classes, so a page needs utilities only for what is special about it. */
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+  }
+
+  h1 {
+    font-size: var(--text-2xl);
+    line-height: var(--text-2xl--line-height);
+    font-weight: var(--font-weight-semibold);
+    margin-bottom: --spacing(4);
+  }
+
+  p,
+  ul,
+  pre,
+  form {
+    margin-bottom: --spacing(3);
+  }
+
+  ul {
+    list-style: disc;
+    padding-left: --spacing(6);
+  }
+
+  a {
+    color: var(--color-primary);
+    text-decoration-line: underline;
+    text-underline-offset: 0.15em;
+  }
+
+  a:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+  }
+
+  pre {
+    background-color: var(--color-muted);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: --spacing(3);
+    overflow-x: auto;
+  }
+
+  button {
+    cursor: pointer;
+    border-radius: var(--radius-md);
+    padding: --spacing(2) --spacing(4);
+    font-weight: var(--font-weight-medium);
+    background-color: var(--color-primary);
+    color: var(--color-primary-foreground);
+  }
+
+  button:hover {
+    filter: brightness(1.1);
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+    filter: none;
+  }
+
+  input[type="file"]::file-selector-button {
+    cursor: pointer;
+    margin-right: --spacing(3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: --spacing(1.5) --spacing(3);
+    background-color: var(--color-muted);
+    color: var(--color-foreground);
+    font-weight: var(--font-weight-medium);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}

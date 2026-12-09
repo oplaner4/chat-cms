@@ -233,7 +233,6 @@ final class UploadControllerTest extends TestCase
         self::assertStringContainsString('3', $html);
         self::assertStringContainsString('10 MB', $html);
         self::assertStringContainsString('PDF', $html);
-        self::assertStringNotContainsString('<script', $html);
         self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
         self::assertSame('no-referrer', $r->getHeaderLine('Referrer-Policy'));
         // peeking does not use the ticket up
@@ -244,10 +243,51 @@ final class UploadControllerTest extends TestCase
         self::assertSame(410, $r->getStatusCode());
         self::assertStringContainsString('This upload link has expired or was already used. Ask the chat for a new one.', (string) $r->getBody());
         self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+        self::assertStringNotContainsString('<script', (string) $r->getBody());
+        self::assertStringNotContainsString('script-src', $r->getHeaderLine('Content-Security-Policy'));
 
         foreach (['', 'nothex', str_repeat('a', 32)] as $bad) {
             self::assertSame(410, $this->c->show($this->get($bad))->getStatusCode());
         }
         self::assertSame(410, $this->c->show($this->f->createServerRequest('GET', 'https://cms.example.com/upload'))->getStatusCode());
+    }
+
+    public function test_upload_page_runs_only_its_own_inline_script(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        $r = $this->c->show($this->get($issued['url_token']));
+        $html = (string) $r->getBody();
+
+        self::assertSame(1, preg_match_all('#<script>(.*?)</script>#s', $html, $m), 'exactly one inline script');
+        $script = $m[1][0];
+        self::assertSame(file_get_contents(dirname(__DIR__, 3) . '/app/templates-system/upload.js'), $script);
+        $hash = base64_encode(hash('sha256', $script, true));
+        self::assertSame(
+            "default-src 'none'; script-src 'sha256-$hash'; connect-src 'self'; img-src blob:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            $r->getHeaderLine('Content-Security-Policy'),
+        );
+        // What the script needs to check a file before sending it; the form still works without it.
+        self::assertStringContainsString('data-max-bytes="10000000"', $html);
+        self::assertStringContainsString('action="/upload?t=' . $issued['url_token'] . '"', $html);
+    }
+
+    public function test_system_pages_inline_the_system_stylesheet(): void
+    {
+        $css = file_get_contents(dirname(__DIR__, 3) . '/app/templates-system/system.css');
+        self::assertIsString($css);
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        self::assertStringContainsString('<style>' . $css . '</style>', (string) $this->c->show($this->get($issued['url_token']))->getBody());
+        self::assertStringContainsString('<style>' . $css . '</style>', (string) $this->c->show($this->get(str_repeat('a', 32)))->getBody());
+    }
+
+    public function test_result_pages_run_no_script(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        $png = ImageFixtures::png(30, 30);
+        $file = new UploadedFile($this->f->createStream($png), strlen($png), UPLOAD_ERR_OK, 'a.png', 'image/png');
+        $r = $this->c->receive($this->multipart($issued['url_token'], $file));
+        self::assertSame(201, $r->getStatusCode());
+        self::assertStringNotContainsString('<script', (string) $r->getBody());
+        self::assertStringNotContainsString('script-src', $r->getHeaderLine('Content-Security-Policy'));
     }
 }
