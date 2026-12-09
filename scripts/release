@@ -1,6 +1,8 @@
 #!/bin/sh
 # Builds the release bundle dist/chat-cms-<version>.zip: what goes onto FTP-only hosting, ready to upload.
-# Usage: scripts/release [version]   (default: `git describe --tags --always` of HEAD)
+# Usage: scripts/release [--dir] [version]   (default version: `git describe --tags --always` of HEAD)
+#   --dir  the folder dist/chat-cms-<version>/ instead of the zip, with the same files and modes (scripts/deploy
+#          syncs it with rsync)
 #
 # Built from a clean export of the committed HEAD (git archive), never from the working tree, so uncommitted
 # changes, data/, app/config.php and the developer's releases and media never end up in it. Composer runs in the
@@ -11,6 +13,16 @@
 #   docs/         the top-level docs/*.md files (the webmaster guide)
 # and never data/, tests/, CONTRIBUTING.md, docs/superpowers/, or a dotfile other than .htaccess.
 set -eu
+
+as_dir=false
+if [ "${1:-}" = --dir ]; then
+    as_dir=true
+    shift
+fi
+if [ "$#" -gt 1 ]; then
+    echo "release: usage: scripts/release [--dir] [version]" >&2
+    exit 2
+fi
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
@@ -24,6 +36,7 @@ case "$version" in
 esac
 name="chat-cms-$version"
 zip="dist/$name.zip"
+dir="dist/$name"
 build="dist/.build-$version"
 
 # compose.yaml runs the dev container as this user, so the files it writes stay ours (bash has UID already).
@@ -36,7 +49,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-rm -rf "$build" "$zip"
+if [ "$as_dir" = true ]; then
+    rm -rf "$build" "$dir"
+else
+    rm -rf "$build" "$zip"
+fi
 mkdir -p "$build/src" "$build/out"
 
 # 1. The committed tree only.
@@ -73,8 +90,14 @@ if [ "$status" -ne 0 ]; then
     exit 1
 fi
 
-# 3. Only what goes onto the server, zipped by PHP's zip extension in the dev image (tools/ReleaseBundle.php, tested
-#    by tests/Integration/Tools/ReleaseBundleTest.php).
-docker compose run --rm -T --no-deps dev php tools/release-bundle.php "$build/src" "$build/out" "$zip"
-
-echo "Built $zip"
+# 3. Only what goes onto the server, copied (and, without --dir, zipped by PHP's zip extension) in the dev image
+#    (tools/ReleaseBundle.php, tested by tests/Integration/Tools/ReleaseBundleTest.php). The folder is moved into
+#    place only when complete, so a failed build never leaves a partial dist/chat-cms-<version>/.
+if [ "$as_dir" = true ]; then
+    docker compose run --rm -T --no-deps dev php tools/release-bundle.php "$build/src" "$build/out"
+    mv "$build/out" "$dir"
+    echo "Built $dir/"
+else
+    docker compose run --rm -T --no-deps dev php tools/release-bundle.php "$build/src" "$build/out" "$zip"
+    echo "Built $zip"
+fi

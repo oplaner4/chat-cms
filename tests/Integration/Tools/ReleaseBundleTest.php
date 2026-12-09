@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Tools;
 
 use ChatCms\Fs;
+use ChatCms\Tests\Support\Process;
 use ChatCms\Tools\ReleaseBundle;
 use PHPUnit\Framework\TestCase;
 
@@ -133,6 +134,40 @@ final class ReleaseBundleTest extends TestCase
         } finally {
             self::assertSame('old', file_get_contents($this->zip));
         }
+    }
+
+    public function test_cli_without_a_zip_file_fills_only_the_folder(): void
+    {
+        [$code, , $err] = $this->cli($this->src, $this->out);
+
+        self::assertSame(0, $code, $err);
+        self::assertFileDoesNotExist($this->zip);
+        self::assertSame(0755, fileperms("$this->out/app/bin/cms") & 0777);
+        self::assertFileExists("$this->out/public_html/media/.htaccess");
+        self::assertFileDoesNotExist("$this->out/app/config.php");
+        self::assertDirectoryDoesNotExist("$this->out/data");
+    }
+
+    public function test_cli_with_a_zip_file_writes_the_zip(): void
+    {
+        [$code, , $err] = $this->cli($this->src, $this->out, $this->zip);
+
+        self::assertSame(0, $code, $err);
+        self::assertArrayHasKey('app/bin/cms', $this->entries());
+    }
+
+    public function test_cli_refuses_wrong_arguments(): void
+    {
+        [$code, , $err] = $this->cli($this->src);
+
+        self::assertSame(2, $code);
+        self::assertStringContainsString('usage:', $err);
+    }
+
+    /** @return array{int, string, string} */
+    private function cli(string ...$args): array
+    {
+        return Process::run([PHP_BINARY, __DIR__ . '/../../../tools/release-bundle.php', ...$args], $this->root, []);
     }
 
     private function put(string $rel): void
