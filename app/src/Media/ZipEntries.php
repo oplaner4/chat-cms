@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Media;
+
+/**
+ * The entry names of a ZIP archive, read from its central directory, without the zip extension (optional on
+ * hosts). Only what TypeSniffer needs to tell Office files from other ZIPs; nothing is extracted. Every read is
+ * checked against the bytes, so a damaged or hostile archive gives null, never a warning.
+ */
+final class ZipEntries
+{
+    private const string EOCD = "PK\x05\x06";
+    private const int EOCD_SIZE = 22;
+    private const int MAX_COMMENT = 65535;
+    private const int MAX_ENTRIES = 1_048_560;
+
+    /** @return list<string>|null */
+    public static function names(string $bytes): ?array
+    {
+        $eocd = self::findEnd($bytes);
+        if ($eocd === null) {
+            return null;
+        }
+        /** @var array{count:int, size:int, offset:int} $end */
+        $end = unpack('x10/vcount/Vsize/Voffset', $bytes, $eocd);
+        if ($end['count'] === 0xFFFF || $end['size'] === 0xFFFFFFFF || $end['offset'] === 0xFFFFFFFF) {
+            $end = self::zip64End($bytes, $eocd);
+            if ($end === null) {
+                return null;
+            }
+        }
+        if ($end['count'] > self::MAX_ENTRIES || $end['offset'] + $end['size'] > $eocd) {
+            return null;
+        }
+        return self::walk($bytes, $end['offset'], $end['offset'] + $end['size'], $end['count']);
+    }
+
+    /** The end record whose comment length reaches exactly to the end; a comment may itself contain PK\5\6. */
+    private static function findEnd(string $bytes): ?int
+    {
+        $len = strlen($bytes);
+        $floor = max(0, $len - self::EOCD_SIZE - self::MAX_COMMENT);
+        for ($pos = $len - self::EOCD_SIZE; $pos >= $floor; $pos--) {
+            $pos = strrpos(substr($bytes, $floor, $pos - $floor + 4), self::EOCD);
+            if ($pos === false) {
+                return null;
+            }
+            $pos += $floor;
+            if ($pos + self::EOCD_SIZE + unpack('v', $bytes, $pos + 20)[1] === $len) {
+                return $pos;
+            }
+        }
+        return null;
+    }
+
+    /** @return array{count:int, size:int, offset:int}|null from the ZIP64 locator right before the end record */
+    private static function zip64End(string $bytes, int $eocd): ?array
+    {
+        $locator = $eocd - 20;
+        if ($locator < 0 || substr($bytes, $locator, 4) !== "PK\x06\x07") {
+            return null;
+        }
+        $record = unpack('P', $bytes, $locator + 8)[1];
+        if ($record < 0 || $record + 56 > $locator || substr($bytes, $record, 4) !== "PK\x06\x06") {
+            return null;
+        }
+        /** @var array{count:int, size:int, offset:int} $end */
+        $end = unpack('Pcount/Psize/Poffset', $bytes, $record + 32);
+        return $end['count'] < 0 || $end['size'] < 0 || $end['offset'] < 0 ? null : $end;
+    }
+
+    /** @return list<string>|null */
+    private static function walk(string $bytes, int $pos, int $limit, int $count): ?array
+    {
+        $names = [];
+        for ($i = 0; $i < $count; $i++) {
+            if ($pos + 46 > $limit || substr($bytes, $pos, 4) !== "PK\x01\x02") {
+                return null;
+            }
+            /** @var array{n:int, e:int, c:int} $h */
+            $h = unpack('vn/ve/vc', $bytes, $pos + 28);
+            $next = $pos + 46 + $h['n'] + $h['e'] + $h['c'];
+            if ($next > $limit) {
+                return null;
+            }
+            $names[] = substr($bytes, $pos + 46, $h['n']);
+            $pos = $next;
+        }
+        return $names;
+    }
+}

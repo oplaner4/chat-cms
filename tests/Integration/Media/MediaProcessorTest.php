@@ -8,6 +8,8 @@ use ChatCms\Config;
 use ChatCms\Error\MediaRejected;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
+use ChatCms\Tests\Support\FileFixtures;
+use ChatCms\Media\MediaTypes;
 use ChatCms\Tests\Support\ImageFixtures;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -324,6 +326,47 @@ final class MediaProcessorTest extends TestCase
         self::assertSame($b, file_get_contents("$this->dir/annual-report.pdf"));
         self::assertSame(['annual-report.pdf'], array_values(array_diff(scandir($this->dir), ['.', '..'])));
         self::assertSame([], $p->warnings);
+    }
+
+    /** @return array<string, array{string, string, string, string}> fixture, name it came with, type, stored name */
+    public static function attachments(): array
+    {
+        return [
+            'pdf' => ['pdf', 'Doc.pdf', 'application/pdf', 'doc.pdf'],
+            'zip' => ['zip', 'Doc.zip', 'application/zip', 'doc.zip'],
+            'docx' => ['docx', 'Doc.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'doc.docx'],
+            'xlsx' => ['xlsx', 'Doc.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'doc.xlsx'],
+            'pptx' => ['pptx', 'Doc.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'doc.pptx'],
+            'odt' => ['odt', 'Doc.odt', 'application/vnd.oasis.opendocument.text', 'doc.odt'],
+            'ods' => ['ods', 'Doc.ods', 'application/vnd.oasis.opendocument.spreadsheet', 'doc.ods'],
+            'csv' => ['csv', 'Doc.csv', 'text/csv', 'doc.csv'],
+            'txt' => ['txt', 'Doc.txt', 'text/plain', 'doc.txt'],
+            'mp4' => ['mp4', 'Doc.m4v', 'video/mp4', 'doc.mp4'],
+            'wrong name' => ['xlsx', 'Doc.pdf', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'doc.xlsx'],
+        ];
+    }
+
+    #[DataProvider('attachments')]
+    public function test_attachment_types_are_stored_as_they_came(string $fixture, string $name, string $mime, string $file): void
+    {
+        $b = $fixture === 'pdf' ? ImageFixtures::pdf() : FileFixtures::{$fixture}();
+        $p = $this->proc(['types' => MediaTypes::catalogueNames()])->process($b, $this->dir, $name);
+        self::assertSame([$mime, $file, null, null, [], []], [$p->mime, $p->file, $p->width, $p->height, $p->variants, $p->warnings]);
+        self::assertSame($b, file_get_contents("$this->dir/$file"));
+        self::assertSame(strlen($b), $p->bytes);
+    }
+
+    public function test_type_not_accepted_is_refused(): void
+    {
+        $e = $this->reason($this->proc(['types' => ['zip']]), FileFixtures::docx());
+        self::assertSame('unsupported_type', $e->reason);
+        self::assertSame('This type of file is not accepted. Please upload a ZIP archive.', $e->getMessage());
+        self::assertSame('unsupported_type', $this->reason($this->proc(), FileFixtures::csv())->reason, 'text only when configured');
+    }
+
+    public function test_unreadable_zip_is_corrupt(): void
+    {
+        self::assertSame('corrupt', $this->reason($this->proc(['types' => ['zip', 'docx']]), substr(FileFixtures::docx(), 0, -10))->reason);
     }
 
     public function test_attachment_without_a_name_is_called_file(): void
