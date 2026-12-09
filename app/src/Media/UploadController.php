@@ -80,8 +80,8 @@ final class UploadController
         }
 
         try {
-            $bytes = $html ? $this->multipartBytes($r) : $this->rawBytes($r);
-            $result = $this->lib->add($actor, $bytes, $data['alt']);
+            [$bytes, $name] = $html ? $this->multipartFile($r) : [$this->rawBytes($r), FileNames::fromHeader($r->getHeaderLine('X-File-Name'))];
+            $result = $this->lib->add($actor, $bytes, $data['alt'], null, 'upload', null, $name);
         } catch (MediaRejected $e) {
             return $this->rejected($ticket, $data, $e->reason, $e->getMessage(), $html);
         } catch (ValidationFailed) {
@@ -123,8 +123,12 @@ final class UploadController
             : $this->json(410, ['status' => 'expired', 'message' => self::GONE]);
     }
 
-    /** @throws MediaRejected */
-    private function multipartBytes(ServerRequestInterface $r): string
+    /**
+     * The file's bytes and the name the browser gave it.
+     * @return array{string, ?string}
+     * @throws MediaRejected
+     */
+    private function multipartFile(ServerRequestInterface $r): array
     {
         $file = $r->getUploadedFiles()['file'] ?? null;
         if (!$file instanceof UploadedFileInterface || $file->getError() === UPLOAD_ERR_NO_FILE) {
@@ -136,7 +140,7 @@ final class UploadController
         }
         switch ($file->getError()) {
             case UPLOAD_ERR_OK:
-                return $this->readLimited($file->getStream());
+                return [$this->readLimited($file->getStream()), $file->getClientFilename()];
             case UPLOAD_ERR_INI_SIZE:
             case UPLOAD_ERR_FORM_SIZE:
                 throw $this->tooLarge();

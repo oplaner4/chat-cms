@@ -319,10 +319,25 @@ final class MediaProcessorTest extends TestCase
     public function test_pdf_stored_as_is(): void
     {
         $b = ImageFixtures::pdf();
-        $p = $this->proc()->process($b, $this->dir);
-        self::assertSame(['application/pdf', 'pdf', null, null, []], [$p->mime, $p->ext, $p->width, $p->height, $p->variants]);
-        self::assertSame($b, file_get_contents("$this->dir/original.pdf"));
+        $p = $this->proc()->process($b, $this->dir, 'Annual Report.pdf');
+        self::assertSame(['application/pdf', 'pdf', 'annual-report.pdf', null, null, []], [$p->mime, $p->ext, $p->file, $p->width, $p->height, $p->variants]);
+        self::assertSame($b, file_get_contents("$this->dir/annual-report.pdf"));
+        self::assertSame(['annual-report.pdf'], array_values(array_diff(scandir($this->dir), ['.', '..'])));
         self::assertSame([], $p->warnings);
+    }
+
+    public function test_attachment_without_a_name_is_called_file(): void
+    {
+        $p = $this->proc()->process(ImageFixtures::pdf(), $this->dir);
+        self::assertSame('file.pdf', $p->file);
+        self::assertFileExists("$this->dir/file.pdf");
+    }
+
+    public function test_images_keep_original_whatever_their_name(): void
+    {
+        $p = $this->proc()->process(ImageFixtures::png(20, 20), $this->dir, 'Holiday.png');
+        self::assertSame('original.png', $p->file);
+        self::assertFileExists("$this->dir/original.png");
     }
 
     public function test_falls_back_to_original_format_without_webp(): void

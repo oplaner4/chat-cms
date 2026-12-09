@@ -71,6 +71,12 @@ final class MediaImporterTest extends TestCase
         self::assertStringNotContainsString('pic.png', json_encode($row));
     }
 
+    public function test_imported_pdf_is_named_from_the_url(): void
+    {
+        $r = $this->importer(self::ok(ImageFixtures::pdf(), 'application/pdf'))->import(Actors::editor(), 'https://example.com/docs/Price%20List.pdf', '');
+        self::assertFileExists($this->site->paths->media() . "/{$r->id}/price-list.pdf");
+    }
+
     public function test_refuses_private_address(): void
     {
         try {

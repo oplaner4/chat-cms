@@ -50,7 +50,7 @@ final class MediaLibrary
      * else moves the folder to media/<id> and puts the entry into the draft.
      * @throws MediaRejected|ValidationFailed
      */
-    public function add(Actor $a, string $bytes, string $alt, ?string $caption = null, string $source = 'upload', ?string $sourceHost = null): AddResult
+    public function add(Actor $a, string $bytes, string $alt, ?string $caption = null, string $source = 'upload', ?string $sourceHost = null, ?string $fileName = null): AddResult
     {
         $alt = trim($alt);
         $caption = $caption === null || trim($caption) === '' ? null : trim($caption);
@@ -59,7 +59,7 @@ final class MediaLibrary
             throw new \RuntimeException('Cannot create a media staging folder');
         }
         try {
-            $pm = $this->proc->process($bytes, $staging);
+            $pm = $this->proc->process($bytes, $staging, $fileName);
             $errors = DraftService::mediaTextErrors($pm->mime, $alt, $caption);
             if ($errors !== []) {
                 throw new ValidationFailed($errors);
@@ -329,7 +329,7 @@ final class MediaLibrary
             $variants[(string) $w] = "$id/$file";   // int-like keys: JSON object {"800": ...}
         }
         ksort($variants);
-        $data = ['file' => "$id/original.{$pm->ext}", 'variants' => $variants, 'mime' => $pm->mime];
+        $data = ['file' => "$id/{$pm->file}", 'variants' => $variants, 'mime' => $pm->mime];
         if ($pm->width !== null && $pm->height !== null) {
             $data['width'] = $pm->width;
             $data['height'] = $pm->height;

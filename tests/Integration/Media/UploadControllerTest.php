@@ -113,6 +113,31 @@ final class UploadControllerTest extends TestCase
         self::assertSame('expired', self::json($r)['status']);
     }
 
+    public function test_multipart_file_name_is_kept(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'Annual report', 'download');
+        $pdf = ImageFixtures::pdf();
+        $file = new UploadedFile($this->f->createStream($pdf), strlen($pdf), UPLOAD_ERR_OK, 'Report.pdf', 'application/pdf');
+        self::assertSame(201, $this->c->receive($this->multipart($issued['url_token'], $file))->getStatusCode());
+        self::assertStringEndsWith('/report.pdf', $this->app->media->list()[0]['url']);
+    }
+
+    public function test_raw_file_name_header_is_kept(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'Annual report', 'download');
+        $r = $this->c->receive($this->raw($issued['url_token'], ImageFixtures::pdf())->withHeader('X-File-Name', 'Annual%20Report.pdf'));
+        self::assertSame(201, $r->getStatusCode(), (string) $r->getBody());
+        self::assertStringEndsWith('/annual-report.pdf', $this->app->media->list()[0]['url']);
+    }
+
+    public function test_bad_file_name_header_is_ignored(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'Annual report', 'download');
+        $r = $this->c->receive($this->raw($issued['url_token'], ImageFixtures::pdf())->withHeader('X-File-Name', '%C3%28'));
+        self::assertSame(201, $r->getStatusCode(), (string) $r->getBody());
+        self::assertStringEndsWith('/file.pdf', $this->app->media->list()[0]['url']);
+    }
+
     public function test_multipart_upload_html(): void
     {
         $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');

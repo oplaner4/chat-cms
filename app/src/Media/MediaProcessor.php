@@ -28,11 +28,13 @@ final class MediaProcessor
     }
 
     /**
-     * Writes original.<ext> and the variants into $stagingDir (must exist, empty).
+     * Writes the original and the variants into $stagingDir (must exist, empty): an image as original.<ext>, an
+     * attachment under FileNames::slug($fileName) with its type's extension. $fileName is the name the file came
+     * with, if any; it never decides whether the file is accepted.
      *
      * @throws MediaRejected
      */
-    public function process(string $bytes, string $stagingDir): ProcessedMedia
+    public function process(string $bytes, string $stagingDir, ?string $fileName = null): ProcessedMedia
     {
         $size = strlen($bytes);
         if ($size === 0) {
@@ -55,8 +57,9 @@ final class MediaProcessor
         $sha256 = hash('sha256', $bytes);
 
         if (MediaTypes::kindOf($mime) === MediaKind::Attachment) {
-            $this->write("$stagingDir/original.pdf", $bytes);
-            return new ProcessedMedia($mime, $ext, null, null, $sha256, $size, [], []);
+            $file = FileNames::slug($fileName) . ".$ext";
+            $this->write("$stagingDir/$file", $bytes);
+            return new ProcessedMedia($mime, $ext, $file, null, null, $sha256, $size, [], []);
         }
 
         $info = @getimagesizefromstring($bytes);
@@ -81,7 +84,7 @@ final class MediaProcessor
             }
             unset($first);
             $this->write("$stagingDir/original.gif", $bytes);
-            return new ProcessedMedia($mime, $ext, $w, $h, $sha256, $size, [], []);
+            return new ProcessedMedia($mime, $ext, 'original.gif', $w, $h, $sha256, $size, [], []);
         }
 
         return $this->reencode($bytes, $mime, $ext, $sha256, $stagingDir);
@@ -137,7 +140,7 @@ final class MediaProcessor
         $warnings = $unchecked ? ['orientation_not_checked'] : [];
 
         clearstatcache(true, $file);
-        return new ProcessedMedia($mime, $ext, $w, $h, $sha256, (int) filesize($file), $variants, $warnings);
+        return new ProcessedMedia($mime, $ext, "original.$ext", $w, $h, $sha256, (int) filesize($file), $variants, $warnings);
     }
 
     /** Truecolor GD image with alpha kept, EXIF orientation applied when $orient. */
