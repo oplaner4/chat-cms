@@ -30,6 +30,8 @@
 - **Reverse proxies that rewrite `Host`:** the dynamic routes (`/mcp`, `/oauth/…`, `/signin`, …) answer 421 unless
   the request's host and port match `base_url`. `trusted_proxies` does not change this; the proxy must pass the
   original `Host` on.
+- **Media types:** SVG, AVIF, HEIC, video and audio shown in the page, and PDFs shown in the page are not supported;
+  see [Images and files](media.md#not-supported).
 - **Your own files in the web root are not served.** Only the live release, `public_html/media/` and certificate
   challenge files in `public_html/.well-known/acme-challenge/` and `.well-known/pki-validation/` are. Other files
   uploaded there (for example a search-console verification file) answer 404.
