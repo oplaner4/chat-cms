@@ -12,17 +12,25 @@ namespace ChatCms\Media;
  */
 final class TypeSniffer
 {
+    /** The type of the file => the type its [Content_Types].xml gives the main part. */
     private const array OOXML = [
-        'word/document.xml' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'xl/workbook.xml' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'ppt/presentation.xml' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml',
     ];
+
+    /** [Content_Types].xml is a few kB; more is not an Office file we read. */
+    private const int MAX_CONTENT_TYPES = 1_000_000;
+
+    /** Apple's M4V brand is an MP4 container. */
+    private const array SAME_AS = ['video/x-m4v' => 'video/mp4'];
 
     /** The catalogue type of the content, or null when it is none of them (or a ZIP that cannot be read). */
     public static function detect(string $bytes, ?string $fileName): ?string
     {
         $mime = self::finfo($bytes);
-        if (self::looksLikeZip($mime)) {
+        $mime = self::SAME_AS[$mime] ?? $mime;
+        if (self::looksLikeZip($mime) || ($mime === 'application/octet-stream' && str_starts_with($bytes, "PK\x03\x04"))) {
             return self::zipType($bytes);
         }
         if ($mime === 'text/plain' || $mime === 'text/csv') {
@@ -34,7 +42,7 @@ final class TypeSniffer
     /** finfo's own answer: application/zip, or one of the Office types it does recognise. */
     public static function looksLikeZip(?string $mime): bool
     {
-        return $mime === 'application/zip' || in_array($mime, self::OOXML, true);
+        return $mime === 'application/zip' || isset(self::OOXML[(string) $mime]);
     }
 
     public static function finfo(string $bytes): ?string
@@ -43,19 +51,26 @@ final class TypeSniffer
         return is_string($mime) ? $mime : null;
     }
 
+    /**
+     * An Office package is DOCX, XLSX or PPTX only when its [Content_Types].xml gives the main part exactly that
+     * type: macro-enabled files (.xlsm) and templates (.dotx) have the same parts under other types, and Office
+     * refuses to open them under the plain extension, so they are none of ours (null). Any other ZIP is a ZIP.
+     */
     private static function zipType(string $bytes): ?string
     {
         $names = ZipEntries::names($bytes);
-        if ($names === null) {
+        if ($names === null || !in_array('[Content_Types].xml', $names, true)) {
+            return $names === null ? null : 'application/zip';
+        }
+        $types = ZipEntries::read($bytes, '[Content_Types].xml', self::MAX_CONTENT_TYPES);
+        if ($types === null) {
             return null;
         }
-        if (in_array('[Content_Types].xml', $names, true)) {
-            foreach (self::OOXML as $part => $type) {
-                if (in_array($part, $names, true)) {
-                    return $type;
-                }
+        foreach (self::OOXML as $type => $main) {
+            if (str_contains($types, 'ContentType="' . $main . '"')) {
+                return $type;
             }
         }
-        return 'application/zip';
+        return preg_match('/officedocument|ms-(word|excel|powerpoint)/i', $types) === 1 ? null : 'application/zip';
     }
 }

@@ -9,7 +9,14 @@ use PHPUnit\Framework\SkippedWithMessageException;
 /** Attachment files built at test time (ZIP-based ones with ZipArchive); no binary fixtures in git. */
 final class FileFixtures
 {
-    private const string CONTENT_TYPES = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>';
+    /** [Content_Types].xml naming the main part's type, as every OOXML package does. */
+    public static function contentTypes(string $part, string $type): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            . '<Default Extension="xml" ContentType="application/xml"/>'
+            . '<Override PartName="/' . $part . '" ContentType="' . $type . '"/></Types>';
+    }
 
     /** @param array<string, string> $entries name => contents, in this order */
     public static function zipOf(array $entries, bool $stored = false, ?string $comment = null): string
@@ -43,17 +50,35 @@ final class FileFixtures
     /** [Content_Types].xml last, as some generators write it, so finfo reports application/zip. */
     public static function docx(): string
     {
-        return self::zipOf(['_rels/.rels' => '<x/>', 'word/document.xml' => '<x/>', '[Content_Types].xml' => self::CONTENT_TYPES]);
+        return self::zipOf(['_rels/.rels' => '<x/>', 'word/document.xml' => '<x/>', '[Content_Types].xml' => self::contentTypes('word/document.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml')]);
     }
 
     public static function xlsx(): string
     {
-        return self::zipOf(['_rels/.rels' => '<x/>', 'xl/workbook.xml' => '<x/>', '[Content_Types].xml' => self::CONTENT_TYPES]);
+        return self::zipOf(['_rels/.rels' => '<x/>', 'xl/workbook.xml' => '<x/>', '[Content_Types].xml' => self::contentTypes('xl/workbook.xml', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml')]);
     }
 
     public static function pptx(): string
     {
-        return self::zipOf(['_rels/.rels' => '<x/>', 'ppt/presentation.xml' => '<x/>', '[Content_Types].xml' => self::CONTENT_TYPES]);
+        return self::zipOf(['_rels/.rels' => '<x/>', 'ppt/presentation.xml' => '<x/>', '[Content_Types].xml' => self::contentTypes('ppt/presentation.xml', 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml')]);
+    }
+
+    /** An Excel workbook with macros (.xlsm): the same parts as an XLSX, but another main type and a VBA project. */
+    public static function xlsm(): string
+    {
+        return self::zipOf(['[Content_Types].xml' => self::contentTypes('xl/workbook.xml', 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'), '_rels/.rels' => '<x/>', 'xl/workbook.xml' => '<x/>', 'xl/vbaProject.bin' => 'VBA']);
+    }
+
+    /** A Word template (.dotx). */
+    public static function dotx(): string
+    {
+        return self::zipOf(['_rels/.rels' => '<x/>', 'word/document.xml' => '<x/>', '[Content_Types].xml' => self::contentTypes('word/document.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml')]);
+    }
+
+    /** [Content_Types].xml first, then parts finfo does not look for: finfo says application/octet-stream. */
+    public static function xlsxDocPropsFirst(): string
+    {
+        return self::zipOf(['[Content_Types].xml' => self::contentTypes('xl/workbook.xml', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'), 'docProps/core.xml' => '<x/>', '_rels/.rels' => '<x/>', 'xl/workbook.xml' => '<x/>']);
     }
 
     /** The mimetype entry first and stored, as OpenDocument requires. */
@@ -80,6 +105,12 @@ final class FileFixtures
     public static function mp4(): string
     {
         return "\0\0\0\x18ftypmp42\0\0\0\0mp42isom" . str_repeat("\0", 64);
+    }
+
+    /** Apple's M4V brand: finfo says video/x-m4v. */
+    public static function m4v(): string
+    {
+        return "\0\0\0\x18ftypM4V \0\0\0\0M4V mp42isom" . str_repeat("\0", 64);
     }
 
     public static function quicktime(): string

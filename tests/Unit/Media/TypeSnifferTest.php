@@ -19,8 +19,15 @@ final class TypeSnifferTest extends TestCase
         self::assertSame('application/zip', TypeSniffer::detect(FileFixtures::zip(), null));
         self::assertSame('application/zip', TypeSniffer::detect(FileFixtures::zip(), 'x.docx'), 'the name never upgrades a type');
         self::assertSame('application/zip', TypeSniffer::detect(FileFixtures::zipOf(['word/document.xml' => '<x/>']), null), 'no [Content_Types].xml');
+        self::assertSame('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', TypeSniffer::detect(FileFixtures::xlsxDocPropsFirst(), null), 'finfo says octet-stream');
         self::assertSame('application/vnd.oasis.opendocument.text', TypeSniffer::detect(FileFixtures::odt(), null));
         self::assertSame('application/vnd.oasis.opendocument.spreadsheet', TypeSniffer::detect(FileFixtures::ods(), null));
+    }
+
+    public function test_macro_and_template_office_files_are_not_documents(): void
+    {
+        self::assertNull(TypeSniffer::detect(FileFixtures::xlsm(), 'Pricing.xlsm'));
+        self::assertNull(TypeSniffer::detect(FileFixtures::dotx(), 'Letter.dotx'));
     }
 
     public function test_unreadable_zip_gives_null(): void
@@ -41,6 +48,7 @@ final class TypeSnifferTest extends TestCase
     public function test_video_and_images(): void
     {
         self::assertSame('video/mp4', TypeSniffer::detect(FileFixtures::mp4(), null));
+        self::assertSame('video/mp4', TypeSniffer::detect(FileFixtures::m4v(), null), 'Apple M4V is MP4');
         self::assertNull(TypeSniffer::detect(FileFixtures::quicktime(), 'x.mp4'));
         self::assertSame('image/png', TypeSniffer::detect(ImageFixtures::png(4, 4), null));
         self::assertSame('application/pdf', TypeSniffer::detect(ImageFixtures::pdf(), null));
