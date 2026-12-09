@@ -61,6 +61,12 @@ final class MediaTypesTest extends TestCase
         }
     }
 
+    public function test_accept(): void
+    {
+        self::assertSame('image/png,.pdf,.mp4,.m4v', (new MediaTypes(['png', 'pdf', 'mp4']))->accept());
+        self::assertSame('.pdf,.csv', (new MediaTypes(['pdf', 'csv']))->accept());
+    }
+
     public function test_describe_attachments_only(): void
     {
         self::assertSame('a PDF', (new MediaTypes(['pdf']))->describe());

@@ -88,6 +88,19 @@ final class MediaTypes
         return $out;
     }
 
+    /**
+     * The upload input's accept attribute: inline types by type, attachments by file name extension, because
+     * browsers report different types for the same CSV or ZIP (application/vnd.ms-excel, x-zip-compressed).
+     */
+    public function accept(): string
+    {
+        $out = [];
+        foreach ($this->types as [$mime, $kind, $ext, $aliases]) {
+            array_push($out, ...($kind === MediaKind::Inline ? [$mime] : array_map(static fn (string $e): string => ".$e", [$ext, ...$aliases])));
+        }
+        return implode(',', $out);
+    }
+
     /** "a JPEG, PNG, WebP or GIF image, or a PDF"; plural: "JPEG, PNG, WebP or GIF images, or a PDF". */
     public function describe(bool $plural = false): string
     {

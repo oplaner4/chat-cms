@@ -237,6 +237,20 @@ final class UploadControllerTest extends TestCase
         self::assertSame(0, $this->mediaCount());
     }
 
+    public function test_upload_page_with_only_attachment_types(): void
+    {
+        $config = new Config('https://cms.example.com', false, 20, [
+            ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
+        ], [], null, ['types' => ['pdf', 'csv']] + Config::MEDIA_DEFAULTS);
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1');
+        $c = new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $this->app->media, $limits, new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent')));
+        $issued = $this->tickets->issue(self::ALICE, 'Price list', 'download');
+        $html = (string) $c->show($this->get($issued['url_token']))->getBody();
+        self::assertStringContainsString('Accepted: a PDF, or a CSV file, up to', $html);
+        self::assertStringContainsString('accept=".pdf,.csv"', $html);
+        self::assertStringContainsString('data-types="a PDF, or a CSV file"', $html);
+    }
+
     public function test_removed_user_status_is_not_allowed(): void
     {
         $issued = $this->tickets->issue(self::BOB, 'alt', 'purpose');
@@ -296,7 +310,7 @@ final class UploadControllerTest extends TestCase
         // works without it.
         self::assertStringContainsString('data-max-bytes="10000000"', $html);
         $types = new MediaTypes(Config::MEDIA_DEFAULTS['types']);
-        self::assertStringContainsString('accept="' . implode(',', $types->mimes()) . '"', $html);
+        self::assertStringContainsString('accept="' . $types->accept() . '"', $html);
         self::assertStringContainsString('data-extensions="' . htmlspecialchars(json_encode($types->fileExtensions(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"', $html);
         self::assertStringContainsString('data-types="' . $types->describe() . '"', $html);
         self::assertStringNotContainsString('JPEG', $script, 'the script takes the list from the page');

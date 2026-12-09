@@ -17,11 +17,26 @@ RemoveType .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pht .phps
 </FilesMatch>
 # Files being processed sit in .staging/ for a moment; never serve them.
 RedirectMatch 404 "/media/\."
+# The types of the files the media library stores (MediaTypes), whatever the host's mime.types says.
+<IfModule mod_mime.c>
+    AddType application/pdf .pdf
+    AddType application/zip .zip
+    AddType application/vnd.openxmlformats-officedocument.wordprocessingml.document .docx
+    AddType application/vnd.openxmlformats-officedocument.spreadsheetml.sheet .xlsx
+    AddType application/vnd.openxmlformats-officedocument.presentationml.presentation .pptx
+    AddType application/vnd.oasis.opendocument.text .odt
+    AddType application/vnd.oasis.opendocument.spreadsheet .ods
+    AddType "text/csv; charset=utf-8" .csv
+    AddType "text/plain; charset=utf-8" .txt
+    AddType video/mp4 .mp4 .m4v
+</IfModule>
 <IfModule mod_headers.c>
     Header set X-Content-Type-Options "nosniff"
     Header set Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
     Header set Cache-Control "public, max-age=31536000, immutable"
-    <FilesMatch "(?i)\.pdf$">
-        Header set Content-Disposition "attachment"
+    # Every file is a download, except the image types shown in pages (MediaKind::Inline).
+    Header set Content-Disposition "attachment"
+    <FilesMatch "(?i)\.(jpe?g|png|webp|gif)$">
+        Header unset Content-Disposition
     </FilesMatch>
 </IfModule>

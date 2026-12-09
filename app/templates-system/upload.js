@@ -21,8 +21,9 @@
   const drop = document.getElementById('drop');
   const maxBytes = Number(form.dataset.maxBytes);
   const maxSize = form.dataset.maxSize;
-  const types = input.accept.split(',');
-  // The server's list (MediaTypes): accepted types in `accept`, file name extensions and their wording here.
+  // The server's list (MediaTypes): `accept` names images by type and other files by extension (browsers report
+  // different types for the same CSV or ZIP); every accepted file name extension and the wording are here.
+  const imageTypes = input.accept.split(',').filter((t) => !t.startsWith('.'));
   const extensions = JSON.parse(form.dataset.extensions);
   const typesText = form.dataset.types;
 
@@ -50,13 +51,12 @@
     status.toggleAttribute('data-error', Boolean(error));
   };
 
-  const typeOf = (f) => {
-    if (f.type) {
-      return f.type;
-    }
-    const ext = (f.name.split('.').pop() || '').toLowerCase();
-    return extensions[ext] || '';
-  };
+  const extensionOf = (f) => (f.name && f.name.includes('.') ? f.name.split('.').pop().toLowerCase() : '');
+
+  const typeOf = (f) => f.type || extensions[extensionOf(f)] || '';
+
+  // Only saves an attempt: the server decides from the content.
+  const acceptable = (f) => Object.prototype.hasOwnProperty.call(extensions, extensionOf(f)) || imageTypes.includes(f.type);
 
   const clear = () => {
     file = null;
@@ -76,7 +76,7 @@
     }
     clear();
     const type = typeOf(f);
-    if (!types.includes(type)) {
+    if (!acceptable(f)) {
       say('This file type is not accepted: choose ' + typesText + '. Nothing was sent.', true);
       return;
     }
@@ -185,6 +185,10 @@
     xhr.open('POST', form.action);
     // Never multipart/form-data, so the server answers JSON. It decides the type from the content itself.
     xhr.setRequestHeader('Content-Type', typeOf(file) || 'application/octet-stream');
+    if (file.name) {
+      // Stored files for download keep this name (cleaned by the server); a pasted image has none.
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    }
     xhr.upload.addEventListener('progress', (p) => {
       if (p.lengthComputable) {
         progress.value = Math.round((p.loaded / p.total) * 100);
