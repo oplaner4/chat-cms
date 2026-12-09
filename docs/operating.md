@@ -183,7 +183,7 @@ environment wins.
 |---|---|---|
 | `DEPLOY_TARGET` | (required) | `user@host` of the server |
 | `DEPLOY_PORT` | ssh's default | SSH port |
-| `DEPLOY_APP` | `app` | `app/` on the server, relative to the SSH home folder or absolute |
+| `DEPLOY_APP` | `app` | `app/` on the server, relative to the folder an SSH session starts in (normally your home folder) or absolute |
 | `DEPLOY_PUBLIC` | `public_html` | the web root on the server, same rules |
 | `DEPLOY_DATA` | next to `app/` | `data/`, only when it isn't next to `app/` |
 | `DEPLOY_PHP` | `php` | the PHP 8.3+ command on the server; many hosts' plain `php` on the command line is older than the site's (e.g. `php8.3`) |

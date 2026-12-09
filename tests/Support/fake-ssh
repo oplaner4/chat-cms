@@ -1,6 +1,8 @@
 #!/bin/sh
 # Stands in for ssh in DeployScriptTest (DEPLOY_SSH): skips ssh's options and the host, then runs the remote command
 # on this machine, in the caller's HOME (the test's fake server). rsync's -e calls it the same way.
+# FAKE_SSH_HOME: the HOME the remote command sees, when it should differ from the folder it starts in (a host whose
+# SSH session is locked into the web space, where HOME names a path that doesn't exist inside it).
 set -eu
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -13,4 +15,5 @@ done
 shift # the host
 [ $# -gt 0 ] || { echo "fake-ssh: no command" >&2; exit 255; }
 cd "$HOME"
+[ -z "${FAKE_SSH_HOME:-}" ] || export HOME="$FAKE_SSH_HOME"
 exec sh -c "$*"

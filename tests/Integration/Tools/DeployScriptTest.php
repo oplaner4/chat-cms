@@ -179,6 +179,19 @@ final class DeployScriptTest extends TestCase
         self::assertDirectoryDoesNotExist("$this->home/releases");
     }
 
+    /**
+     * Some hosts lock the SSH session into the web space: it starts in the account's folder, but HOME names a path
+     * outside it that doesn't exist there, so `cd ~` fails. Paths are relative to the folder the session starts in,
+     * as for rsync.
+     */
+    public function test_deploy_works_when_the_server_home_variable_is_unusable(): void
+    {
+        $this->server('inside');
+        [$code, $out, $err] = $this->deploy(['FAKE_SSH_HOME' => "$this->root/no-such-home"], '--yes');
+        self::assertSame(0, $code, $out . $err);
+        self::assertFileExists("$this->home/$this->public/releases/r_0002/index.html");
+    }
+
     public function test_not_installed_site_gets_files_but_no_render(): void
     {
         $this->server(install: false);

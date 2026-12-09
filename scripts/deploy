@@ -12,7 +12,7 @@
 #   DEPLOY_APP     app/ on the server (app)      DEPLOY_PUBLIC  the web root on the server (public_html)
 #   DEPLOY_DATA    data/ when not next to app/   DEPLOY_PHP   PHP 8.3+ command on the server (php)
 #   DEPLOY_URL     https:// base URL; when set, the deploy checks that it answers 200
-# Server paths are relative to the SSH home folder, or absolute.
+# Server paths are relative to the folder an SSH session starts in (normally the home folder), or absolute.
 #
 # Never touched on the server: app/config.php, data/, the web root's releases/ and media/ (the web root is synced
 # without --delete; app/ with --delete, except config.php).
@@ -126,14 +126,15 @@ remote() {
 }
 
 # The command string for `cms <args>` on the server, with the web root (and data/) of the settings, so the CLI writes
-# where the sync did whatever the folders are called.
+# where the sync did whatever the folders are called. Relative paths start from the folder the SSH session starts in, as
+# for rsync, not from `cd ~`: hosts that lock the session into the web space set HOME to a path that doesn't exist there.
 cms_cmd() {
     local env
     env="CHATCMS_PUBLIC=\"\$(cd -- $(printf %q "$DEPLOY_PUBLIC") && pwd)\""
     if [ -n "$DEPLOY_DATA" ]; then
         env="$env CHATCMS_DATA=\"\$(cd -- $(printf %q "$DEPLOY_DATA") && pwd)\""
     fi
-    echo "cd ~ && $env $DEPLOY_PHP $(printf %q "$DEPLOY_APP/bin/cms") $*"
+    echo "$env $DEPLOY_PHP $(printf %q "$DEPLOY_APP/bin/cms") $*"
 }
 
 # rsync of app/: --delete, except config.php. -c (checksums): the release build gives every file the build time, so
@@ -171,8 +172,7 @@ check_server_paths() {
     local script result data_arg="''"
     [ -z "$DEPLOY_DATA" ] || data_arg="$(printf %q "$DEPLOY_DATA")"
     # shellcheck disable=SC2016 # expanded by sh on the server
-    script='cd ~ || exit 1
-home=$(pwd -P)
+    script='home=$(pwd -P)
 real() { [ -n "$1" ] && (cd -- "$1" 2>/dev/null && pwd -P); }
 app=$(real "$1"); public=$(real "$2"); data=$(real "$3")
 if [ -n "$3" ] && [ -z "$data" ]; then echo data_missing; exit 0; fi
