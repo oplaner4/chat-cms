@@ -78,4 +78,6 @@ jobs:
           DEPLOY_DATA: ${{ vars.DEPLOY_DATA }}
           DEPLOY_PHP: ${{ vars.DEPLOY_PHP }}
           DEPLOY_URL: ${{ vars.DEPLOY_URL }}
+          # The runner has a PHP and Composer of its own: build the release on the dev image, as the release workflow does.
+          CHATCMS_DOCKER: '1'
         run: scripts/deploy --yes

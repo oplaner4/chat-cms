@@ -1,12 +1,15 @@
 #!/bin/sh
 # Builds the release bundle dist/chat-cms-<version>.zip: what goes onto FTP-only hosting, ready to upload.
-# Usage: scripts/release [--dir] [version]   (default version: `git describe --tags --always` of HEAD)
-#   --dir  the folder dist/chat-cms-<version>/ instead of the zip, with the same files and modes (scripts/deploy
-#          syncs it with rsync)
+# Usage: scripts/release [--dir] [--docker] [version]   (default version: `git describe --tags --always` of HEAD)
+#   --dir     the folder dist/chat-cms-<version>/ instead of the zip, with the same files and modes (scripts/deploy
+#             syncs it with rsync)
+#   --docker  build in the dev container even when the local PHP and Composer could (also CHATCMS_DOCKER=1)
 #
 # Built from a clean export of the committed HEAD (git archive), never from the working tree, so uncommitted
-# changes, data/, app/config.php and the developer's releases and media never end up in it. Composer runs in the
-# dev image (Docker); neither Node nor PHP is needed on this machine. The zip holds:
+# changes, data/, app/config.php and the developer's releases and media never end up in it. PHP and Composer run on
+# this machine when its PHP can run the tests and Composer is installed, otherwise in the dev image (Docker), so either
+# one is enough; Node is never needed. Composer installs what composer.lock pins either way. The release workflow
+# builds in the dev image (CHATCMS_DOCKER=1). The zip holds:
 #   app/          code, templates, schema.php, config.example.php and app/vendor (no dev packages; no config.php)
 #   public_html/  index.php, .htaccess, media/.htaccess
 #   README.md, LICENSE
@@ -15,17 +18,24 @@
 set -eu
 
 as_dir=false
-if [ "${1:-}" = --dir ]; then
-    as_dir=true
+force_docker=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --dir) as_dir=true ;;
+        --docker) force_docker=1 ;;
+        -*) echo "release: usage: scripts/release [--dir] [--docker] [version]" >&2; exit 2 ;;
+        *) break ;;
+    esac
     shift
-fi
+done
 if [ "$#" -gt 1 ]; then
-    echo "release: usage: scripts/release [--dir] [version]" >&2
+    echo "release: usage: scripts/release [--dir] [--docker] [version]" >&2
     exit 2
 fi
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
+. scripts/lib/dev-php.sh
 
 version="${1:-$(git describe --tags --always)}"
 case "$version" in
@@ -44,6 +54,18 @@ build="dist/.build-$version"
 GID="$(id -g)"
 export UID GID
 
+dev_php_select release "$force_docker" composer
+
+# run_php ARGS...: php on this machine or in the dev image. Paths are relative to the repository root, which is also
+# the dev image's working directory.
+run_php() {
+    if [ -n "$dev_php_local" ]; then
+        "$php" "$@"
+    else
+        "$docker" compose run --rm -T --no-deps dev php "$@"
+    fi
+}
+
 cleanup() {
     rm -rf "$build"
 }
@@ -59,13 +81,19 @@ mkdir -p "$build/src" "$build/out"
 # 1. The committed tree only.
 git archive --format=tar HEAD | tar -C "$build/src" -xf -
 
-# 2. Production dependencies into app/vendor (composer.json sets vendor-dir), in the dev image.
-docker compose run --rm -T --no-deps dev sh -c "cd '$build/src' && composer install --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader --classmap-authoritative --quiet"
+# 2. Production dependencies into app/vendor (composer.json sets vendor-dir), exactly as composer.lock pins them.
+composer_flags="--no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader --classmap-authoritative --quiet"
+if [ -n "$dev_php_local" ]; then
+    # shellcheck disable=SC2086 # the flags are separate words
+    (cd "$build/src" && "$composer" install $composer_flags)
+else
+    "$docker" compose run --rm -T --no-deps dev sh -c "cd '$build/src' && composer install $composer_flags"
+fi
 
 # 2b. The committed stylesheet must match the templates (app/styles/ stays in the bundle: `cms check` uses it).
 # Exit 0 = current, 1 = stylesheet stale, 3 = islands bundle stale, anything else = the check itself failed (its error is printed instead).
 status=0
-docker compose run --rm -T --no-deps dev php -r '
+run_php -r '
     require $argv[1] . "/app/vendor/autoload.php";
     $check = "stylesheet";
     try {
@@ -90,14 +118,14 @@ if [ "$status" -ne 0 ]; then
     exit 1
 fi
 
-# 3. Only what goes onto the server, copied (and, without --dir, zipped by PHP's zip extension) in the dev image
+# 3. Only what goes onto the server, copied (and, without --dir, zipped by PHP's zip extension) by tools/release-bundle.php
 #    (tools/ReleaseBundle.php, tested by tests/Integration/Tools/ReleaseBundleTest.php). The folder is moved into
 #    place only when complete, so a failed build never leaves a partial dist/chat-cms-<version>/.
 if [ "$as_dir" = true ]; then
-    docker compose run --rm -T --no-deps dev php tools/release-bundle.php "$build/src" "$build/out"
+    run_php tools/release-bundle.php "$build/src" "$build/out"
     mv "$build/out" "$dir"
     echo "Built $dir/"
 else
-    docker compose run --rm -T --no-deps dev php tools/release-bundle.php "$build/src" "$build/out" "$zip"
+    run_php tools/release-bundle.php "$build/src" "$build/out" "$zip"
     echo "Built $zip"
 fi

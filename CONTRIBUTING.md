@@ -17,7 +17,8 @@ interactive islands (`app/islands/`) you also need Node and pnpm, at exactly the
 `scripts/test` and `scripts/lint` use your local PHP when it has all of that, and otherwise the dev container (PHP 8.3);
 the first line they print says which, and why. `--docker` as the first argument, or `CHATCMS_DOCKER=1` (also `true` or
 `yes`), always uses the container. `scripts/js` works the same way, with the local pnpm or the `node` container.
-`scripts/test-http` and `scripts/release` always need Docker, and so does
+`scripts/release` uses the local PHP the same way when Composer is installed too (its own `--docker` option forces the
+container); the release workflow builds in the container. `scripts/test-http` always needs Docker, and so does
 `scripts/css` unless you set `TAILWINDCSS` (see Styling). Optional: the `exif` extension and the `rsync` program;
 without them a few tests are skipped.
 

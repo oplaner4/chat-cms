@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stands in for composer in DevScriptsTest (CHATCMS_COMPOSER_BIN): answers --version, otherwise logs its arguments to
+# $FAKE_LOG (its name, one argument per line, then --) and exits $FAKE_COMPOSER_EXIT (default 0).
+[ "${1:-}" = --version ] && { echo "Composer version 2.9.0"; exit 0; }
+{ echo composer; printf '%s\n' "$@"; echo --; } >> "$FAKE_LOG"
+exit "${FAKE_COMPOSER_EXIT:-0}"
