@@ -2,10 +2,8 @@
     "config": {
         "bootstrap": "app/vendor/autoload.php",
         "run": {
-            "mode": "docker",
-            "exec": "docker compose run --rm -T dev",
-            "path": "app/vendor/bin/captainhook",
-            "git": "/repo/.git"
+            "mode": "shell",
+            "path": "scripts/captainhook"
         }
     },
     "commit-msg": {

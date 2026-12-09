@@ -85,10 +85,11 @@ becomes a pre-release.
 Commit messages follow Conventional Commits; see `.agents/skills/commit-messages/SKILL.md` (linked from `.claude/skills`).
 
 CI checks every commit of a pull request too, and names the one that fails, so the hook is optional: it only tells
-you earlier. Install it once per clone, with Docker:
-`docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`. With local PHP instead, first create
-the git-ignored `captainhook.config.json` with `{"run": {"mode": "shell"}}` (it overrides the Docker run mode of
-`captainhook.json` on your machine), then run `app/vendor/bin/captainhook install -f --only-enabled`.
+you earlier. Install it once per clone: `app/vendor/bin/captainhook install -f --only-enabled`, or without a local PHP
+`docker compose run --rm dev app/vendor/bin/captainhook install -f --only-enabled`. The hook runs through
+`scripts/captainhook`, which uses the local PHP when it can run it and otherwise the dev container, like `scripts/test`
+(`CHATCMS_DOCKER=1` forces the container). A hook installed before `scripts/captainhook` existed always starts the
+container: install it again.
 
 ## Specs and plans
 
