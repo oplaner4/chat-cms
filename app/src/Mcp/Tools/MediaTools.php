@@ -12,6 +12,7 @@ use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Media\MediaTypes;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
@@ -30,7 +31,6 @@ final class MediaTools
     private const array REASONS = [
         'too_large' => 'the file is larger than the size limit',
         'empty' => 'no file arrived, or it arrived incomplete',
-        'unsupported_type' => 'the file is not a JPEG, PNG, WebP or GIF image or a PDF',
         'type_mismatch' => 'the file content does not match its image type',
         'too_many_pixels' => 'the image has too many pixels',
         'not_allowed' => 'the user is no longer allowed to upload to this site',
@@ -158,7 +158,7 @@ final class MediaTools
     {
         $reason = $s['reason'] ?? null;
         $left = $s['attempts_left'] ?? 0;
-        $why = self::REASONS[$reason] ?? 'it was refused';
+        $why = $reason === 'unsupported_type' ? 'the file is not ' . MediaTypes::describe() : (self::REASONS[$reason] ?? 'it was refused');
         if ($left > 0 && $reason !== 'invalid_alt') {
             return $s + ['can_retry' => true, 'message' => "The file was not accepted: $why. The user can try again with the same link ($left attempts left)."];
         }
