@@ -100,7 +100,8 @@ Tell the creator, in plain words:
 - No inline scripts, no `on…=` attributes, no script from another site. `csp_origins` is for images, styles, fonts
   and frames only.
 - Seed and schema agree (`scripts/test` checks it). On a live site, never ship a schema the live content doesn't fit.
-- Images come only through the chat's media library: JPEG, PNG, WebP or GIF, never SVG, always with alt text.
+- Images come only through the chat's media library: JPEG, PNG, WebP or GIF, never SVG, always with alt text. Files
+  for download too; their types are chosen in `media.types` in `app/config.php`.
 - Rebuilt `site.css` and `islands.*` are committed with their sources. `app/config.php` is never committed.
 - Change only the site: `app/schema.php`, `app/seed.php`, `app/templates/`, `app/styles/`, `app/islands/` and
   the local `app/config.php` (git-ignored). Never edit tests: the Shipped* tests check any site in `app/` by themselves.

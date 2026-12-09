@@ -2,8 +2,30 @@
 
 [chat-cms](../README.md) › Images and files
 
-The chat adds images (JPEG, PNG, WebP, GIF) and PDFs to the media library; pages refer to them by id.
-The type is decided from the file's content, never its name; SVG and every other type are refused.
+The chat adds images and files for download to the media library; pages refer to them by id. Which types a site
+accepts is set in `app/config.php` with `'media' => ['types' => [...]]`; the default is
+`['jpeg', 'png', 'webp', 'gif', 'pdf']`. The type is decided from the file's content, never its name (CSV and text are
+the one exception: see below); SVG and every type not listed here are refused, and cannot be configured.
+
+| Name | Files | Kind |
+|---|---|---|
+| `jpeg` | JPEG (`.jpg`, `.jpeg`) | image |
+| `png` | PNG | image |
+| `webp` | WebP (still images only) | image |
+| `gif` | GIF, also animated | image |
+| `pdf` | PDF | file for download |
+| `zip` | ZIP archive | file for download |
+| `docx`, `xlsx`, `pptx` | Word, Excel and PowerPoint documents | file for download |
+| `odt`, `ods` | OpenDocument text and spreadsheet | file for download |
+| `csv`, `txt` | CSV and plain text | file for download |
+| `mp4` | MP4 video (`.mp4`, `.m4v`) | file for download |
+
+**Images** are shown in pages, so each is processed before it is stored (see Processing below). **Files for
+download** are stored exactly as they came and always served as a download, never shown in the page. They keep a
+readable name: `Price List 2026.xlsx` is stored as `/media/<id>/price-list-2026.xlsx` (letters a to z, digits and
+dashes, `file` when nothing is left). DOCX, XLSX and PPTX are told apart from a plain ZIP by what the archive contains.
+CSV and plain text look the same inside, so a text file whose name ends in `.csv` is stored as CSV and any other as
+text. A Word file on a site that accepts ZIP but not DOCX is refused, not stored as a ZIP.
 
 - **Upload links.** For a file on your device, the agent calls `request_upload` and gives you a link
   `{base_url}/upload?t=…`. Open it, pick the file (or drop it on the page, or paste an image) and send it; the
@@ -12,13 +34,23 @@ The type is decided from the file's content, never its name; SVG and every other
   A link is for one file and the person who asked for it, works for 15 minutes and allows 3 attempts
   (a refused file can be retried with the same link). No sign-in is needed on that page: the link is the key,
   so do not share it.
+- **Agents that can read the file.** An agent with a shell, such as Claude Code on your computer, sends the file to
+  the upload link itself instead of giving you the link (`request_upload` tells it how, in `upload_hint`):
+
+  ```bash
+  curl --data-binary @price-list.xlsx -H "X-File-Name: price-list.xlsx" "https://example.com/upload?t=…"
+  ```
+
+  The answer is JSON: `{"status":"done","media_id":"m_…"}`, or `{"status":"rejected","reason":…,"message":…,
+  "attempts_left":…}` with HTTP 422. The same rules apply as on the page. Send `X-File-Name` (the name,
+  percent-encoded): without it a file is stored as `file.<ext>`, and a CSV as text.
 - **Import from a URL.** `import_media_from_url` downloads a file from a public `https://` address
   (plain `http://` only with `'media' => ['allow_http_import' => true]`). Addresses inside your network are refused,
   at most 3 redirects are followed, and the download stops after 15 seconds or at the size limit.
-- **Alt text.** Every image needs alt text (1–500 characters) describing it; captions are optional (≤ 1000).
+- **Alt text.** Every image needs alt text (1–500 characters) describing it; for a file for download it is optional and
+  serves as its description. Captions are optional (≤ 1000).
 - **Processing.** Images are re-encoded (metadata dropped) and get smaller variants (`variant_widths`, default
-  800 and 1600 px, as WebP when PHP's GD supports it) for `srcset`. Animated GIFs and PDFs are stored as they are;
-  PDFs are served as downloads. Animated WebP is not accepted (upload a GIF or a still image). The same file uploaded
+  800 and 1600 px, as WebP when PHP's GD supports it) for `srcset`. Animated GIFs are stored as they are. Animated WebP is not accepted (upload a GIF or a still image). The same file uploaded
   twice is stored once.
 
 **Limits.** `'media' => ['max_bytes' => …, 'max_pixels' => …]` in `app/config.php` (defaults 10 MB and 25 megapixels;
@@ -41,3 +73,18 @@ clean-up after 7 days.
 
 **`exif` recommended.** With PHP's `exif` extension, photos are turned the right way up from their camera orientation;
 without it they are kept as stored and the upload reports `orientation_not_checked`.
+
+## Not supported
+
+These types would be shown inside the page, where an unsafe file could run script on the site's domain or leak
+data; none of them can be turned on:
+
+- **SVG:** it can contain script. Accepting it would need a sanitiser that becomes part of the site's security.
+- **AVIF:** possible where PHP's GD is built with libavif; not supported yet.
+- **HEIC/HEIF** (iPhone photos): PHP's GD cannot read it. Export the photo as JPEG first (on an iPhone, Settings ›
+  Camera › Formats › Most Compatible).
+- **Video and audio in the page:** MP4 is a file for download only. To show a video, embed it from YouTube or Vimeo.
+- **PDF in the page:** PDFs are always downloads; showing them inline would let their scripts and forms run in the
+  browser's PDF viewer.
+- **ICO and fonts:** a favicon is a PNG in the media library (see [Recipes](recipes.md#add-a-favicon)); fonts belong to
+  the site's templates.

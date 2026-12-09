@@ -57,9 +57,10 @@ Each one is a small change in a fork, in [Recipes](recipes.md):
 - [Change the page language](recipes.md#change-the-page-language)
 - [Write the starter content](recipes.md#write-the-starter-content)
 - [Add a favicon](recipes.md#add-a-favicon)
+- [Add a download link](recipes.md#add-a-download-link)
 - [Add an island](islands.md): an interactive widget on a page
 
-Images and PDFs come only through the chat: [Images and files](media.md).
+Images and files come only through the chat: [Images and files](media.md).
 
 ## Schema changes on a live site
 

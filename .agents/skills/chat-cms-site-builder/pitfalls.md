@@ -32,8 +32,9 @@ only for behaviour HTML can't give, and then as progressive enhancement
 
 ## Images and the logo
 
-Images come through the chat's media library: JPEG, PNG, WebP, GIF, and PDFs as downloads; SVG is refused
-([Images and files](../../../docs/media.md)). Each image has alt text stored with it; templates
+Images come through the chat's media library: JPEG, PNG, WebP, GIF; SVG is refused. Files for download (PDF by
+default; ZIP, Office, OpenDocument, CSV, text and MP4 when `media.types` in `app/config.php` lists them) come the same
+way and are always served as downloads ([Images and files](../../../docs/media.md)). Each image has alt text stored with it; templates
 print `media(id).alt`. Use `variants` for `srcset` as the gallery template does.
 
 - **The logo** is an optional `media` field in `settings` plus the header markup
@@ -86,7 +87,7 @@ Say: "That needs changes to chat-cms itself, so it isn't part of building your s
 | a contact or order form | a contact section with email (`mailto:`) and phone (`tel:`) links; or a form from an outside form service in a frame, its origin in `csp_origins` |
 | analytics, chat widgets, outside scripts | the hosting's own visitor statistics; no scripts from other sites |
 | a map | a link to the map; or an embedded map frame, its origin in `csp_origins` |
-| font files or other files of its own | a system font stack or an outside font service; images, a logo, a favicon and PDFs through the chat |
+| font files or other files of its own | a system font stack or an outside font service; images, a logo, a favicon and files for download through the chat |
 | a shop, payments, member log-in, search | a link to an outside service that does it |
 
 Leave these out of the plan and list them under "Not included". Don't offer to change chat-cms, and don't change

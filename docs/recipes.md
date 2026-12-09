@@ -132,7 +132,7 @@ Agents that style templates should use the `tailwind-design-system` skill in `.a
 ## Add a logo
 
 A `logo` field of type `media` in `settings` (`'logo' => ['type' => 'media']` in `app/schema.php`; optional), and the
-header link in `layout.html.twig` shows it when it is set. `media()` gives `url`, `alt`, `width` and `height`; the
+header link in `layout.html.twig` shows it when it is set. `media()` gives `url`, `alt`, `width` and `height` (and `mime` and `bytes`); the
 alt text is the one stored with the image in the media library.
 
 ```twig
@@ -187,6 +187,37 @@ the `<head>` of `layout.html.twig` a link that appears only when the field is se
 
 Then upload a square PNG through the chat and ask the agent to set it as the favicon. Files of your own in the theme
 are not supported, so the favicon is an image in the media library.
+
+## Add a download link
+
+A block with a file for download, for example a price list. First make sure the site accepts the file's type
+(`'media' => ['types' => [...]]` in `app/config.php`, see [Images and files](media.md)). Then add a block type as in
+[Add a block type](#add-a-block-type) with a `media` field:
+
+```php
+'download' => [
+    'fields' => [
+        'file' => ['type' => 'media'],
+        'label' => ['type' => 'string', 'maxLength' => 80],
+    ],
+    'required' => ['file', 'label'],
+],
+```
+
+`media()` gives `url`, `mime` and `bytes` (and `alt`, the file's description); the file is always served as a
+download:
+
+```twig
+{% set f = media(block.file) %}
+<section class="block block-download my-8">
+{% if f %}
+  <a href="{{ f.url }}" download>{{ block.label }}</a>
+  <span class="text-sm text-muted-foreground">({{ f.url|split('.')|last|upper }}, {{ (f.bytes / 1000)|round }} kB)</span>
+{% endif %}
+</section>
+```
+
+Then ask the agent to upload the file and add the block.
 
 ## Add an island
 
