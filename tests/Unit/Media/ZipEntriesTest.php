@@ -25,6 +25,14 @@ final class ZipEntriesTest extends TestCase
         self::assertSame(['a.txt'], ZipEntries::names(FileFixtures::zip64()));
     }
 
+    public function test_bytes_after_the_end_are_ignored(): void
+    {
+        self::assertSame(['a.txt'], ZipEntries::names(FileFixtures::zipOf(['a.txt' => 'x']) . "\n"));
+        self::assertSame(['a.txt'], ZipEntries::names(FileFixtures::zipOf(['a.txt' => 'x']) . str_repeat("\0", 4096)));
+        self::assertSame(['a.txt'], ZipEntries::names(FileFixtures::zip64() . 'junk'));
+        self::assertSame('x', ZipEntries::read(FileFixtures::zipOf(['a.txt' => 'x']) . 'junk', 'a.txt', 10));
+    }
+
     public function test_truncated_gives_null(): void
     {
         $zip = FileFixtures::docx();

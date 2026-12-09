@@ -372,6 +372,7 @@ final class MediaProcessorTest extends TestCase
     public function test_unreadable_zip_is_corrupt(): void
     {
         self::assertSame('corrupt', $this->reason($this->proc(['types' => ['zip', 'docx']]), substr(FileFixtures::docx(), 0, -10))->reason);
+        self::assertSame('corrupt', $this->reason($this->proc(['types' => ['odt']]), substr(FileFixtures::odt(), 0, -10))->reason);
     }
 
     public function test_attachment_without_a_name_is_called_file(): void
