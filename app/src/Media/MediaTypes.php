@@ -19,6 +19,15 @@ final class MediaTypes
         'webp' => ['image/webp', MediaKind::Inline, 'webp', [], 'a WebP'],
         'gif' => ['image/gif', MediaKind::Inline, 'gif', [], 'a GIF'],
         'pdf' => ['application/pdf', MediaKind::Attachment, 'pdf', [], 'a PDF'],
+        'zip' => ['application/zip', MediaKind::Attachment, 'zip', [], 'a ZIP archive'],
+        'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', MediaKind::Attachment, 'docx', [], 'a Word document (DOCX)'],
+        'xlsx' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', MediaKind::Attachment, 'xlsx', [], 'an Excel workbook (XLSX)'],
+        'pptx' => ['application/vnd.openxmlformats-officedocument.presentationml.presentation', MediaKind::Attachment, 'pptx', [], 'a PowerPoint presentation (PPTX)'],
+        'odt' => ['application/vnd.oasis.opendocument.text', MediaKind::Attachment, 'odt', [], 'an OpenDocument text (ODT)'],
+        'ods' => ['application/vnd.oasis.opendocument.spreadsheet', MediaKind::Attachment, 'ods', [], 'an OpenDocument spreadsheet (ODS)'],
+        'csv' => ['text/csv', MediaKind::Attachment, 'csv', [], 'a CSV file'],
+        'txt' => ['text/plain', MediaKind::Attachment, 'txt', [], 'a text file'],
+        'mp4' => ['video/mp4', MediaKind::Attachment, 'mp4', ['m4v'], 'an MP4 video'],
     ];
 
     /** @var array<string, array{string, MediaKind, string, list<string>, string}> the accepted part of the catalogue */

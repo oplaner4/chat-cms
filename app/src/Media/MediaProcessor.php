@@ -45,11 +45,7 @@ final class MediaProcessor
             throw new MediaRejected('too_large', sprintf('This file is %s; the limit is %s. Please upload a smaller file.', self::humanBytes($size), self::humanBytes($max)));
         }
 
-        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-        $types = $this->limits->types();
-        if (!is_string($mime) || !$types->accepts($mime)) {
-            throw new MediaRejected('unsupported_type', 'This type of file is not accepted. Please upload ' . $types->describe() . '.');
-        }
+        $mime = $this->detect($bytes, $fileName);
         $ext = (string) MediaTypes::extensionOf($mime);
         if ($mime === 'image/webp' && self::webpHasChunk($bytes, 'ANIM')) {
             throw new MediaRejected('unsupported_type', 'Animated WebP is not supported; upload a GIF or a still image.');
@@ -88,6 +84,24 @@ final class MediaProcessor
         }
 
         return $this->reencode($bytes, $mime, $ext, $sha256, $stagingDir);
+    }
+
+    /**
+     * The file's type when this site accepts it.
+     * @throws MediaRejected
+     */
+    private function detect(string $bytes, ?string $fileName): string
+    {
+        $mime = TypeSniffer::detect($bytes, $fileName);
+        if ($mime === null && TypeSniffer::looksLikeZip(TypeSniffer::finfo($bytes))) {
+            // A ZIP whose directory cannot be read: damaged or cut short, not a type we refuse.
+            throw new MediaRejected('corrupt', 'The file could not be read; it may be damaged or incomplete.');
+        }
+        $types = $this->limits->types();
+        if ($mime === null || !$types->accepts($mime)) {
+            throw new MediaRejected('unsupported_type', 'This type of file is not accepted. Please upload ' . $types->describe() . '.');
+        }
+        return $mime;
     }
 
     /**

@@ -12,7 +12,7 @@ final class MediaTypesTest extends TestCase
 {
     public function test_catalogue_and_subset(): void
     {
-        self::assertSame(['jpeg', 'png', 'webp', 'gif', 'pdf'], MediaTypes::catalogueNames());
+        self::assertSame(['jpeg', 'png', 'webp', 'gif', 'pdf', 'zip', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'csv', 'txt', 'mp4'], MediaTypes::catalogueNames());
         $t = new MediaTypes(['pdf', 'png']);
         self::assertSame(['png', 'pdf'], $t->names(), 'catalogue order, not config order');
         self::assertSame(['image/png', 'application/pdf'], $t->mimes());
@@ -30,7 +30,7 @@ final class MediaTypesTest extends TestCase
 
     public function test_file_name_extensions_include_the_aliases(): void
     {
-        $all = new MediaTypes(MediaTypes::catalogueNames());
+        $all = new MediaTypes(['jpeg', 'png', 'webp', 'gif', 'pdf']);
         self::assertSame(
             ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', 'pdf' => 'application/pdf'],
             $all->fileExtensions(),
@@ -40,10 +40,25 @@ final class MediaTypesTest extends TestCase
 
     public function test_describe(): void
     {
-        $all = new MediaTypes(MediaTypes::catalogueNames());
+        $all = new MediaTypes(['jpeg', 'png', 'webp', 'gif', 'pdf']);
         self::assertSame('JPEG, PNG, WebP or GIF images, or a PDF', $all->describe(plural: true));
         self::assertSame('a JPEG, PNG, WebP or GIF image, or a PDF', $all->describe());
         self::assertSame('a PNG image', (new MediaTypes(['png']))->describe());
+    }
+
+    public function test_the_whole_catalogue(): void
+    {
+        $all = new MediaTypes(MediaTypes::catalogueNames());
+        self::assertSame(
+            'a JPEG, PNG, WebP or GIF image, a PDF, a ZIP archive, a Word document (DOCX), an Excel workbook (XLSX), a PowerPoint presentation (PPTX), an OpenDocument text (ODT), an OpenDocument spreadsheet (ODS), a CSV file, a text file, or an MP4 video',
+            $all->describe(),
+        );
+        self::assertSame('m4v', array_search('video/mp4', array_reverse($all->fileExtensions(), true), true));
+        self::assertSame('csv', MediaTypes::extensionOf('text/csv'));
+        self::assertSame(MediaKind::Attachment, MediaTypes::kindOf('video/mp4'));
+        foreach ($all->mimes() as $mime) {
+            self::assertSame(str_starts_with($mime, 'image/') ? MediaKind::Inline : MediaKind::Attachment, MediaTypes::kindOf($mime), $mime);
+        }
     }
 
     public function test_describe_attachments_only(): void
