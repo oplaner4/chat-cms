@@ -22,6 +22,9 @@ final class TypeSniffer
     /** [Content_Types].xml is a few kB; more is not an Office file we read. */
     private const int MAX_CONTENT_TYPES = 1_000_000;
 
+    /** finfo knows OpenDocument by its first entry only, so the rest of the archive is checked here. */
+    private const array ODF = ['application/vnd.oasis.opendocument.text', 'application/vnd.oasis.opendocument.spreadsheet'];
+
     /** Apple's M4V brand is an MP4 container. */
     private const array SAME_AS = ['video/x-m4v' => 'video/mp4'];
 
@@ -33,6 +36,9 @@ final class TypeSniffer
         if (self::looksLikeZip($mime) || ($mime === 'application/octet-stream' && str_starts_with($bytes, "PK\x03\x04"))) {
             return self::zipType($bytes);
         }
+        if (in_array($mime, self::ODF, true)) {
+            return ZipEntries::names($bytes) === null ? null : $mime;
+        }
         if ($mime === 'text/plain' || $mime === 'text/csv') {
             return preg_match('/\.csv$/iD', (string) $fileName) === 1 ? 'text/csv' : 'text/plain';
         }
@@ -43,6 +49,12 @@ final class TypeSniffer
     public static function looksLikeZip(?string $mime): bool
     {
         return $mime === 'application/zip' || isset(self::OOXML[(string) $mime]);
+    }
+
+    /** Any finfo answer for a ZIP-based type: a file that says so but whose archive cannot be read is damaged. */
+    public static function zipBased(?string $mime): bool
+    {
+        return self::looksLikeZip($mime) || in_array($mime, self::ODF, true);
     }
 
     public static function finfo(string $bytes): ?string

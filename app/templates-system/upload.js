@@ -55,8 +55,15 @@
 
   const typeOf = (f) => f.type || extensions[extensionOf(f)] || '';
 
-  // Only saves an attempt: the server decides from the content.
-  const acceptable = (f) => Object.prototype.hasOwnProperty.call(extensions, extensionOf(f)) || imageTypes.includes(f.type);
+  // Only saves an attempt: the server decides from the content. A known extension, an accepted image type, or a
+  // name without an extension whose type is accepted (a PDF saved as "report").
+  const acceptable = (f) => {
+    const ext = extensionOf(f);
+    if (Object.prototype.hasOwnProperty.call(extensions, ext) || imageTypes.includes(f.type)) {
+      return true;
+    }
+    return ext === '' && Object.values(extensions).includes(f.type);
+  };
 
   const clear = () => {
     file = null;

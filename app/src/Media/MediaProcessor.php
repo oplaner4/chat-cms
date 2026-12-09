@@ -93,7 +93,7 @@ final class MediaProcessor
     private function detect(string $bytes, ?string $fileName): string
     {
         $mime = TypeSniffer::detect($bytes, $fileName);
-        if ($mime === null && TypeSniffer::looksLikeZip(TypeSniffer::finfo($bytes)) && ZipEntries::names($bytes) === null) {
+        if ($mime === null && TypeSniffer::zipBased(TypeSniffer::finfo($bytes)) && ZipEntries::names($bytes) === null) {
             // A ZIP whose directory cannot be read: damaged or cut short, not a type we refuse.
             throw new MediaRejected('corrupt', 'The file could not be read; it may be damaged or incomplete.');
         }

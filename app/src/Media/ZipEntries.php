@@ -15,6 +15,8 @@ final class ZipEntries
     private const int EOCD_SIZE = 22;
     private const int MAX_COMMENT = 65535;
     private const int MAX_ENTRIES = 1_048_560;
+    private const int MAX_TRAILING = 65536;
+    private const int MAX_CANDIDATES = 16;
 
     /** @return list<string>|null */
     public static function names(string $bytes): ?array
@@ -56,10 +58,18 @@ final class ZipEntries
     /** @return list<array{name:string, method:int, csize:int, size:int, local:int}>|null */
     private static function entries(string $bytes): ?array
     {
-        $eocd = self::findEnd($bytes);
-        if ($eocd === null) {
-            return null;
+        foreach (self::endRecords($bytes) as $eocd) {
+            $entries = self::fromEnd($bytes, $eocd);
+            if ($entries !== null) {
+                return $entries;
+            }
         }
+        return null;
+    }
+
+    /** @return list<array{name:string, method:int, csize:int, size:int, local:int}>|null */
+    private static function fromEnd(string $bytes, int $eocd): ?array
+    {
         /** @var array{count:int, size:int, offset:int} $end */
         $end = unpack('x10/vcount/Vsize/Voffset', $bytes, $eocd);
         if ($end['count'] === 0xFFFF || $end['size'] === 0xFFFFFFFF || $end['offset'] === 0xFFFFFFFF) {
@@ -74,22 +84,28 @@ final class ZipEntries
         return self::walk($bytes, $end['offset'], $end['offset'] + $end['size'], $end['count']);
     }
 
-    /** The end record whose comment length reaches exactly to the end; a comment may itself contain PK\5\6. */
-    private static function findEnd(string $bytes): ?int
+    /**
+     * Where an end record may be, last first: its comment must fit in the file, and up to MAX_TRAILING bytes may
+     * follow it (some tools append data; archivers still open such files). A comment may itself contain PK\5\6, so
+     * a few candidates are tried, never more than MAX_CANDIDATES: each costs a walk of the directory.
+     * @return \Generator<int>
+     */
+    private static function endRecords(string $bytes): \Generator
     {
         $len = strlen($bytes);
-        $floor = max(0, $len - self::EOCD_SIZE - self::MAX_COMMENT);
-        for ($pos = $len - self::EOCD_SIZE; $pos >= $floor; $pos--) {
+        $floor = max(0, $len - self::EOCD_SIZE - self::MAX_COMMENT - self::MAX_TRAILING);
+        $tries = 0;
+        for ($pos = $len - self::EOCD_SIZE; $pos >= $floor && $tries < self::MAX_CANDIDATES; $pos--) {
             $pos = strrpos(substr($bytes, $floor, $pos - $floor + 4), self::EOCD);
             if ($pos === false) {
-                return null;
+                return;
             }
             $pos += $floor;
-            if ($pos + self::EOCD_SIZE + unpack('v', $bytes, $pos + 20)[1] === $len) {
-                return $pos;
+            if ($pos + self::EOCD_SIZE + unpack('v', $bytes, $pos + 20)[1] <= $len) {
+                $tries++;
+                yield $pos;
             }
         }
-        return null;
     }
 
     /** @return array{count:int, size:int, offset:int}|null from the ZIP64 locator right before the end record */

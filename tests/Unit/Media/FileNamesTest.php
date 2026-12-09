@@ -17,7 +17,7 @@ final class FileNamesTest extends TestCase
             ['Price List 2026.xlsx', 'price-list-2026'],
             ['C:\\Users\\x\\Price List.xlsx', 'price-list'],
             ['../../x.php', 'x'],
-            ['報告.pdf', 'file'],
+            ['😀.pdf', 'file'],
             ['.pdf', 'file'],
             ['', 'file'],
             [null, 'file'],
@@ -35,12 +35,23 @@ final class FileNamesTest extends TestCase
         self::assertSame($out, FileNames::slug($in));
     }
 
-    public function test_slug_drops_accents(): void
+    public function test_slug_transliterates_with_intl(): void
     {
-        if (!class_exists(\Normalizer::class)) {
-            self::markTestSkipped('intl is not installed: accented letters become dashes');
+        if (!class_exists(\Transliterator::class)) {
+            self::markTestSkipped('intl is not installed');
         }
         self::assertSame('priloha-c-1', FileNames::slug('Příloha č. 1.pdf'));
+        self::assertSame('lodz-strasse-aero', FileNames::slug('Łódź straße Ærø.pdf'));
+        self::assertSame('prajs-list', FileNames::slug('Прайс-лист.xlsx'));
+        self::assertMatchesRegularExpression('/^[a-z0-9-]+$/', FileNames::slug('報告.pdf'));
+        self::assertNotSame('file', FileNames::slug('報告.pdf'));
+    }
+
+    public function test_slug_without_intl_still_folds_latin_letters(): void
+    {
+        self::assertSame('priloha-c-1-lodz-strasse-aero', FileNames::slug('Příloha č. 1 Łódź straße Ærø.pdf', intl: false));
+        self::assertSame('cenik', FileNames::slug('Ceník.xlsx', intl: false));
+        self::assertSame('file', FileNames::slug('Прайс.xlsx', intl: false));
     }
 
     public function test_from_header(): void

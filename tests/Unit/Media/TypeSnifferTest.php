@@ -33,6 +33,8 @@ final class TypeSnifferTest extends TestCase
     public function test_unreadable_zip_gives_null(): void
     {
         self::assertNull(TypeSniffer::detect(substr(FileFixtures::docx(), 0, -10), null));
+        self::assertNull(TypeSniffer::detect(substr(FileFixtures::odt(), 0, -10), null), 'finfo reads only the mimetype entry');
+        self::assertNull(TypeSniffer::detect(substr(FileFixtures::ods(), 0, -30), null));
     }
 
     public function test_text_is_csv_only_by_its_name(): void
