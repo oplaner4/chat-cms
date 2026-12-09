@@ -43,7 +43,7 @@ final class MediaToolsTest extends TestCase
     }
 
     /** POSTs raw bytes to /upload?t=<ticket> through the real controller; returns the HTTP status. */
-    private function upload(string $url, string $bytes): int
+    private function upload(string $url, string $bytes, ?string $fileName = null): int
     {
         parse_str((string) parse_url($url, PHP_URL_QUERY), $q);
         $ticket = (string) $q['t'];
@@ -58,6 +58,9 @@ final class MediaToolsTest extends TestCase
         $f = new Psr17Factory();
         $req = $f->createServerRequest('POST', $url)->withQueryParams(['t' => $ticket])
             ->withHeader('Content-Type', 'application/octet-stream')->withBody($f->createStream($bytes));
+        if ($fileName !== null) {
+            $req = $req->withHeader('X-File-Name', rawurlencode($fileName));
+        }
         return $controller->receive($req)->getStatusCode();
     }
 
@@ -100,6 +103,18 @@ final class MediaToolsTest extends TestCase
         self::assertSame(['pdf'], $h->call('request_upload', ['alt' => 'Price list', 'purpose' => 'download'], 'bob')['structured']['types']);
     }
 
+    public function test_agent_upload_by_post_completes(): void
+    {
+        $h = McpHarness::create(null, ['media' => ['types' => ['png', 'pdf']]]);
+        $this->h->destroy();
+        $this->h = $h;
+        $r = $h->call('request_upload', ['alt' => 'Price list', 'purpose' => 'download'], 'bob')['structured'];
+        self::assertSame(201, $this->upload($r['url'], ImageFixtures::pdf(), 'Price List 2026.pdf'));
+        $c = $h->call('check_upload', ['upload_id' => $r['upload_id']], 'bob')['structured'];
+        self::assertSame('done', $c['status']);
+        self::assertStringEndsWith('/price-list-2026.pdf', $c['media']['url']);
+    }
+
     public function test_request_upload_then_check(): void
     {
         $r = $this->h->call('request_upload', ['alt' => 'A red and blue square', 'purpose' => 'hero image'], 'bob');
@@ -111,6 +126,9 @@ final class MediaToolsTest extends TestCase
         self::assertSame((new MediaLimits($this->h->app->config))->maxBytes(), $s['max_bytes']);
         self::assertSame(['jpeg', 'png', 'webp', 'gif', 'pdf'], $s['types']);
         self::assertStringNotContainsString($s['upload_id'], $s['url']);
+        self::assertStringContainsString('curl --data-binary @<file>', $s['upload_hint']);
+        self::assertStringContainsString('X-File-Name', $s['upload_hint']);
+        self::assertStringContainsString('"' . $s['url'] . '"', $s['upload_hint']);
 
         $c = $this->h->call('check_upload', ['upload_id' => $s['upload_id']], 'bob')['structured'];
         self::assertSame('waiting', $c['status']);

@@ -148,6 +148,8 @@ final class McpEndpointTest extends TestCase
         $init = ['protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => ['name' => 't', 'version' => '1']];
         $editor = $this->rpc('initialize', $init, self::BOB)['body']['result']['instructions'];
         self::assertStringNotContainsString('purge_media', $editor);
+        self::assertStringContainsString('X-File-Name', $editor);
+        self::assertStringContainsString('Then call check_upload. Write alt text that describes the image; ask the user if you cannot tell. Ask the user before delete_media.', $editor);
         self::assertStringNotContainsString('list_users', $editor);
         $publisher = $this->rpc('initialize', $init)['body']['result']['instructions'];
         self::assertStringContainsString('purge_media', $publisher);
