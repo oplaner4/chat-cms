@@ -44,16 +44,17 @@ final class MediaProcessor
         }
 
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-        if (!is_string($mime) || MediaTypes::extension($mime) === null) {
-            throw new MediaRejected('unsupported_type', 'This type of file is not accepted. Please upload ' . MediaTypes::describe() . '.');
+        $types = $this->limits->types();
+        if (!is_string($mime) || !$types->accepts($mime)) {
+            throw new MediaRejected('unsupported_type', 'This type of file is not accepted. Please upload ' . $types->describe() . '.');
         }
-        $ext = MediaTypes::extension($mime);
+        $ext = (string) MediaTypes::extensionOf($mime);
         if ($mime === 'image/webp' && self::webpHasChunk($bytes, 'ANIM')) {
             throw new MediaRejected('unsupported_type', 'Animated WebP is not supported; upload a GIF or a still image.');
         }
         $sha256 = hash('sha256', $bytes);
 
-        if ($mime === 'application/pdf') {
+        if (MediaTypes::kindOf($mime) === MediaKind::Attachment) {
             $this->write("$stagingDir/original.pdf", $bytes);
             return new ProcessedMedia($mime, $ext, null, null, $sha256, $size, [], []);
         }
@@ -115,7 +116,7 @@ final class MediaProcessor
                 $vh = max(1, (int) round($vw / ($w / $h)));
                 $gd = self::scaled($gd, $vw, $vh);
                 $outMime = $variantMime === 'image/webp' && max($vw, $vh) > self::WEBP_MAX_SIDE ? $fallbackMime : $variantMime;
-                $name = "w$vw." . MediaTypes::extension($outMime);
+                $name = "w$vw." . MediaTypes::extensionOf($outMime);
                 $written[] = "$stagingDir/$name";
                 $this->encode($gd, $outMime, self::QUALITY_VARIANT, "$stagingDir/$name");
                 $variants[$vw] = $name;

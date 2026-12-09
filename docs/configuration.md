@@ -19,6 +19,7 @@
 | `media.max_pixels` | `25000000` | Largest image in pixels. PHP's `memory_limit` caps it further. |
 | `media.variant_widths` | `[800, 1600]` | Widths of the resized copies for `srcset`: 1 to 4 distinct values, 100–4000. |
 | `media.allow_http_import` | `false` | Lets `import_media_from_url` use plain `http://` addresses. |
+| `media.types` | `['jpeg', 'png', 'webp', 'gif', 'pdf']` | The file types the media library accepts, by name. The names you can use are listed in [Images and files](media.md). |
 | `csp_origins` | `[]` | Extra `https://host[:port]` origins the live pages may load images, styles and other resources from (added to the Content-Security-Policy); never scripts: those come only from the site itself. |
 | `trusted_proxies` | `[]` | IPs or CIDR ranges of your reverse proxies. Their `X-Forwarded-For` is used for the client IP in rate limits. |
 | `export_max_media_bytes` | `200000000` | A backup includes `public_html/media/` only while it is at most this size. |

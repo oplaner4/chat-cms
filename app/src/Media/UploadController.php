@@ -44,14 +44,15 @@ final class UploadController
         if ($ticket === null || $data === null) {
             return $this->gone(true);
         }
+        $types = $this->limits->types();
         return $this->html->page('upload.html.twig', [
             'ticket' => $ticket,
             'purpose' => $data['purpose'],
             'alt' => $data['alt'],
-            'types' => MediaTypes::describe(plural: true),
-            'type' => MediaTypes::describe(),
-            'accept' => implode(',', MediaTypes::mimes()),
-            'extensions' => json_encode(MediaTypes::fileExtensions(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            'types' => $types->describe(plural: true),
+            'type' => $types->describe(),
+            'accept' => implode(',', $types->mimes()),
+            'extensions' => json_encode($types->fileExtensions(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
             'max_size' => MediaProcessor::humanBytes($this->limits->maxBytes()),
             'max_bytes' => $this->limits->maxBytes(),
             'attempts_left' => $data['attempts_left'],

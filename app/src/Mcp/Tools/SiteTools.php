@@ -99,7 +99,7 @@ final class SiteTools
         return [
             'max_bytes' => $limits->maxBytes(),
             'max_pixels' => $limits->maxPixels(),
-            'types' => MediaTools::TYPES,
+            'types' => $limits->types()->names(),
             'variant_widths' => $limits->variantWidths(),
             'webp_variants' => $limits->webp(),
             'orientation_checked' => $limits->exif(),

@@ -12,7 +12,6 @@ use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Media\MediaLimits;
-use ChatCms\Media\MediaTypes;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
@@ -20,9 +19,6 @@ use ChatCms\Schema\FieldError;
 /** Tools for images and files: upload links, import from a URL, and the media library. URLs are absolute. */
 final class MediaTools
 {
-    /** The accepted file types, decided by content. */
-    public const array TYPES = ['jpeg', 'png', 'webp', 'gif', 'pdf'];
-
     private const int MAX_ALT = 500;
     private const int MAX_PURPOSE = 200;
     private const int MAX_LIMIT = 200;
@@ -116,7 +112,7 @@ final class MediaTools
             'url' => $this->app->config->baseUrl . '/upload?t=' . $t['url_token'],
             'expires_at' => $t['expires_at'],
             'max_bytes' => $this->limits->maxBytes(),
-            'types' => self::TYPES,
+            'types' => $this->limits->types()->names(),
         ];
     }
 
@@ -158,7 +154,7 @@ final class MediaTools
     {
         $reason = $s['reason'] ?? null;
         $left = $s['attempts_left'] ?? 0;
-        $why = $reason === 'unsupported_type' ? 'the file is not ' . MediaTypes::describe() : (self::REASONS[$reason] ?? 'it was refused');
+        $why = $reason === 'unsupported_type' ? 'the file is not ' . $this->limits->types()->describe() : (self::REASONS[$reason] ?? 'it was refused');
         if ($left > 0 && $reason !== 'invalid_alt') {
             return $s + ['can_retry' => true, 'message' => "The file was not accepted: $why. The user can try again with the same link ($left attempts left)."];
         }

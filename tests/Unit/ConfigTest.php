@@ -40,12 +40,15 @@ final class ConfigTest extends TestCase
     public function test_media_defaults_and_validation(): void
     {
         $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com']));
-        self::assertSame(['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false], $c->media);
+        self::assertSame(['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false, 'types' => ['jpeg', 'png', 'webp', 'gif', 'pdf']], $c->media);
 
         $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['max_bytes' => 5, 'allow_http_import' => true]]));
         self::assertSame(5, $c->media['max_bytes']);
         self::assertTrue($c->media['allow_http_import']);
         self::assertSame([800, 1600], $c->media['variant_widths']);
+
+        $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['types' => ['pdf', 'png']]]));
+        self::assertSame(['pdf', 'png'], $c->media['types']);
 
         $bad = [
             'media.variant_widths' => ['variant_widths' => [50]],
@@ -67,6 +70,18 @@ final class ConfigTest extends TestCase
         }
         $this->expectException(SchemaError::class);
         Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => 'x']));
+    }
+
+    public function test_media_types_must_name_catalogue_types(): void
+    {
+        foreach ([[], ['svg'], ['html'], ['pdf', 'pdf'], 'pdf', ['a' => 'pdf'], [1]] as $types) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['types' => $types]]));
+                self::fail('Expected SchemaError for ' . var_export($types, true));
+            } catch (SchemaError $e) {
+                self::assertStringStartsWith('Config: media.types must be a non-empty list of distinct names from: jpeg, png, webp, gif, pdf', $e->getMessage());
+            }
+        }
     }
 
     #[DataProvider('badBaseUrls')]

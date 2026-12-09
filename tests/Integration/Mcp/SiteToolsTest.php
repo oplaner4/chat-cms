@@ -46,6 +46,12 @@ final class SiteToolsTest extends TestCase
         self::assertSame(['id' => 'github:8', 'name' => 'bob', 'role' => 'editor'], $this->h->call('describe_site', [], 'bob')['structured']['you']);
     }
 
+    public function test_describe_site_reports_the_configured_types(): void
+    {
+        $h = McpHarness::create(null, ['media' => ['types' => ['png', 'pdf']]]);
+        self::assertSame(['png', 'pdf'], $h->call('describe_site', [], 'bob')['structured']['media']['types']);
+    }
+
     public function test_describe_site_reports_media_limits(): void
     {
         $m = $this->h->call('describe_site', [], 'bob')['structured']['media'];

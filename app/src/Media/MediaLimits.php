@@ -64,6 +64,12 @@ final class MediaLimits
         return $w;
     }
 
+    /** The file types this site accepts (media.types). */
+    public function types(): MediaTypes
+    {
+        return new MediaTypes($this->config->media['types']);
+    }
+
     public function webp(): bool
     {
         return ($this->caps)()['webp'];
