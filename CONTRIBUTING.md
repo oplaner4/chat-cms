@@ -18,8 +18,9 @@ interactive islands (`app/islands/`) you also need Node and pnpm, at exactly the
 the first line they print says which, and why. `--docker` as the first argument, or `CHATCMS_DOCKER=1` (also `true` or
 `yes`), always uses the container. `scripts/js` works the same way, with the local pnpm or the `node` container.
 `scripts/release` uses the local PHP the same way when Composer is installed too (its own `--docker` option forces the
-container); the release workflow builds in the container. `scripts/test-http` always needs Docker, and so does
-`scripts/css` unless you set `TAILWINDCSS` (see Styling). Optional: the `exif` extension and the `rsync` program;
+container); the release workflow builds in the container. `scripts/css` does the same with a local `tailwindcss` of the
+pinned version (see Styling). All of them share `scripts/lib/local-or-docker.sh`. `scripts/test-http` always needs
+Docker. Optional: the `exif` extension and the `rsync` program;
 without them a few tests are skipped.
 
 **On Windows,** clone the repository inside WSL2 (for example to `~/chat-cms` in Ubuntu on WSL) and work from there,
