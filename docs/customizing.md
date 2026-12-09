@@ -99,8 +99,10 @@ Tests, lint and the internal workflow are described in [Contributing](../CONTRIB
 ## Build your own release zip
 
 ```bash
-scripts/release [version] # dist/chat-cms-<version>.zip from the committed HEAD
+scripts/release [version]       # dist/chat-cms-<version>.zip from the committed HEAD
+scripts/release --dir [version] # the same files as the folder dist/chat-cms-<version>/, not zipped
 ```
 
 It needs Docker. The zip holds what goes onto FTP-only hosting, and is built from the committed HEAD, so commit your
-changes first. Upload it as described in [Getting started](getting-started.md#deploy-on-ftp-only-hosting).
+changes first. Upload it as described in [Getting started](getting-started.md#deploy-on-ftp-only-hosting). With
+`--dir` you get the files ready to upload or sync with rsync, without unzipping.

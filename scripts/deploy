@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deploys the committed HEAD of this fork to a host with SSH: builds the release zip (scripts/release), shows what
-# will change, asks, syncs app/ and the web root with rsync, re-renders the live release and verifies the site.
+# Deploys the committed HEAD of this fork to a host with SSH: builds the release folder (scripts/release --dir), shows
+# what will change, asks, syncs app/ and the web root with rsync, re-renders the live release and verifies the site.
 # Used as it is by .github/workflows/deploy.yml (with --yes). Guide: docs/operating.md, "Deploy from a fork".
 #
 # Usage: scripts/deploy [--dry-run] [--yes]
@@ -18,7 +18,7 @@
 # without --delete; app/ with --delete, except config.php).
 #
 # Internal overrides for tests/Integration/Tools/DeployScriptTest.php: DEPLOY_SSH (the ssh command, default ssh),
-# DEPLOY_SOURCE (a prepared folder to deploy instead of building the zip), DEPLOY_ENV_FILE (instead of deploy.env).
+# DEPLOY_SOURCE (a prepared folder to deploy instead of building one), DEPLOY_ENV_FILE (instead of deploy.env).
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -136,7 +136,7 @@ cms_cmd() {
     echo "cd ~ && $env $DEPLOY_PHP $(printf %q "$DEPLOY_APP/bin/cms") $*"
 }
 
-# rsync of app/: --delete, except config.php. -c (checksums): the release zip gives every file the build time, so
+# rsync of app/: --delete, except config.php. -c (checksums): the release build gives every file the build time, so
 # times can't tell which files changed.
 rsync_app() {
     rsync -rlt -z -s -c -e "$DEPLOY_SSH ${ssh_opts[*]-}" --delete --exclude /config.php "$@" \
@@ -202,15 +202,10 @@ prepare_source() {
         src="$DEPLOY_SOURCE"
         return
     fi
-    local version zip
+    local version
     version="deploy-$(git -C "$repo" rev-parse --short HEAD)"
-    zip="$repo/dist/chat-cms-$version.zip"
-    "$repo/scripts/release" "$version"
-    build_dir="$repo/dist/.deploy"
-    rm -rf "$build_dir"
-    mkdir -p "$build_dir"
-    unzip -q "$zip" -d "$build_dir"
-    rm -f "$zip"
+    build_dir="$repo/dist/chat-cms-$version"
+    "$repo/scripts/release" --dir "$version"
     src="$build_dir"
 }
 

@@ -136,7 +136,7 @@ With SSH access to the host, `rsync` makes the upgrade tidier than FTP:
   old and new files for a moment instead of for the whole upload.
 
 Start from a folder that holds exactly what the site should run: the unzipped new release with your customized
-`app/schema.php`, `app/templates/` and `app/styles/` copied in (fork: the zip from `scripts/release`, unzipped).
+`app/schema.php`, `app/templates/` and `app/styles/` copied in (fork: the folder from `scripts/release --dir`).
 `--delete` makes the server's `app/` match that folder, so a customization that is only on the server is lost.
 `app/config.php` is excluded: it stays as it is on the server.
 
@@ -165,11 +165,11 @@ ssh user@host 'php app/bin/cms render'
 
 ### Deploy from a fork
 
-`scripts/deploy` does the rsync upgrade above in one command, for the committed state of your fork. It
-builds the release zip (`scripts/release`, so Docker is needed), shows what will change and what will be deleted,
-asks, syncs `app/` and the web root, re-renders the live release (`cms render`) and checks the site. The same script
-runs in GitHub Actions (`.github/workflows/deploy.yml`). It needs SSH; FTP-only hosts keep the steps above. Scripts
-are not in the release zip: this is for forks.
+`scripts/deploy` does the rsync upgrade above in one command, for the committed state of your fork. It builds the
+release folder (`scripts/release --dir`, so Docker is needed), shows what will change and what will be deleted, asks,
+syncs `app/` and the web root, re-renders the live release (`cms render`) and checks the site. The same script runs in
+GitHub Actions (`.github/workflows/deploy.yml`). It needs SSH; FTP-only hosts keep the steps above. Scripts are not in
+the release zip: this is for forks.
 
 It never touches `app/config.php`, `data/`, or the web root's `releases/` and `media/`. Before it syncs, it checks the
 folders on the server: `DEPLOY_APP` must be a chat-cms `app/` (not your home folder), and the web root and `data/`
