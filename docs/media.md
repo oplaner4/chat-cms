@@ -2,10 +2,18 @@
 
 [chat-cms](../README.md) › Images and files
 
-The chat adds images and files for download to the media library; pages refer to them by id. Which types a site
-accepts is set in `app/config.php` with `'media' => ['types' => [...]]`; the default is
+The chat adds images and files for download to the media library; pages refer to them by id. There are two tiers.
+
+- **Checked files** are the types listed in `media.types`. The content is read and verified, so a file called
+  `photo.jpg` is really a JPEG. They are served from `/media/…`, and pages can show them (images) or link them (files).
+- **Unchecked downloads** are the extensions listed in `media.download_extensions`. Only the end of the file name is
+  checked; the content is never looked at. They are only ever downloaded, from `/_files/…` (see
+  [Formats you list yourself](#formats-you-list-yourself)).
+
+Which checked types a site accepts is set in `app/config.php` with `'media' => ['types' => [...]]`; the default is
 `['jpeg', 'png', 'webp', 'gif', 'pdf']`. The type is decided from the file's content, never its name (CSV and text are
-the one exception: see below); SVG and every type not listed here are refused, and cannot be configured.
+the one exception: see below); SVG and every type not listed here are refused as checked files. They can only be
+offered as unchecked downloads.
 
 | Name | Files | Kind |
 |---|---|---|
@@ -81,10 +89,41 @@ clean-up after 7 days.
 **Orientation.** JPEG photos are turned the right way up from their camera orientation; no PHP extension is needed. A
 WebP carrying camera data is kept as stored and the upload reports `orientation_not_checked`.
 
+## Formats you list yourself
+
+For a format chat-cms cannot check, such as IFC or DWG, list its extension in `app/config.php`:
+
+```php
+'media' => ['download_extensions' => ['ifc', 'dwg']],
+```
+
+Lowercase letters and digits, up to 10 characters. Then a file whose name ends in `.ifc` or `.dwg` is accepted.
+
+- **The content is not checked.** Only the name's extension is compared with the list. A PHP script named
+  `script.svg` is stored if `svg` is listed. That is safe because these files are only downloads: they are never shown
+  in a page, never served by the web server itself and never run.
+- **Served by PHP, from `/_files/<id>/<name>`.** The files are stored in `data/files/`, not in `public_html/media/`.
+  Every answer is an attachment of type `application/octet-stream`, with `nosniff` and a policy that blocks script, so
+  the browser saves the file and never opens it.
+- **Always send the name.** The type is decided from the name alone, so an agent that posts a file to an upload link
+  must send `X-File-Name`. Without it the file is refused. The upload page checks the name before sending, for early
+  feedback only; the server enforces the lists however the file is sent.
+- **Some extensions are refused.** The config does not load when a list holds an extension a web server may run:
+  `php` (and `php3`, `php5`, …), `phtml`, `phar`, `pht`, `phps`, `cgi`, `fcgi`, `pl`, `py`, `rb`, `sh`, `asp`, `aspx`,
+  `jsp`, `shtml`, `shtm`, `htaccess`, `htpasswd` and `ini`. On a host where `data/` is inside the web root and
+  `data/.htaccess` is ignored, a stored `model.php` could be requested directly and would run.
+  A name that is already a checked type (`pdf`, `zip`, `png`, …) belongs in `media.types` instead.
+- **Programs get a warning.** `exe`, `msi`, `dmg` and similar are allowed, but `site_health` warns about them
+  (`download_extensions`): offering programs from your own domain can get the site flagged as unsafe.
+- **Removing an extension keeps the files.** Files already stored stay served and stay in backups (they count with
+  the media); only new uploads of that extension are refused.
+- The same size limit applies as for other files.
+
 ## Not supported
 
 These types would be shown inside the page, where an unsafe file could run script on the site's domain or leak
-data; none of them can be turned on:
+data; none of them can be turned on as checked files. A site can still offer any of them as an unchecked download
+(see above), where it is only ever saved, never shown:
 
 - **SVG:** it can contain script. Accepting it would need a sanitiser that becomes part of the site's security.
 - **AVIF:** possible where PHP's GD is built with libavif; not supported yet.
