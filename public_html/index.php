@@ -107,16 +107,7 @@ try {
         $router->add('GET', '/upload', static fn ($request) => $upload()->show($request));
         $router->add('POST', '/upload', static fn ($request) => $upload()->receive($request));
         // Listed downloads: stored outside the web root, served only here with every security header set by PHP.
-        $files = static fn ($request) => (new FileDownloadController($paths, new \Nyholm\Psr7\Factory\Psr17Factory()))->serve($request);
-        $filesRefuse = static fn ($request) => (new \Nyholm\Psr7\Factory\Psr17Factory())->createResponse(405)
-            ->withHeader('Allow', 'GET, HEAD')
-            ->withHeader(FileDownloadController::ROUTE_HEADER, 'files');
-        foreach (['GET', 'HEAD'] as $method) {
-            $router->add($method, '/_files/*', $files);
-        }
-        foreach (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as $method) {
-            $router->add($method, '/_files/*', $filesRefuse);
-        }
+        (new FileDownloadController($paths, new \Nyholm\Psr7\Factory\Psr17Factory()))->routes($router);
         // Self-probe target for site_health: is the Authorization header handed to PHP?
         $router->add('GET', '/_health/auth', static fn ($request) => (new ProbeController())->auth($request));
         // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.
