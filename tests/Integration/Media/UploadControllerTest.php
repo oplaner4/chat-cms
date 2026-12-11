@@ -262,7 +262,8 @@ final class UploadControllerTest extends TestCase
 
         $page = $this->tickets->issue(self::ALICE, 'Model', 'download');
         $html = (string) $c->show($this->get($page['url_token']))->getBody();
-        self::assertStringContainsString('.ifc', $html);
+        self::assertSame(1, preg_match('/ accept="([^"]*)"/', $html, $accept), 'the page has an accept attribute');
+        self::assertContains('.ifc', explode(',', $accept[1]));
         self::assertStringContainsString('&quot;ifc&quot;:&quot;application/octet-stream&quot;', $html);
 
         $ok = $this->tickets->issue(self::ALICE, 'Model', 'download');

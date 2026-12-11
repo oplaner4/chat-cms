@@ -125,7 +125,7 @@ final class App
      *
      * @return \Closure(): ?string
      */
-    private function privateFileProbe(): \Closure
+    public function privateFileProbe(): \Closure
     {
         return function (): ?string {
             $p = $this->paths;
