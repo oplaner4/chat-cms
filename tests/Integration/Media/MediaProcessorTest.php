@@ -62,6 +62,89 @@ final class MediaProcessorTest extends TestCase
         return [$c['red'], $c['green'], $c['blue'], $c['alpha']];
     }
 
+    /** @return array<string,array{string}> */
+    public static function anyContent(): array
+    {
+        return [
+            'plain text' => ["ISO-10303-21;\nHEADER;\nENDSEC;\n"],
+            'jpeg' => [ImageFixtures::jpeg(8, 8)],
+            'zip' => [FileFixtures::zip()],
+            'php' => ['<?php system($_GET[1]);'],
+            'pe header' => ["MZ\x90\x00" . str_repeat("\0", 200)],
+        ];
+    }
+
+    #[DataProvider('anyContent')]
+    public function test_listed_download_is_stored_whatever_its_content(string $bytes): void
+    {
+        $proc = $this->proc(['download_extensions' => ['ifc', 'svg']]);
+        foreach (['model.ifc', 'script.svg'] as $name) {
+            $p = $proc->process($bytes, $this->dir, $name);
+            self::assertTrue($p->private);
+            self::assertSame('application/octet-stream', $p->mime);
+            self::assertSame($name, $p->file);
+            self::assertSame(substr($name, -3), $p->ext);
+            self::assertNull($p->width);
+            self::assertNull($p->height);
+            self::assertSame([], $p->variants);
+            self::assertSame([], $p->warnings);
+            self::assertSame($bytes, file_get_contents("$this->dir/$name"));
+            unlink("$this->dir/$name");
+        }
+    }
+
+    public function test_listed_name_with_dots_and_case(): void
+    {
+        $p = $this->proc(['download_extensions' => ['ifc']])->process('data', $this->dir, 'Model.v2.IFC');
+        self::assertSame('model-v2.ifc', $p->file);
+        self::assertSame('ifc', $p->ext);
+        self::assertFileExists("$this->dir/model-v2.ifc");
+    }
+
+    public function test_no_name_is_not_a_listed_download(): void
+    {
+        $proc = $this->proc(['download_extensions' => ['ifc']]);
+        try {
+            $proc->process("ISO-10303-21;\nHEADER;\n", $this->dir, null);
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('unsupported_type', $e->reason);
+            self::assertStringContainsString("send the file's name", $e->getMessage());
+        }
+    }
+
+    public function test_unlisted_extension_falls_to_content_check(): void
+    {
+        $proc = $this->proc(['download_extensions' => ['ifc']]);
+        $xml = '<?xml version="1.0"?><a/>';
+        try {
+            $proc->process($xml, $this->dir, 'content.xml');
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('unsupported_type', $e->reason);
+        }
+        try {
+            $proc->process("MZ\x90\x00" . str_repeat("\0", 200), $this->dir, 'document.pdf');
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('unsupported_type', $e->reason);
+        }
+        $pdf = $this->proc(['download_extensions' => ['dwg']])->process(ImageFixtures::pdf(), $this->dir, 'model.ifc');
+        self::assertSame('application/pdf', $pdf->mime);
+        self::assertFalse($pdf->private);
+    }
+
+    public function test_size_limit_applies_to_listed_downloads(): void
+    {
+        $proc = $this->proc(['download_extensions' => ['ifc'], 'max_bytes' => 10]);
+        try {
+            $proc->process(str_repeat('a', 11), $this->dir, 'a.ifc');
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('too_large', $e->reason);
+        }
+    }
+
     public function test_jpeg_is_reencoded_with_variants(): void
     {
         $bytes = ImageFixtures::jpeg(2000, 1000);

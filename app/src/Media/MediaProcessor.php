@@ -13,7 +13,8 @@ use Intervention\Image\ImageManager;
 
 /**
  * Turns untrusted uploaded bytes into safe files in a staging folder: the type is decided by
- * content only, images are re-encoded with GD (except animated GIFs), PDFs are stored as-is.
+ * content only, images are re-encoded with GD (except animated GIFs), PDFs are stored as-is. A file whose name ends in a listed
+ * download extension is the exception: it is stored unchanged without any content check.
  */
 final class MediaProcessor
 {
@@ -43,6 +44,10 @@ final class MediaProcessor
         $max = $this->limits->maxBytes();
         if ($size > $max) {
             throw new MediaRejected('too_large', sprintf('This file is %s; the limit is %s. Please upload a smaller file.', self::humanBytes($size), self::humanBytes($max)));
+        }
+
+        if ($this->isListedDownload($fileName)) {
+            return $this->storeDownload($bytes, $stagingDir, (string) $fileName, $size);
         }
 
         $mime = $this->detect($bytes, $fileName);
@@ -86,6 +91,21 @@ final class MediaProcessor
         return $this->reencode($bytes, $mime, $ext, $sha256, $stagingDir);
     }
 
+    /** Whether the name ends in an extension the site lists in media.download_extensions (no name: never). */
+    public function isListedDownload(?string $fileName): bool
+    {
+        return $this->limits->downloads()->listedExtensionOf($fileName) !== null;
+    }
+
+    /** A listed download: no content check, no variants; the bytes are written unchanged. */
+    private function storeDownload(string $bytes, string $stagingDir, string $fileName, int $size): ProcessedMedia
+    {
+        $ext = (string) $this->limits->downloads()->listedExtensionOf($fileName);
+        $file = FileNames::slug($fileName) . ".$ext";
+        $this->write("$stagingDir/$file", $bytes);
+        return new ProcessedMedia('application/octet-stream', $ext, $file, null, null, hash('sha256', $bytes), $size, [], [], true);
+    }
+
     /**
      * The file's type when this site accepts it.
      * @throws MediaRejected
@@ -99,7 +119,13 @@ final class MediaProcessor
         }
         $types = $this->limits->types();
         if ($mime === null || !$types->accepts($mime)) {
-            throw new MediaRejected('unsupported_type', 'This type of file is not accepted. Please upload ' . $types->describe() . '.');
+            $message = 'This type of file is not accepted. Please upload ' . $types->describe() . '.';
+            $listed = array_map(static fn (string $e): string => ".$e", $this->limits->downloads()->list());
+            if ($fileName === null && $listed !== []) {
+                $last = array_pop($listed);
+                $message .= ' If it is a ' . ($listed === [] ? $last : implode(', ', $listed) . " or $last") . " file, send the file's name with it.";
+            }
+            throw new MediaRejected('unsupported_type', $message);
         }
         return $mime;
     }
