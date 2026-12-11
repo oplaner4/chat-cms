@@ -42,8 +42,12 @@ final class FileDownloadController
         if ($file === null) {
             return $this->notFound();
         }
-        $size = (int) filesize($file);
-        $mtime = (int) filemtime($file);
+        // The file can be purged between locate() and here: that is a 404, not a warning.
+        $size = @filesize($file);
+        $mtime = @filemtime($file);
+        if ($size === false || $mtime === false) {
+            return $this->notFound();
+        }
         $etag = '"' . dechex($size) . '-' . dechex($mtime) . '"';
         $modified = gmdate('D, d M Y H:i:s', $mtime) . ' GMT';
 
@@ -137,7 +141,9 @@ final class FileDownloadController
         $since = $r->getHeaderLine('If-Modified-Since');
         // Only a well-formed HTTP-date counts; anything else ("tomorrow", "now") is ignored.
         $date = \DateTimeImmutable::createFromFormat('D, d M Y H:i:s \G\M\T', $since, new \DateTimeZone('UTC'));
-        return $date !== false && \DateTimeImmutable::getLastErrors() === false && $mtime <= $date->getTimestamp();
+        // PHP moves a day name that does not match the date to a later day; only an exact round trip is a valid date.
+        return $date !== false && \DateTimeImmutable::getLastErrors() === false
+            && $date->format('D, d M Y H:i:s \G\M\T') === $since && $mtime <= $date->getTimestamp();
     }
 
     /**
