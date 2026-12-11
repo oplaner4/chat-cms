@@ -23,7 +23,7 @@ final class HtaccessTest extends TestCase
     private const URLS = [
         '/', '/about-us/', '/about/', '/about', '/missing', '/missing/deeper/', '/sitemap.xml', '/robots.txt', '/404.html',
         '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/_health/auth',
-        '/index.php', '/setup', '/upload', '/signin', '/export', '/export?t=x',
+        '/index.php', '/setup', '/upload', '/signin', '/export', '/export?t=x', '/_files/m_000000000000/probe.bin', '/_files/x',
         '/media/', '/' . self::MEDIA . '/', '/media/.staging/', '/media/.staging/a.jpg', '/media/.htaccess',
         '/data/', '/data/installed', '/data/.htaccess', '/app/', '/app/config.php', '/app/.htaccess',
         '/app/vendor/autoload.php', '/app/bin/cms', '/app/schema.php', '/releases/../app/config.php', '/releases/../app',
@@ -273,6 +273,18 @@ final class HtaccessTest extends TestCase
         $r = $this->request('GET', '/assets/islands-0000000000000000.js');
         self::assertSame(404, $r['status']);
         self::assertStringNotContainsString('immutable', $r['headers']['cache-control'] ?? '');
+    }
+
+    public function test_files_route_reaches_php(): void
+    {
+        $r = $this->request('GET', '/_files/m_000000000000/probe.bin');
+        self::assertSame(404, $r['status']);
+        self::assertSame('files', $r['headers']['x-chat-cms-route'] ?? '');
+        self::assertSame('nosniff', $r['headers']['x-content-type-options'] ?? '');
+        // A page slug that merely looks similar still goes to the live release.
+        $page = $this->request('GET', '/files/x');
+        self::assertArrayNotHasKey('x-chat-cms-route', $page['headers']);
+        self::assertSame(404, $page['status']);
     }
 
     public function test_page_whose_path_contains_releases_is_served(): void

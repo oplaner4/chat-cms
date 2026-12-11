@@ -15,10 +15,10 @@ final class Router
 
     public function add(string $method, string $path, callable $handler): void
     {
-        $prefix = $path === '/_preview/*';
+        $prefix = str_ends_with($path, '/*');
         $this->routes[] = [
             'method' => strtoupper($method),
-            'path' => $prefix ? '/_preview/' : $path,
+            'path' => $prefix ? substr($path, 0, -1) : $path,
             'prefix' => $prefix,
             'handler' => $handler,
         ];
