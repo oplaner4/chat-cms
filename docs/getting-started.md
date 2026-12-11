@@ -23,8 +23,9 @@ them.
   disabled one.
 - **Apache or LiteSpeed that reads `.htaccess` files**, with `mod_rewrite` and `mod_headers`. PHP can run as mod_php
   or as PHP-FPM.
-- **`memory_limit = 256M`** or more is recommended. With 128M, photos above about 7 megapixels are refused. See
-  [Images and files](media.md).
+- **`memory_limit`:** chat-cms raises it while it processes an image (to about 350M for 25 megapixels). Where the host
+  does not allow that, set `memory_limit = 384M` yourself: with 128M, photos above about 7 megapixels are refused.
+  `site_health` reports which applies. See [Images and files](media.md).
 - An `https://` address for the site. Sign-in from hosted clients such as claude.ai needs it.
 
 ## Deploy on FTP-only hosting

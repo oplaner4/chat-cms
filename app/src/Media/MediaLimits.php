@@ -19,14 +19,19 @@ final class MediaLimits
     public const int BYTES_PER_PIXEL = 12;
 
     private \Closure $ini;
+    private \Closure $setIni;
     private \Closure $caps;
 
     /**
      * @param ?\Closure(string): string $ini ini_get by default
      * @param ?\Closure(): array{webp:bool, exif:bool} $caps
+     * @param ?\Closure(string, string): bool $setIni ini_set by default; when $ini is replaced, nothing is changed
      */
-    public function __construct(private readonly Config $config, ?\Closure $ini = null, ?\Closure $caps = null)
+    public function __construct(private readonly Config $config, ?\Closure $ini = null, ?\Closure $caps = null, ?\Closure $setIni = null)
     {
+        $this->setIni = $setIni ?? ($ini === null
+            ? static fn (string $name, string $value): bool => function_exists('ini_set') && @ini_set($name, $value) !== false
+            : static fn (): bool => false);
         $this->ini = $ini ?? static fn (string $name): string => (string) ini_get($name);
         $this->caps = $caps ?? static fn (): array => [
             'webp' => function_exists('imagewebp') && (imagetypes() & IMG_WEBP) !== 0,
@@ -46,10 +51,18 @@ final class MediaLimits
         return $max;
     }
 
+    /**
+     * The largest image this request can process. A memory_limit too low for media.max_pixels is first raised for
+     * this request (most hosts allow it; where ini_set is refused, the limit follows the memory_limit as it is).
+     */
     public function maxPixels(): int
     {
         $max = $this->config->media['max_pixels'];
         $mem = self::iniBytes(($this->ini)('memory_limit'));
+        $needed = self::MEMORY_HEADROOM + $max * self::BYTES_PER_PIXEL;
+        if ($mem > 0 && $mem < $needed && ($this->setIni)('memory_limit', (string) $needed)) {
+            $mem = self::iniBytes(($this->ini)('memory_limit'));
+        }
         if ($mem > 0) {
             $max = min($max, max(0, intdiv($mem - self::MEMORY_HEADROOM, self::BYTES_PER_PIXEL)));
         }

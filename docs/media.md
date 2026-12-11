@@ -59,9 +59,11 @@ text. A Word file on a site that accepts ZIP but not DOCX is refused, not stored
 
 **Limits.** `'media' => ['max_bytes' => …, 'max_pixels' => …]` in `app/config.php` (defaults 10 MB and 25 megapixels;
 see `app/config.example.php`). PHP caps them further: the size limit is the smallest of `max_bytes`, `post_max_size` and
-`upload_max_filesize` from `php.ini`, and the pixel limit is lowered to fit `memory_limit` (12 bytes per pixel above 48
-MB). With PHP's default `memory_limit = 128M` that is about 7 megapixels, so a 12-megapixel phone photo is refused;
-**use `memory_limit = 256M` or more** (256M allows about 18 megapixels, 384M the full 25). PHP's defaults
+`upload_max_filesize` from `php.ini`. Processing an image needs 12 bytes per pixel above 48 MB of memory, so when
+`memory_limit` is lower than that, chat-cms raises it for the request (about 350M for 25 megapixels). Where the host
+refuses (`ini_set` disabled, or `memory_limit` set with `php_admin_value`), the pixel limit is lowered to fit instead:
+with PHP's default 128M that is about 7 megapixels, so a 12-megapixel phone photo is refused; **set
+`memory_limit = 384M`** yourself there (256M allows about 18 megapixels). `site_health` says which applies. PHP's defaults
 (`upload_max_filesize = 2M`) are often lower than you want: raise both `php.ini` values to allow larger files.
 `describe_site` reports the limits in effect.
 

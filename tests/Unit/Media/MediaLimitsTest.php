@@ -47,6 +47,34 @@ final class MediaLimitsTest extends TestCase
         self::assertSame(25_000_000, $this->limits(['memory_limit' => '-1'])->maxPixels());
     }
 
+    public function test_a_low_memory_limit_is_raised_for_the_configured_pixels(): void
+    {
+        $ini = ['memory_limit' => '128M'];
+        $set = [];
+        $l = new MediaLimits(
+            new Config('https://example.com', false, 20, [], [], null, ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800], 'allow_http_import' => false]),
+            static function (string $n) use (&$ini): string { return $ini[$n] ?? '-1'; },
+            null,
+            static function (string $n, string $v) use (&$ini, &$set): bool { $set[] = [$n, $v]; $ini[$n] = $v; return true; },
+        );
+        self::assertSame(25_000_000, $l->maxPixels());
+        // 48 MiB headroom + 12 bytes for each of 25 megapixels
+        self::assertSame([['memory_limit', (string) (48 * 1048576 + 300_000_000)]], $set);
+    }
+
+    public function test_memory_limit_kept_when_it_cannot_be_raised_or_is_enough(): void
+    {
+        $set = [];
+        $refuse = static function (string $n, string $v) use (&$set): bool { $set[] = $v; return false; };
+        $c = new Config('https://example.com', false, 20, [], [], null, ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800], 'allow_http_import' => false]);
+        self::assertSame(6_990_506, (new MediaLimits($c, static fn (string $n): string => '128M', null, $refuse))->maxPixels());
+        self::assertCount(1, $set);
+        $set = [];
+        self::assertSame(25_000_000, (new MediaLimits($c, static fn (string $n): string => '1G', null, $refuse))->maxPixels());
+        self::assertSame(25_000_000, (new MediaLimits($c, static fn (string $n): string => '-1', null, $refuse))->maxPixels());
+        self::assertSame([], $set);
+    }
+
     public function test_variant_widths_ascending_and_caps(): void
     {
         self::assertSame([800, 1600], $this->limits(media: ['variant_widths' => [1600, 800]])->variantWidths());
