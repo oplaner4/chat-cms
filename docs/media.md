@@ -108,8 +108,8 @@ Lowercase letters and digits, up to 10 characters. Then a file whose name ends i
 - **Always send the name.** The type is decided from the name alone, so an agent that posts a file to an upload link
   must send `X-File-Name`. Without it the file is refused. The upload page checks the name before sending, for early
   feedback only; the server enforces the lists however the file is sent.
-- **Some extensions are refused.** The config does not load when a list holds an extension a web server may run:
-  `php` (and `php3`, `php5`, …), `phtml`, `phar`, `pht`, `phps`, `cgi`, `fcgi`, `pl`, `py`, `rb`, `sh`, `asp`, `aspx`,
+- **Some extensions are refused.** chat-cms refuses to start, and names the extension, when a list holds one a web
+  server may run: `php` (and `php3`, `php5`, …), `phtml`, `phar`, `pht`, `phps`, `cgi`, `fcgi`, `pl`, `py`, `rb`, `sh`, `asp`, `aspx`,
   `jsp`, `shtml`, `shtm`, `htaccess`, `htpasswd` and `ini`. On a host where `data/` is inside the web root and
   `data/.htaccess` is ignored, a stored `model.php` could be requested directly and would run.
   A name that is already a checked type (`pdf`, `zip`, `png`, …) belongs in `media.types` instead.
