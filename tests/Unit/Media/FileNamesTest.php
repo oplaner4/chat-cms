@@ -47,11 +47,14 @@ final class FileNamesTest extends TestCase
         self::assertNotSame('file', FileNames::slug('報告.pdf'));
     }
 
-    public function test_slug_without_intl_still_folds_latin_letters(): void
+    public function test_slug_without_intl_still_folds_latin_cyrillic_and_greek(): void
     {
         self::assertSame('priloha-c-1-lodz-strasse-aero', FileNames::slug('Příloha č. 1 Łódź straße Ærø.pdf', intl: false));
         self::assertSame('cenik', FileNames::slug('Ceník.xlsx', intl: false));
-        self::assertSame('file', FileNames::slug('Прайс.xlsx', intl: false));
+        self::assertSame('prajs-list', FileNames::slug('Прайс-лист.xlsx', intl: false));
+        self::assertSame('jizhak-shchuka', FileNames::slug('Їжак Щука.pdf', intl: false));
+        self::assertSame('timokatalogos-2026', FileNames::slug('Τιμοκατάλογος 2026.pdf', intl: false));
+        self::assertSame('file', FileNames::slug('価格表.xlsx', intl: false));
     }
 
     public function test_from_header(): void
