@@ -27,8 +27,9 @@ dashes, `file` when nothing is left; `Ceník` becomes `cenik` and `Прайс` b
 letters are always transliterated; other scripts, such as Chinese, only when PHP's `intl` extension is installed). DOCX, XLSX and PPTX are told apart from a plain ZIP by what the archive contains;
 files with macros (`.docm`, `.xlsm`, `.pptm`), templates (`.dotx`, `.xltx`, `.potx`) and other Office packages are
 refused, because Office does not open them under the plain extension.
-CSV and plain text look the same inside, so a text file whose name ends in `.csv` is stored as CSV and any other as
-text. A Word file on a site that accepts ZIP but not DOCX is refused, not stored as a ZIP.
+CSV and plain text look the same inside, so a text file whose name ends in `.csv` is stored as CSV and one with any
+other extension as text. A text file without a name (or without an extension) is CSV when its lines have the same
+number of commas, semicolons or tabs. A Word file on a site that accepts ZIP but not DOCX is refused, not stored as a ZIP.
 
 - **Upload links.** For a file on your device, the agent calls `request_upload` and gives you a link
   `{base_url}/upload?t=…`. Open it, pick the file (or drop it on the page, or paste an image) and send it; the
@@ -47,7 +48,7 @@ text. A Word file on a site that accepts ZIP but not DOCX is refused, not stored
 
   The answer is JSON: `{"status":"done","media_id":"m_…"}`, or `{"status":"rejected","reason":…,"message":…,
   "attempts_left":…}` with HTTP 422. The same rules apply as on the page. Send `X-File-Name` (the name,
-  percent-encoded): without it a file is stored as `file.<ext>`, and a CSV as text.
+  percent-encoded): without it a file is stored as `file.<ext>`, and a CSV is told from text by its content only.
 - **Import from a URL.** `import_media_from_url` downloads a file from a public `https://` address
   (plain `http://` only with `'media' => ['allow_http_import' => true]`). Addresses inside your network are refused,
   at most 3 redirects are followed, and the download stops after 15 seconds or at the size limit.
