@@ -8,6 +8,7 @@ use ChatCms\Actor;
 use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Clock;
+use ChatCms\Media\DownloadExtensions;
 use ChatCms\Store\WriteLock;
 
 /**
@@ -15,6 +16,9 @@ use ChatCms\Store\WriteLock;
  *   data/…         data/ without auth/, locks/, preview/, cache/, logs/ and exports/ (secrets, locks, derived files)
  *   media/…        public_html/media/ without dotfiles (.staging/, the shipped .htaccess), only while its files
  *                  take at most export_max_media_bytes
+ *   files/<id>/<name>  the listed downloads of data/files/ (private; dotfolders such as .staging are skipped, and
+ *                  so is any name the restorer would refuse); with media/ they count toward export_max_media_bytes
+ *                  and are left out together
  *   manifest.json  {created_at, release, media_included}
  * Symlinks are never followed; under data/ only names the site writes are taken (see dataNameAllowed(): no
  * dotfiles such as data/.htaccess, no temp files of interrupted writes, nothing executable). The three newest
@@ -27,7 +31,7 @@ final class SiteExporter
 {
     public const int LINK_TTL = 900;
     private const string KIND = 'export_links';
-    private const array EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports'];
+    private const array EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports', 'files'];
     private const string FILE = '/^export-\d{8}-\d{6}-[0-9a-f]{8}\.zip$/D';
     private const string TOKEN = '/^[0-9a-f]{64}$/D';
     private const int KEEP = 3;
@@ -39,6 +43,12 @@ final class SiteExporter
     public static function dataNameAllowed(string $name, bool $isFile): bool
     {
         return preg_match($isFile ? '/^[A-Za-z0-9_-]+(\.(json|log))?$/D' : '/^[A-Za-z0-9_-]+$/D', $name) === 1;
+    }
+
+    /** A private download as the site stores it: files/<media id>/<stored name>. The restorer refuses anything else. */
+    public static function privateFileAllowed(string $id, string $name): bool
+    {
+        return preg_match('/^m_[0-9a-f]{12}$/D', $id) === 1 && DownloadExtensions::storedNameAllowed($name);
     }
 
     private readonly \Closure $zipAvailable;
@@ -79,8 +89,9 @@ final class SiteExporter
             }
             $data = self::files($p->data, self::EXCLUDED, true);
             $media = is_dir($p->media()) ? self::files($p->media(), [], false) : [];
+            $private = is_dir($p->files()) ? self::privateFiles(self::files($p->files(), [], false)) : [];
             $mediaBytes = 0;
-            foreach ($media as $abs) {
+            foreach ($media + $private as $abs) {
                 $mediaBytes += (int) filesize($abs);
             }
             $withMedia = $mediaBytes <= $this->app->config->exportMaxMediaBytes;
@@ -98,6 +109,9 @@ final class SiteExporter
                 }
                 foreach ($withMedia ? $media : [] as $rel => $abs) {
                     self::add($zip, $abs, "media/$rel");
+                }
+                foreach ($withMedia ? $private : [] as $rel => $abs) {
+                    self::add($zip, $abs, "files/$rel");
                 }
                 $manifest = ['created_at' => $now->format('Y-m-d\TH:i:s\Z'), 'release' => $this->app->manifests->currentId(), 'media_included' => $withMedia];
                 if (!$zip->addFromString('manifest.json', json_encode($manifest, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n")) {
@@ -202,6 +216,18 @@ final class SiteExporter
         foreach (array_slice($others, 0, max(0, count($others) - (self::KEEP - 1))) as $old) {
             @unlink($this->dir() . "/$old");
         }
+    }
+
+    /**
+     * @param array<string, string> $files relative path => absolute path
+     * @return array<string, string> only <media id>/<stored name> files
+     */
+    private static function privateFiles(array $files): array
+    {
+        return array_filter($files, static function (string $rel): bool {
+            $parts = explode('/', $rel);
+            return count($parts) === 2 && self::privateFileAllowed($parts[0], $parts[1]);
+        }, ARRAY_FILTER_USE_KEY);
     }
 
     private static function add(\ZipArchive $zip, string $abs, string $entry): void

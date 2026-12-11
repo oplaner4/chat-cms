@@ -91,7 +91,7 @@ final class OpsToolsTest extends TestCase
         $this->h->zipAvailable = static fn (): bool => false;
         $r = $this->h->call('export_site');
         self::assertFalse($r['is_error'], $r['text']);
-        self::assertSame(['available' => false, 'message' => 'The zip extension is not installed; copy data/ and public_html/media/ by FTP instead.'], $r['structured']);
+        self::assertSame(['available' => false, 'message' => 'The zip extension is not installed; copy data/ (with data/files/) and public_html/media/ by FTP instead.'], $r['structured']);
         self::assertSame([], $this->exports());
 
         $d = $this->h->call('describe_site')['structured'];
