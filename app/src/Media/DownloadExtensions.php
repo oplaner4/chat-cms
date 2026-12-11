@@ -23,7 +23,7 @@ final class DownloadExtensions
         'reg', 'jar', 'apk', 'app', 'dmg', 'pkg', 'deb', 'rpm', 'appimage',
     ];
 
-    private const string RULE = '/^[a-z0-9]{1,10}$/';
+    private const string RULE = '/^[a-z0-9]{1,10}$/D';
 
     /** @param list<string> $extensions already checked by Config */
     public function __construct(private readonly array $extensions)
@@ -85,7 +85,7 @@ final class DownloadExtensions
     /** A file name the library stores a listed download under: a slug, one dot and an allowed extension. */
     public static function storedNameAllowed(string $name): bool
     {
-        if (preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-z0-9]{1,10})$/', $name, $m) !== 1) {
+        if (preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-z0-9]{1,10})$/D', $name, $m) !== 1) {
             return false;
         }
         return !self::blocked($m[1]) && !in_array($m[1], self::catalogue(), true);
@@ -93,7 +93,7 @@ final class DownloadExtensions
 
     private static function blocked(string $ext): bool
     {
-        return in_array($ext, self::SERVER_RUN, true) || preg_match('/^php\d+$/', $ext) === 1;
+        return in_array($ext, self::SERVER_RUN, true) || preg_match('/^php\d+$/D', $ext) === 1;
     }
 
     /** @return list<string> */

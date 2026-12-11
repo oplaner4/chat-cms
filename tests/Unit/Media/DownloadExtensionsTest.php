@@ -40,6 +40,7 @@ final class DownloadExtensionsTest extends TestCase
             self::assertStringContainsString('run by the web server', $e);
         }
         self::assertNotNull(DownloadExtensions::configError(['abcdefghijk']));
+        self::assertNotNull(DownloadExtensions::configError(["ifc\n"]));
     }
 
     public function test_visitor_run(): void
@@ -52,7 +53,7 @@ final class DownloadExtensionsTest extends TestCase
         foreach (['model.ifc', 'file.step', 'price-list-2026.dwg'] as $ok) {
             self::assertTrue(DownloadExtensions::storedNameAllowed($ok), $ok);
         }
-        foreach (['x.php', 'x.pdf', 'Model.ifc', '../x.ifc', 'x', '.ifc', 'x.ifc.php', 'a b.ifc'] as $bad) {
+        foreach (['x.php', 'x.pdf', 'Model.ifc', '../x.ifc', 'x', '.ifc', 'x.ifc.php', 'a b.ifc', "model.ifc\n"] as $bad) {
             self::assertFalse(DownloadExtensions::storedNameAllowed($bad), $bad);
         }
     }
