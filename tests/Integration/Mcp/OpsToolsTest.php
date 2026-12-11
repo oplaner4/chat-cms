@@ -101,17 +101,9 @@ final class OpsToolsTest extends TestCase
             self::assertNotSame('', $f['reason']);
         }
 
-        // With zip (and exif, as in this container) nothing is disabled.
+        // With zip nothing is disabled.
         $this->h->zipAvailable = static fn (): bool => true;
         self::assertSame([], $this->h->call('describe_site')['structured']['disabled_features']);
-    }
-
-    public function test_describe_site_reports_missing_exif(): void
-    {
-        $this->h->exifAvailable = static fn (): bool => false;
-        $features = $this->h->call('describe_site')['structured']['disabled_features'];
-        self::assertSame(['photo_orientation'], array_column($features, 'feature'));
-        self::assertStringContainsString('exif', $features[0]['reason']);
     }
 
     public function test_export_tool_without_signin_points_to_cli_and_ftp(): void

@@ -61,7 +61,7 @@ final class SiteToolsTest extends TestCase
         self::assertSame(['jpeg', 'png', 'webp', 'gif', 'pdf'], $m['types']);
         self::assertSame([800, 1600], $m['variant_widths']);
         self::assertSame($limits->webp(), $m['webp_variants']);
-        self::assertSame($limits->exif(), $m['orientation_checked']);
+        self::assertArrayNotHasKey('orientation_checked', $m);
         self::assertSame('Uploaded files are reachable by their direct link immediately, before the page using them is published.', $m['public_before_publish']);
     }
 

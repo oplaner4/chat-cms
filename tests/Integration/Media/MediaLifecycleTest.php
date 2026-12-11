@@ -35,7 +35,7 @@ final class MediaLifecycleTest extends TestCase
         $limits = new MediaLimits(
             new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS),
             static fn (string $n): string => '-1',
-            static fn (): array => ['webp' => true, 'exif' => true],
+            static fn (): array => ['webp' => true],
         );
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
         $this->lib = new MediaLibrary($p, new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);

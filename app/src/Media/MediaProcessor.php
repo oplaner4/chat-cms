@@ -112,8 +112,7 @@ final class MediaProcessor
      */
     private function reencode(string $bytes, string $mime, string $ext, string $sha256, string $stagingDir): ProcessedMedia
     {
-        $exif = $this->limits->exif();
-        $gd = $this->decode($bytes, $mime === 'image/jpeg' && $exif);
+        $gd = $this->decode($bytes, $mime === 'image/jpeg' ? JpegOrientation::read($bytes) : 1);
         [$w, $h] = [imagesx($gd), imagesy($gd)];
 
         // Original format when WebP is unavailable or a variant is too big for it. WebP input is rejected above
@@ -147,18 +146,16 @@ final class MediaProcessor
         unset($gd);
         ksort($variants);
 
-        // Warn when an orientation tag may exist that was not applied: JPEG without the exif
-        // extension, and WebP carrying EXIF (only JPEG orientation is read, and the GD re-encode
-        // drops the tag).
-        $unchecked = ($mime === 'image/jpeg' && !$exif) || ($mime === 'image/webp' && self::webpHasChunk($bytes, 'EXIF'));
-        $warnings = $unchecked ? ['orientation_not_checked'] : [];
+        // Warn when an orientation tag may exist that was not applied: WebP carrying EXIF (only
+        // JPEG orientation is read, and the GD re-encode drops the tag).
+        $warnings = $mime === 'image/webp' && self::webpHasChunk($bytes, 'EXIF') ? ['orientation_not_checked'] : [];
 
         clearstatcache(true, $file);
         return new ProcessedMedia($mime, $ext, "original.$ext", $w, $h, $sha256, (int) filesize($file), $variants, $warnings);
     }
 
-    /** Truecolor GD image with alpha kept, EXIF orientation applied when $orient. */
-    private function decode(string $bytes, bool $orient): \GdImage
+    /** Truecolor GD image with alpha kept and this EXIF orientation (1–8) applied. */
+    private function decode(string $bytes, int $orientation): \GdImage
     {
         $manager = new ImageManager(new Driver(), autoOrientation: false, decodeAnimation: false, strip: true);
         try {
@@ -166,7 +163,6 @@ final class MediaProcessor
         } catch (ImageException) {
             throw self::corrupt();
         }
-        $tag = $orient ? $image->exif('IFD0.Orientation') : null;
         $gd = $image->core()->native();
         unset($image);
         if (!$gd instanceof \GdImage) {
@@ -175,7 +171,7 @@ final class MediaProcessor
         imagealphablending($gd, false);
         imagesavealpha($gd, true);
         imageinterlace($gd, false);
-        return self::orient($gd, is_numeric($tag) ? (int) $tag : 1);
+        return self::orient($gd, $orientation);
     }
 
     /**

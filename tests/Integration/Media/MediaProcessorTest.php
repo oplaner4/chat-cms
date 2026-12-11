@@ -6,6 +6,7 @@ namespace ChatCms\Tests\Integration\Media;
 
 use ChatCms\Config;
 use ChatCms\Error\MediaRejected;
+use ChatCms\Media\JpegOrientation;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Tests\Support\FileFixtures;
@@ -33,13 +34,13 @@ final class MediaProcessorTest extends TestCase
     }
 
     /** @param array<string,string> $ini */
-    private function proc(array $media = [], array $ini = [], bool $webp = true, bool $exif = true): MediaProcessor
+    private function proc(array $media = [], array $ini = [], bool $webp = true): MediaProcessor
     {
         $c = new Config('https://example.com', false, 20, [], [], null, $media + Config::MEDIA_DEFAULTS);
         return new MediaProcessor(new MediaLimits(
             $c,
             static fn (string $n): string => $ini[$n] ?? '-1',
-            static fn (): array => ['webp' => $webp, 'exif' => $exif],
+            static fn (): array => ['webp' => $webp],
         ));
     }
 
@@ -106,15 +107,14 @@ final class MediaProcessorTest extends TestCase
 
     public function test_exif_orientation_is_applied_and_stripped(): void
     {
-        if (!function_exists('exif_read_data')) {
-            self::markTestSkipped('exif extension not loaded');
-        }
         $in = ImageFixtures::jpegWithOrientation(40, 20, 6);
-        self::assertSame(6, @exif_read_data('data://image/jpeg;base64,' . base64_encode($in))['Orientation'] ?? null, 'fixture carries the tag');
+        if (function_exists('exif_read_data')) {
+            self::assertSame(6, @exif_read_data('data://image/jpeg;base64,' . base64_encode($in))['Orientation'] ?? null, 'fixture carries the tag');
+        }
         $p = $this->proc()->process($in, $this->dir);
         self::assertSame([20, 40], [$p->width, $p->height]);
         self::assertSame([], $p->warnings);
-        self::assertFalse(@exif_read_data("$this->dir/original.jpg")['Orientation'] ?? false);
+        self::assertSame(1, JpegOrientation::read((string) file_get_contents("$this->dir/original.jpg")), 'the tag is dropped');
         // orientation 6 = rotate 90° clockwise: the red left half ends up on top
         $im = imagecreatefromjpeg("$this->dir/original.jpg");
         [$r, , $b] = self::rgba($im, 10, 5);
@@ -140,9 +140,6 @@ final class MediaProcessorTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('orientations')]
     public function test_every_exif_orientation_is_applied(int $orientation, string $red): void
     {
-        if (!function_exists('exif_read_data')) {
-            self::markTestSkipped('exif extension not loaded');
-        }
         $p = $this->proc()->process(ImageFixtures::jpegWithOrientation(40, 20, $orientation), $this->dir);
         $quarterTurn = $orientation >= 5;
         self::assertSame($quarterTurn ? [20, 40] : [40, 20], [$p->width, $p->height]);
@@ -153,14 +150,7 @@ final class MediaProcessorTest extends TestCase
         self::assertGreaterThan($b, $r, "red is $red");
     }
 
-    public function test_without_exif_it_warns(): void
-    {
-        $p = $this->proc(exif: false)->process(ImageFixtures::jpegWithOrientation(40, 20, 6), $this->dir);
-        self::assertSame(['orientation_not_checked'], $p->warnings);
-        self::assertSame([40, 20], [$p->width, $p->height]);
-    }
-
-    public function test_webp_with_exif_warns_even_with_exif_extension(): void
+    public function test_webp_with_exif_warns(): void
     {
         $p = $this->proc()->process(ImageFixtures::webpWithExif(1000, 500), $this->dir);
         self::assertSame(['image/webp', 1000, 500], [$p->mime, $p->width, $p->height]);
@@ -172,10 +162,10 @@ final class MediaProcessorTest extends TestCase
 
     public function test_png_and_gif_never_warn_about_orientation(): void
     {
-        self::assertSame([], $this->proc(exif: false)->process(ImageFixtures::png(20, 20), $this->dir)->warnings);
+        self::assertSame([], $this->proc()->process(ImageFixtures::png(20, 20), $this->dir)->warnings);
         $this->tearDown();
         $this->setUp();
-        self::assertSame([], $this->proc(exif: false)->process(ImageFixtures::gif(20, 20), $this->dir)->warnings);
+        self::assertSame([], $this->proc()->process(ImageFixtures::gif(20, 20), $this->dir)->warnings);
     }
 
     public function test_polyglot_jpeg_loses_payload(): void
@@ -237,9 +227,6 @@ final class MediaProcessorTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('nearLimitImages')]
     public function test_largest_allowed_image_fits_in_memory_at_256m(string $kind): void
     {
-        if ($kind === 'jpeg_rotated' && !function_exists('exif_read_data')) {
-            self::markTestSkipped('exif extension not loaded');
-        }
         $proc = proc_open(
             [PHP_BINARY, '-d', 'memory_limit=256M', '-d', 'disable_functions=ini_set', __DIR__ . '/../../Support/process_image.php', $kind, $this->dir],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],

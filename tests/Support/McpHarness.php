@@ -46,16 +46,12 @@ final class McpHarness
     /** Whether ext-zip counts as loaded for export_site and describe_site; the real check by default. */
     public \Closure $zipAvailable;
 
-    /** Whether ext-exif counts as loaded for describe_site; the real check by default. */
-    public \Closure $exifAvailable;
-
     /** @var array<string, ToolDefinition> */
     private array $tools = [];
 
     private function __construct(public App $app, public TempSite $site, private ToolRunner $runner)
     {
         $this->zipAvailable = static fn (): bool => class_exists(\ZipArchive::class);
-        $this->exifAvailable = static fn (): bool => function_exists('exif_read_data');
         $csp = FixedRoutes::csp([]);
         $this->transport = static fn (string $method, string $url, array $headers): array => match (parse_url($url, PHP_URL_PATH)) {
             '/.well-known/oauth-protected-resource' => ['status' => 200, 'headers' => [], 'body' => '{"resource":"http://localhost:8080/mcp"}'],
@@ -93,7 +89,7 @@ final class McpHarness
     public function definitions(): array
     {
         return [
-            ...(new SiteTools($this->app, $this->exporter(), fn (): bool => ($this->exifAvailable)()))->definitions(),
+            ...(new SiteTools($this->app, $this->exporter()))->definitions(),
             ...(new EntryTools($this->app))->definitions(),
             ...(new DraftTools($this->app))->definitions(),
             ...(new MediaTools($this->app))->definitions(),

@@ -24,7 +24,7 @@ final class MediaLimits
 
     /**
      * @param ?\Closure(string): string $ini ini_get by default
-     * @param ?\Closure(): array{webp:bool, exif:bool} $caps
+     * @param ?\Closure(): array{webp:bool} $caps
      * @param ?\Closure(string, string): bool $setIni ini_set by default; when $ini is replaced, nothing is changed
      */
     public function __construct(private readonly Config $config, ?\Closure $ini = null, ?\Closure $caps = null, ?\Closure $setIni = null)
@@ -35,7 +35,6 @@ final class MediaLimits
         $this->ini = $ini ?? static fn (string $name): string => (string) ini_get($name);
         $this->caps = $caps ?? static fn (): array => [
             'webp' => function_exists('imagewebp') && (imagetypes() & IMG_WEBP) !== 0,
-            'exif' => function_exists('exif_read_data'),
         ];
     }
 
@@ -86,11 +85,6 @@ final class MediaLimits
     public function webp(): bool
     {
         return ($this->caps)()['webp'];
-    }
-
-    public function exif(): bool
-    {
-        return ($this->caps)()['exif'];
     }
 
     public static function iniBytes(string $v): int

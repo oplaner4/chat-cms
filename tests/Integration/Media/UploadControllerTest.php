@@ -44,7 +44,7 @@ final class UploadControllerTest extends TestCase
         ]);
         $this->app = App::boot($this->site->paths, $config, $this->clock);
         $this->tickets = new UploadTickets(new AuthStore($this->site->paths, $this->clock), $this->clock);
-        $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true, 'exif' => true]);
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true]);
         // The system pages ship with the code.
         $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
         $this->c = new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $this->app->media, $limits, $html);
