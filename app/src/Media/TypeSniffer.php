@@ -25,6 +25,9 @@ final class TypeSniffer
     /** finfo knows OpenDocument by its first entry only, so the rest of the archive is checked here. */
     private const array ODF = ['application/vnd.oasis.opendocument.text', 'application/vnd.oasis.opendocument.spreadsheet'];
 
+    /** Lines read to tell CSV from text. */
+    private const int CSV_SAMPLE_LINES = 50;
+
     /** Apple's M4V brand is an MP4 container. */
     private const array SAME_AS = ['video/x-m4v' => 'video/mp4'];
 
@@ -40,9 +43,44 @@ final class TypeSniffer
             return ZipEntries::names($bytes) === null ? null : $mime;
         }
         if ($mime === 'text/plain' || $mime === 'text/csv') {
-            return preg_match('/\.csv$/iD', (string) $fileName) === 1 ? 'text/csv' : 'text/plain';
+            return self::textType($bytes, $fileName);
         }
         return $mime !== null && MediaTypes::extensionOf($mime) !== null ? $mime : null;
+    }
+
+    /**
+     * CSV and plain text look the same inside, so a name ending in .csv makes it CSV and a name with any other
+     * extension makes it text. Without a name (or one without an extension) the content decides: CSV when its lines
+     * have the same number of commas, semicolons or tabs outside quotes.
+     */
+    private static function textType(string $bytes, ?string $fileName): string
+    {
+        $base = (string) preg_replace('#^.*[/\\\\]#s', '', (string) $fileName);
+        if (preg_match('/\.csv$/iD', $base) === 1) {
+            return 'text/csv';
+        }
+        return !str_contains($base, '.') && self::looksLikeCsv($bytes) ? 'text/csv' : 'text/plain';
+    }
+
+    /**
+     * At least two lines, all with the same number (one or more) of one delimiter outside quotes. One delimiter a
+     * line is enough only from three lines on, so that two lines of prose with a comma each stay text.
+     */
+    private static function looksLikeCsv(string $bytes): bool
+    {
+        $lines = array_slice(preg_split('/\r\n|\n|\r/', rtrim($bytes, "\r\n")) ?: [], 0, self::CSV_SAMPLE_LINES);
+        $lines = array_map(static fn (string $l): string => (string) preg_replace('/"(?:[^"]|"")*"/', '', $l), $lines);
+        if (count($lines) < 2) {
+            return false;
+        }
+        foreach ([',', ';', "\t"] as $d) {
+            $counts = array_unique(array_map(static fn (string $l): int => substr_count($l, $d), $lines));
+            $n = count($counts) === 1 ? (int) reset($counts) : 0;
+            if ($n >= 2 || ($n === 1 && count($lines) >= 3)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** finfo's own answer: application/zip, or one of the Office types it does recognise. */

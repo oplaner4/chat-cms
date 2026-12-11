@@ -37,14 +37,27 @@ final class TypeSnifferTest extends TestCase
         self::assertNull(TypeSniffer::detect(substr(FileFixtures::ods(), 0, -30), null));
     }
 
-    public function test_text_is_csv_only_by_its_name(): void
+    public function test_text_is_csv_by_its_name(): void
     {
         self::assertSame('text/csv', TypeSniffer::detect(FileFixtures::csv(), 'Prices.CSV'));
         self::assertSame('text/plain', TypeSniffer::detect(FileFixtures::csv(), 'prices.txt'));
-        self::assertSame('text/plain', TypeSniffer::detect(FileFixtures::csv(), null));
+        self::assertSame('text/plain', TypeSniffer::detect(FileFixtures::csv(), 'C:\\data.csv\\prices.txt'));
         self::assertNull(TypeSniffer::detect('<html><body>x</body></html>', 'x.txt'));
         self::assertNull(TypeSniffer::detect('<?xml version="1.0"?><a/>', 'x.csv'));
         self::assertNull(TypeSniffer::detect('<svg xmlns="http://www.w3.org/2000/svg"/>', 'x.txt'));
+    }
+
+    public function test_text_without_a_name_is_csv_by_its_content(): void
+    {
+        self::assertSame('text/csv', TypeSniffer::detect(FileFixtures::csv(), null));
+        self::assertSame('text/csv', TypeSniffer::detect(FileFixtures::csv(), 'export'), 'a name without an extension');
+        self::assertSame('text/csv', TypeSniffer::detect("name;price;stock\r\nWidget;10;3\r\n", null), 'semicolons, two lines');
+        self::assertSame('text/csv', TypeSniffer::detect("name\tprice\nWidget\t10\nGadget\t12\n", null), 'tabs');
+        self::assertSame('text/csv', TypeSniffer::detect("name,note\nWidget,\"small, red\"\nGadget,big\n", null), 'a quoted comma');
+        self::assertSame('text/plain', TypeSniffer::detect("Hello, world.\nSee you, then.\n", null), 'two lines of prose');
+        self::assertSame('text/plain', TypeSniffer::detect("Dear all,\nthe price list is attached.\nThanks, Jan\n", null), 'uneven commas');
+        self::assertSame('text/plain', TypeSniffer::detect("a,b,c\n", null), 'one line');
+        self::assertSame('text/plain', TypeSniffer::detect(FileFixtures::txt(), null));
     }
 
     public function test_video_and_images(): void
