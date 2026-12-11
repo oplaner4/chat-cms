@@ -79,7 +79,13 @@ final class MediaLimits
     /** The file types this site accepts (media.types). */
     public function types(): MediaTypes
     {
-        return new MediaTypes($this->config->media['types']);
+        return new MediaTypes($this->config->media['types'], $this->config->media['download_extensions']);
+    }
+
+    /** The file name extensions served without a content check (media.download_extensions). */
+    public function downloads(): DownloadExtensions
+    {
+        return new DownloadExtensions($this->config->media['download_extensions']);
     }
 
     public function webp(): bool

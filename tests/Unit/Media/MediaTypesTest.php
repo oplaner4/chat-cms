@@ -61,6 +61,14 @@ final class MediaTypesTest extends TestCase
         }
     }
 
+    public function test_downloads_in_descriptions(): void
+    {
+        $t = new MediaTypes(['jpeg', 'pdf'], ['ifc', 'dwg']);
+        self::assertSame('image/jpeg,.pdf,.ifc,.dwg', $t->accept());
+        self::assertSame('application/octet-stream', $t->fileExtensions()['ifc']);
+        self::assertSame('a JPEG image, a PDF, or a file ending in .ifc or .dwg', $t->describe());
+    }
+
     public function test_accept(): void
     {
         self::assertSame('image/png,.pdf,.mp4,.m4v', (new MediaTypes(['png', 'pdf', 'mp4']))->accept());

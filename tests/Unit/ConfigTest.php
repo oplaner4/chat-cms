@@ -40,7 +40,7 @@ final class ConfigTest extends TestCase
     public function test_media_defaults_and_validation(): void
     {
         $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com']));
-        self::assertSame(['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false, 'types' => ['jpeg', 'png', 'webp', 'gif', 'pdf']], $c->media);
+        self::assertSame(['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false, 'types' => ['jpeg', 'png', 'webp', 'gif', 'pdf'], 'download_extensions' => []], $c->media);
 
         $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['max_bytes' => 5, 'allow_http_import' => true]]));
         self::assertSame(5, $c->media['max_bytes']);
@@ -50,7 +50,11 @@ final class ConfigTest extends TestCase
         $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['types' => ['pdf', 'png']]]));
         self::assertSame(['pdf', 'png'], $c->media['types']);
 
+        $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['download_extensions' => ['ifc']]]));
+        self::assertSame(['ifc'], $c->media['download_extensions']);
+
         $bad = [
+            'media.download_extensions' => ['download_extensions' => ['php']],
             'media.variant_widths' => ['variant_widths' => [50]],
             'media.variant_widths ' => ['variant_widths' => [800, 800]],
             'media.variant_widths  ' => ['variant_widths' => []],

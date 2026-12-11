@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace ChatCms;
 
 use ChatCms\Error\SchemaError;
+use ChatCms\Media\DownloadExtensions;
 use ChatCms\Media\MediaTypes;
 
 final readonly class Config
 {
-    public const array MEDIA_DEFAULTS = ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false, 'types' => ['jpeg', 'png', 'webp', 'gif', 'pdf']];
+    public const array MEDIA_DEFAULTS = ['max_bytes' => 10_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800, 1600], 'allow_http_import' => false, 'types' => ['jpeg', 'png', 'webp', 'gif', 'pdf'], 'download_extensions' => []];
 
     public const int EXPORT_MAX_MEDIA_BYTES = 200_000_000;
 
@@ -182,7 +183,7 @@ final readonly class Config
         return $raw;
     }
 
-    /** @return array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>} */
+    /** @return array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>, download_extensions:list<string>} */
     private static function media(mixed $raw): array
     {
         if (!is_array($raw)) {
@@ -223,6 +224,13 @@ final readonly class Config
         }
         if (array_key_exists('types', $raw)) {
             $out['types'] = self::mediaTypes($raw['types']);
+        }
+        if (array_key_exists('download_extensions', $raw)) {
+            $msg = DownloadExtensions::configError($raw['download_extensions']);
+            if ($msg !== null) {
+                throw new SchemaError('Config: ' . $msg);
+            }
+            $out['download_extensions'] = $raw['download_extensions'];
         }
         return $out;
     }
