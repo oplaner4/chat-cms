@@ -22,7 +22,9 @@
   const maxBytes = Number(form.dataset.maxBytes);
   const maxSize = form.dataset.maxSize;
   // The server's list (MediaTypes): `accept` names images by type and other files by extension (browsers report
-  // different types for the same CSV or ZIP); every accepted file name extension and the wording are here.
+  // different types for the same CSV or ZIP); every accepted file name extension and the wording are here. That
+  // includes the unchecked downloads the site lists itself (media.download_extensions): the page checks those by
+  // name only, for early feedback; the server enforces the lists however the file is sent.
   const imageTypes = input.accept.split(',').filter((t) => !t.startsWith('.'));
   const extensions = JSON.parse(form.dataset.extensions);
   const typesText = form.dataset.types;

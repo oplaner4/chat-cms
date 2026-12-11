@@ -251,6 +251,32 @@ final class UploadControllerTest extends TestCase
         self::assertStringContainsString('data-types="a PDF, or a CSV file"', $html);
     }
 
+    public function test_upload_page_and_raw_upload_with_a_listed_download(): void
+    {
+        $config = new Config('https://cms.example.com', false, 20, [
+            ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
+        ], [], null, ['download_extensions' => ['ifc']] + Config::MEDIA_DEFAULTS);
+        $app = App::boot($this->site->paths, $config, $this->clock);
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1');
+        $c = new UploadController($this->tickets, new ActorResolver($config, $app->users), $app->media, $limits, new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent')));
+
+        $page = $this->tickets->issue(self::ALICE, 'Model', 'download');
+        $html = (string) $c->show($this->get($page['url_token']))->getBody();
+        self::assertStringContainsString('.ifc', $html);
+        self::assertStringContainsString('&quot;ifc&quot;:&quot;application/octet-stream&quot;', $html);
+
+        $ok = $this->tickets->issue(self::ALICE, 'Model', 'download');
+        $r = $c->receive($this->raw($ok['url_token'], "ISO-10303-21;\nHEADER;\nENDSEC;\n")->withHeader('X-File-Name', 'model.ifc'));
+        self::assertSame(201, $r->getStatusCode(), (string) $r->getBody());
+        $id = self::json($r)['media_id'];
+        self::assertStringStartsWith('/_files/', $app->media->get($id)['url']);
+
+        $bad = $this->tickets->issue(self::ALICE, 'Model', 'download');
+        $r = $c->receive($this->raw($bad['url_token'], "ISO-10303-21;\nHEADER;\nENDSEC;\n"));
+        self::assertSame(422, $r->getStatusCode());
+        self::assertSame('unsupported_type', self::json($r)['reason']);
+    }
+
     public function test_removed_user_status_is_not_allowed(): void
     {
         $issued = $this->tickets->issue(self::BOB, 'alt', 'purpose');

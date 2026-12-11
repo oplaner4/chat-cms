@@ -103,6 +103,18 @@ final class MediaToolsTest extends TestCase
         self::assertSame(['pdf'], $h->call('request_upload', ['alt' => 'Price list', 'purpose' => 'download'], 'bob')['structured']['types']);
     }
 
+    public function test_request_upload_reports_download_extensions(): void
+    {
+        $h = McpHarness::create(null, ['media' => ['download_extensions' => ['ifc', 'dwg']]]);
+        $r = $h->call('request_upload', ['alt' => 'Model', 'purpose' => 'download'], 'bob')['structured'];
+        self::assertSame(['ifc', 'dwg'], $r['download_extensions']);
+        self::assertStringContainsString('Always send X-File-Name: files ending in .ifc or .dwg are accepted by their name only.', $r['upload_hint']);
+
+        $none = $this->h->call('request_upload', ['alt' => 'Price list', 'purpose' => 'download'])['structured'];
+        self::assertSame([], $none['download_extensions']);
+        self::assertStringNotContainsString('accepted by their name only', $none['upload_hint']);
+    }
+
     public function test_agent_upload_by_post_completes(): void
     {
         $h = McpHarness::create(null, ['media' => ['types' => ['png', 'pdf']]]);
