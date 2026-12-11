@@ -23,7 +23,7 @@
 | `media.download_extensions` | `[]` | File name extensions the library accepts without checking the content, such as `['ifc', 'dwg']`: lowercase letters and digits, up to 10. Not a `media.types` name, and never one a web server runs (`php`, `phtml`, `htaccess`, …). |
 | `csp_origins` | `[]` | Extra `https://host[:port]` origins the live pages may load images, styles and other resources from (added to the Content-Security-Policy); never scripts: those come only from the site itself. |
 | `trusted_proxies` | `[]` | IPs or CIDR ranges of your reverse proxies. Their `X-Forwarded-For` is used for the client IP in rate limits. |
-| `export_max_media_bytes` | `200000000` | A backup includes `public_html/media/` only while it is at most this size. |
+| `export_max_media_bytes` | `200000000` | A backup includes `public_html/media/` and the listed downloads in `data/files/` (the zip's `media/` and `files/`) only while together they are at most this size; above it, copy both folders by FTP. |
 
 ## Sign-in
 
