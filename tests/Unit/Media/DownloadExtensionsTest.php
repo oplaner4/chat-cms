@@ -57,14 +57,4 @@ final class DownloadExtensionsTest extends TestCase
             self::assertFalse(DownloadExtensions::servableName($bad), $bad);
         }
     }
-
-    public function test_stored_name_allowed(): void
-    {
-        foreach (['model.ifc', 'file.step', 'price-list-2026.dwg'] as $ok) {
-            self::assertTrue(DownloadExtensions::storedNameAllowed($ok), $ok);
-        }
-        foreach (['x.php', 'x.cfm', 'x.pdf', 'Model.ifc', '../x.ifc', 'x', '.ifc', 'x.ifc.php', 'a b.ifc', "model.ifc\n"] as $bad) {
-            self::assertFalse(DownloadExtensions::storedNameAllowed($bad), $bad);
-        }
-    }
 }

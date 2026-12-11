@@ -97,7 +97,6 @@ final class SiteRestorerTest extends TestCase
             'files bad id' => [['files/notanid/a.ifc' => 'x'], 'never holds'],
             'files nested' => [['files/m_000000000001/a/b.ifc' => 'x'], 'never holds'],
             'files loose' => [['files/a.ifc' => 'x'], 'never holds'],
-            'files catalogue extension' => [['files/m_000000000001/a.png' => 'x'], 'never holds'],
             'files folder in folder' => [['files/m_000000000001/sub/' => null], 'never holds'],
             'data files' => [['data/files/m_000000000001/a.ifc' => 'x'], 'never holds'],
             // A file that is also a folder of another entry: found before anything is written.
@@ -318,6 +317,26 @@ final class SiteRestorerTest extends TestCase
         (new SiteRestorer($p))->restore($zip2, true);
         self::assertSame('kept ifc', file_get_contents($p->files() . '/m_000000000001/a.ifc'));
         self::assertSame('new ifc', file_get_contents($p->files() . '/m_000000000003/b.ifc'));
+    }
+
+    public function test_private_file_with_a_catalogue_extension_round_trips(): void
+    {
+        $h = McpHarness::create();
+        $this->cleanup[] = $h;
+        $app = $h->app;
+        $p = $app->paths;
+        mkdir($p->files() . '/m_000000000004', 0777, true);
+        file_put_contents($p->files() . '/m_000000000004/a.pdf', 'private pdf');
+        $built = (new SiteExporter($app, new AuthStore($p, $app->clock), $app->clock))->build();
+        $zip = $this->tmp . '/backup.zip';
+        rename($p->data . '/exports/' . $built['file'], $zip);
+        unlink($p->files() . '/m_000000000004/a.pdf');
+
+        (new SiteRestorer($p))->restore($zip, true);
+        self::assertSame('private pdf', file_get_contents($p->files() . '/m_000000000004/a.pdf'));
+
+        $bad = $this->zip(['data/installed' => "x\n", 'files/m_000000000004/x.php' => '<?php']);
+        self::assertStringContainsString('never holds', self::refusal(static fn () => (new SiteRestorer($p))->restore($bad, true), 'x.php')->getMessage());
     }
 
     public function test_failed_swap_keeps_private_files(): void

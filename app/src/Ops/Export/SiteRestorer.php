@@ -14,7 +14,7 @@ use ChatCms\Store\WriteLock;
 /**
  * Restores a backup made by SiteExporter (cms restore). Every entry is checked before anything is written: only
  * manifest.json, data/…, media/… and files/<media id>/<stored name> (the listed downloads; see
- * SiteExporter::privateFileAllowed(): never x.php, never a blocked or catalogue extension, whatever the site's
+ * SiteExporter::privateFileAllowed(): never x.php or another server-run extension, whatever the site's
  * download_extensions say); no absolute path, drive letter, backslash, control character, empty, '.' or
  * '..' segment; nothing a backup never holds (data/auth/, locks/, preview/, cache/, logs/, exports/, temp files,
  * dotfiles under media/, and under data/ any name the site does not write, see SiteExporter::dataNameAllowed(): so
