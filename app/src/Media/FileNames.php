@@ -33,10 +33,27 @@ final class FileNames
         'Ŷ' => 'Y', 'ŷ' => 'y', 'Ÿ' => 'Y', 'Ź' => 'Z', 'ź' => 'z', 'Ż' => 'Z', 'ż' => 'z', 'Ž' => 'Z', 'ž' => 'z', 'ſ' => 's',
     ];
 
+    /** Lower-case Cyrillic (Russian, Ukrainian, Belarusian, Serbian, Macedonian, Bulgarian) to ASCII, for hosts without intl. */
+    private const array CYRILLIC = [
+        'а' => 'a', 'б' => 'b', 'в' => 'v', 'г' => 'g', 'д' => 'd', 'е' => 'e', 'ё' => 'e', 'ж' => 'zh', 'з' => 'z', 'и' => 'i',
+        'й' => 'j', 'к' => 'k', 'л' => 'l', 'м' => 'm', 'н' => 'n', 'о' => 'o', 'п' => 'p', 'р' => 'r', 'с' => 's', 'т' => 't',
+        'у' => 'u', 'ф' => 'f', 'х' => 'h', 'ц' => 'c', 'ч' => 'ch', 'ш' => 'sh', 'щ' => 'shch', 'ъ' => '', 'ы' => 'y', 'ь' => '',
+        'э' => 'e', 'ю' => 'ju', 'я' => 'ja', 'і' => 'i', 'ї' => 'ji', 'є' => 'je', 'ґ' => 'g', 'ў' => 'u', 'ђ' => 'dj', 'ј' => 'j',
+        'љ' => 'lj', 'њ' => 'nj', 'ћ' => 'c', 'џ' => 'dz', 'ѓ' => 'gj', 'ќ' => 'kj', 'ѕ' => 'dz',
+    ];
+
+    /** Lower-case Greek, with accents, to ASCII, for hosts without intl. */
+    private const array GREEK = [
+        'α' => 'a', 'β' => 'v', 'γ' => 'g', 'δ' => 'd', 'ε' => 'e', 'ζ' => 'z', 'η' => 'i', 'θ' => 'th', 'ι' => 'i', 'κ' => 'k',
+        'λ' => 'l', 'μ' => 'm', 'ν' => 'n', 'ξ' => 'x', 'ο' => 'o', 'π' => 'p', 'ρ' => 'r', 'σ' => 's', 'ς' => 's', 'τ' => 't',
+        'υ' => 'y', 'φ' => 'f', 'χ' => 'ch', 'ψ' => 'ps', 'ω' => 'o', 'ά' => 'a', 'έ' => 'e', 'ή' => 'i', 'ί' => 'i', 'ό' => 'o',
+        'ύ' => 'y', 'ώ' => 'o', 'ϊ' => 'i', 'ϋ' => 'y', 'ΐ' => 'i', 'ΰ' => 'y',
+    ];
+
     /**
      * "C:\x\Price List 2026.xlsx" => "price-list-2026"; "file" when nothing is left. Letters of other scripts are
-     * transliterated with intl ("Прайс" => "prajs"); without it (the extension is optional) Latin letters are
-     * still folded to ASCII and other scripts are dropped.
+     * transliterated with intl ("Прайс" => "prajs"); without it (the extension is optional) Latin, Cyrillic and
+     * Greek letters are folded to ASCII by the tables above and other scripts are dropped.
      */
     public static function slug(?string $name, bool $intl = true): string
     {
@@ -56,7 +73,7 @@ final class FileNames
                 return $out;
             }
         }
-        return strtr($s, self::LATIN);
+        return strtr(mb_strtolower($s, 'UTF-8'), self::LATIN + self::CYRILLIC + self::GREEK);
     }
 
     /** The X-File-Name header: the name, percent-encoded. Null when it is missing, too long or not UTF-8. */
