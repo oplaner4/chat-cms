@@ -32,6 +32,9 @@
   original `Host` on.
 - **Media types:** SVG, AVIF, HEIC, video and audio shown in the page, and PDFs shown in the page are not supported;
   see [Images and files](media.md#not-supported).
+- **Unchecked downloads** (`media.download_extensions`) are accepted by the end of their name only; the content is not
+  checked. They use the same size limit as other files and are only served as downloads from `/_files/`; see
+  [Formats you list yourself](media.md#formats-you-list-yourself).
 - **Your own files in the web root are not served.** Only the live release, `public_html/media/` and certificate
   challenge files in `public_html/.well-known/acme-challenge/` and `.well-known/pki-validation/` are. Other files
   uploaded there (for example a search-console verification file) answer 404.

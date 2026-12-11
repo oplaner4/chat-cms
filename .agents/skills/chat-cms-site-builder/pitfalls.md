@@ -35,7 +35,7 @@ only for behaviour HTML can't give, and then as progressive enhancement
 Images come through the chat's media library: JPEG, PNG, WebP, GIF; SVG is refused. Files for download (PDF by
 default; ZIP, Office, OpenDocument, CSV, text and MP4 when `media.types` in `app/config.php` lists them) come the same
 way and are always served as downloads ([Images and files](../../../docs/media.md)). Each image has alt text stored with it; templates
-print `media(id).alt`. Use `variants` for `srcset` as the gallery template does.
+print `media(id).alt`. Formats chat-cms cannot check (IFC, DWG) go in `media.download_extensions`: unchecked, name only, downloads from `/_files/`. Use `variants` for `srcset` as the gallery template does.
 
 - **The logo** is an optional `media` field in `settings` plus the header markup
   ([Add a logo](../../../docs/recipes.md#add-a-logo)). The creator uploads it through the chat after the release:
