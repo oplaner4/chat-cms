@@ -134,7 +134,7 @@ final class SiteRestorer
     }
 
     /**
-     * Refuses an entry outside manifest.json, data/ and media/, or one a backup never holds.
+     * Refuses an entry outside manifest.json, data/, media/ and files/, or one a backup never holds.
      *
      * @param non-empty-list<string> $segments
      * @return bool whether the entry is the manifest
@@ -146,7 +146,7 @@ final class SiteRestorer
             return true;
         }
         if (!in_array($segments[0], ['data', 'media', 'files'], true)) {
-            throw new \RuntimeException("The backup has an entry outside data/ and media/: $shown");
+            throw new \RuntimeException("The backup has an entry outside data/, media/ and files/: $shown");
         }
         if (self::neverHeld($segments, $path, $isDir)) {
             throw new \RuntimeException("The backup has an entry a backup never holds: $shown");
@@ -294,7 +294,7 @@ final class SiteRestorer
             if (!$undone) {
                 throw new \RuntimeException($e->getMessage() . ' The site\'s previous data could not all be put back: what is missing from data/ is in data/' . basename($old) . '/.', 0, $e);
             }
-            throw new \RuntimeException($e->getMessage() . ' Nothing was changed in data/.', 0, $e);
+            throw new \RuntimeException($e->getMessage() . ' Nothing was changed in data/ (files/ of the backup may already have been added to data/files/).', 0, $e);
         }
     }
 
