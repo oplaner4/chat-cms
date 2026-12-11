@@ -25,7 +25,7 @@ use ChatCms\Store\ManifestStore;
 use ChatCms\Store\WriteLock;
 
 /**
- * The media library: files live in public_html/media/<id>/, their entries (built-in type `media`)
+ * The media library: files live in public_html/media/<id>/ (listed downloads in data/files/<id>/), their entries (built-in type `media`)
  * in the shared draft. URLs returned here are site-relative (/media/...).
  */
 final class MediaLibrary
@@ -54,8 +54,9 @@ final class MediaLibrary
     {
         $alt = trim($alt);
         $caption = $caption === null || trim($caption) === '' ? null : trim($caption);
-        $staging = $this->p->mediaStaging() . '/' . bin2hex(random_bytes(8));
-        if (!@mkdir($staging, 0775, true) && !is_dir($staging)) {
+        $private = $this->proc->isListedDownload($fileName);
+        $staging = ($private ? $this->p->filesStaging() : $this->p->mediaStaging()) . '/' . bin2hex(random_bytes(8));
+        if (!@mkdir($staging, $private ? 0770 : 0775, true) && !is_dir($staging)) {
             throw new \RuntimeException('Cannot create a media staging folder');
         }
         try {
@@ -74,7 +75,7 @@ final class MediaLibrary
                     return new AddResult($dup->id, true, $pm->warnings);
                 }
                 $id = $this->newId();
-                $target = $this->p->media() . "/$id";
+                $target = ($pm->private ? $this->p->files() : $this->p->media()) . "/$id";
                 if (!@rename($staging, $target)) {
                     throw new \RuntimeException('Cannot move the staged media into place');
                 }
@@ -198,8 +199,8 @@ final class MediaLibrary
         }
         Ids::mediaId($id);
         return $this->lock->run(function () use ($a, $id, $confirm): array {
-            $folder = $this->p->media() . "/$id";
-            $known = $this->draft->mediaExists($id) || (is_dir($folder) && !is_link($folder));
+            $folder = $this->folderOf($id);
+            $known = $this->draft->mediaExists($id) || $folder !== null;
             if (!$known) {
                 throw new NotFound("media/$id");
             }
@@ -216,7 +217,7 @@ final class MediaLibrary
                 throw new MediaInUse($id, $impact['used_in_draft']);
             }
             $this->draft->removeMedia($a, $id, 'media.purge_entry', true);
-            if (is_dir($folder) && !is_link($folder)) {
+            if ($folder !== null) {
                 Fs::removeTree($folder);
                 if (file_exists($folder)) {
                     throw new \RuntimeException("Cannot remove the media folder of $id");
@@ -235,49 +236,51 @@ final class MediaLibrary
     public function sweepAbandoned(): array
     {
         return $this->lock->run(function (): array {
-            $root = $this->p->media();
             $cutoff = $this->clock->now()->modify('-7 days');
             $referenced = $this->refs->everReferenced();
             $swept = [];
-            foreach (is_dir($root) ? (scandir($root) ?: []) : [] as $name) {
-                if (!self::isMediaId($name) || isset($referenced[$name])) {
-                    continue;
-                }
-                $folder = "$root/$name";
-                if (is_link($folder) || !is_dir($folder)) {
-                    continue;
-                }
-                $versions = $this->e->versions(self::TYPE, $name);
-                if ($versions === []) {
-                    // Orphan folder without any entry: judged by the file system's own time, not the injected clock.
-                    if ((int) filemtime($folder) >= time() - 7 * 86400) {
+            foreach ([$this->p->media(), $this->p->files()] as $root) {
+                foreach (is_dir($root) ? (scandir($root) ?: []) : [] as $name) {
+                    if (!self::isMediaId($name) || isset($referenced[$name])) {
                         continue;
                     }
-                } else {
-                    // The latest version: media brought back by a re-upload gets a fresh 7 days.
-                    try {
-                        $latest = $this->e->get(self::TYPE, $name, $versions[count($versions) - 1]);
-                        $created = $latest === null ? null : new \DateTimeImmutable($latest->meta->at);
-                    } catch (\Throwable) {
-                        $created = null;   // unreadable or malformed: keep it and carry on
-                    }
-                    if ($created === null || $created >= $cutoff) {
+                    $folder = "$root/$name";
+                    if (is_link($folder) || !is_dir($folder)) {
                         continue;
                     }
+                    $versions = $this->e->versions(self::TYPE, $name);
+                    if ($versions === []) {
+                        // Orphan folder without any entry: judged by the file system's own time, not the injected clock.
+                        if ((int) filemtime($folder) >= time() - 7 * 86400) {
+                            continue;
+                        }
+                    } else {
+                        // The latest version: media brought back by a re-upload gets a fresh 7 days.
+                        try {
+                            $latest = $this->e->get(self::TYPE, $name, $versions[count($versions) - 1]);
+                            $created = $latest === null ? null : new \DateTimeImmutable($latest->meta->at);
+                        } catch (\Throwable) {
+                            $created = null;   // unreadable or malformed: keep it and carry on
+                        }
+                        if ($created === null || $created >= $cutoff) {
+                            continue;
+                        }
+                    }
+                    $this->draft->removeMedia(null, $name, 'media.sweep', true);
+                    Fs::removeTree($folder);
+                    $swept[] = $name;
                 }
-                $this->draft->removeMedia(null, $name, 'media.sweep', true);
-                Fs::removeTree($folder);
-                $swept[] = $name;
             }
-            $staging = $this->p->mediaStaging();
             $old = time() - 3600;
-            foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
-                if ($name === '.' || $name === '..') {
-                    continue;
-                }
-                $path = "$staging/$name";
-                if (!is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
-                    Fs::removeTree($path);
+            foreach ([$this->p->mediaStaging(), $this->p->filesStaging()] as $staging) {
+                foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
+                    if ($name === '.' || $name === '..') {
+                        continue;
+                    }
+                    $path = "$staging/$name";
+                    if (!is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
+                        Fs::removeTree($path);
+                    }
                 }
             }
             return $swept;
@@ -293,7 +296,7 @@ final class MediaLibrary
         $dir = $this->p->entries() . '/' . self::TYPE;
         $found = null;
         foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $id) {
-            if (!self::isMediaId($id) || !is_dir($this->p->media() . "/$id")) {
+            if (!self::isMediaId($id) || $this->folderOf($id) === null) {
                 continue;
             }
             $versions = $this->e->versions(self::TYPE, $id);
@@ -314,11 +317,31 @@ final class MediaLibrary
     {
         for ($i = 0; $i < 100; $i++) {
             $id = 'm_' . bin2hex(random_bytes(6));
-            if (!file_exists($this->p->media() . "/$id") && !file_exists($this->p->entries() . '/' . self::TYPE . "/$id")) {
+            if (!$this->idTaken($id)) {
                 return $id;
             }
         }
         throw new \RuntimeException('Cannot allocate a media id');
+    }
+
+    /** An id is taken by a folder in either location or by an entry, so a purged id is never reused. */
+    private function idTaken(string $id): bool
+    {
+        return file_exists($this->p->media() . "/$id")
+            || file_exists($this->p->files() . "/$id")
+            || file_exists($this->p->entries() . '/' . self::TYPE . "/$id");
+    }
+
+    /** The existing folder of a media id, in public_html/media or data/files. */
+    private function folderOf(string $id): ?string
+    {
+        foreach ([$this->p->media(), $this->p->files()] as $root) {
+            $folder = "$root/$id";
+            if (is_dir($folder) && !is_link($folder)) {
+                return $folder;
+            }
+        }
+        return null;
     }
 
     /** @return array<string,mixed> */
@@ -330,6 +353,9 @@ final class MediaLibrary
         }
         ksort($variants);
         $data = ['file' => "$id/{$pm->file}", 'variants' => $variants, 'mime' => $pm->mime];
+        if ($pm->private) {
+            $data['store'] = 'private';
+        }
         if ($pm->width !== null && $pm->height !== null) {
             $data['width'] = $pm->width;
             $data['height'] = $pm->height;
@@ -347,7 +373,7 @@ final class MediaLibrary
         $d = $e->data;
         return [
             'id' => $e->id,
-            'url' => '/media/' . (string) ($d['file'] ?? ''),
+            'url' => MediaUrl::of($d),
             'mime' => (string) ($d['mime'] ?? ''),
             'width' => isset($d['width']) ? (int) $d['width'] : null,
             'height' => isset($d['height']) ? (int) $d['height'] : null,

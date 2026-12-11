@@ -8,6 +8,7 @@ use ChatCms\Error\ContentInvalid;
 use ChatCms\Error\InvalidId;
 use ChatCms\Error\UnknownType;
 use ChatCms\Ids;
+use ChatCms\Media\MediaUrl;
 use ChatCms\Schema\ContentValidator;
 use ChatCms\Schema\FieldError;
 use ChatCms\Schema\Kind;
@@ -186,7 +187,7 @@ final class ContentSnapshot
             $variants[$w] = '/media/' . $file;
         }
         return [
-            'url' => '/media/' . $d['file'],
+            'url' => MediaUrl::of($d),
             'alt' => (string) $d['alt'],
             'width' => isset($d['width']) ? (int) $d['width'] : null,
             'height' => isset($d['height']) ? (int) $d['height'] : null,

@@ -185,6 +185,7 @@ final class SchemaRegistry
             'alt' => ['type' => 'string'],
             'caption' => ['type' => 'string'],
             'hidden' => ['type' => 'boolean'],
+            'store' => ['type' => 'string', 'enum' => ['private']],
         ], "type 'media'", []);
         // variants carries free-form data
         $f['properties']['variants'] = ['type' => 'object'];

@@ -218,4 +218,14 @@ final class CleanupTest extends TestCase
         self::assertSame(1, $result['staging']);
         self::assertDirectoryDoesNotExist($stale);
     }
+
+    public function test_stale_private_staging_is_counted_and_cleared(): void
+    {
+        $stale = $this->site->paths->filesStaging() . '/x';
+        mkdir($stale, 0770, true);
+        touch($stale, time() - 7200);
+        $result = $this->cleanup()->run();
+        self::assertSame(1, $result['staging']);
+        self::assertDirectoryDoesNotExist($stale);
+    }
 }

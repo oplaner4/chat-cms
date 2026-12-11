@@ -53,6 +53,8 @@ final readonly class Paths
     public function rendered(string $releaseId): string { return $this->public . '/releases/' . $releaseId; }
     public function media(): string { return $this->public . '/media'; }
     public function mediaStaging(): string { return $this->public . '/media/.staging'; }
+    public function files(): string { return $this->data . '/files'; }
+    public function filesStaging(): string { return $this->data . '/files/.staging'; }
     public function templates(): string { return $this->app . '/templates'; }
     public function styles(): string { return $this->app . '/styles'; }
     public function islands(): string { return $this->app . '/islands'; }
