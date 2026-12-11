@@ -18,7 +18,7 @@ final readonly class Config
      * @param list<array{provider:string,id:string|int,name:string,role:string}> $users
      * @param array<string, array{provider:string, id:string|int, client:string}> $devTokens token => identity
      * @param array{provider:string, client_id?:string, client_secret?:string, discovery_url?:string, require_verified_email?:bool, trusted_email_domains:list<string>}|array{provider:'dev', trusted_email_domains:list<string>}|null $signin
-     * @param array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>} $media
+     * @param array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>, download_extensions:list<string>} $media
      * @param list<string> $cspOrigins extra https origins for the live site's Content-Security-Policy
      * @param list<string> $trustedProxies IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-*
      */
