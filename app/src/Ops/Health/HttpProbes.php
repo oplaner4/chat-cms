@@ -111,7 +111,8 @@ final class HttpProbes
             $paths[$stored] = 'data/';
         }
         foreach ($paths as $path => $dir) {
-            $r = $this->fetch('GET', $path);
+            // HEAD for the stored download: a served answer must not cost the whole file.
+            $r = $this->fetch($path === $stored ? 'HEAD' : 'GET', $path);
             if ($r !== null && $r['status'] >= 200 && $r['status'] < 300) {
                 $open[$dir] = true;
             } elseif ($r === null || !in_array($r['status'], [403, 404], true)) {

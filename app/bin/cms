@@ -119,7 +119,7 @@ try {
             }
             $built = $exporter->build();
             echo 'Backup: ' . $exporter->dir() . '/' . $built['file'] . " ({$built['bytes']} bytes, "
-                . ($built['media_included'] ? 'media included' : "media left out: {$built['media_bytes']} bytes is above export_max_media_bytes; copy public_html/media/ by FTP") . ")\n";
+                . ($built['media_included'] ? 'media included' : "media left out: {$built['media_bytes']} bytes is above export_max_media_bytes; copy public_html/media/ and data/files/ by FTP") . ")\n";
             break;
         case 'restore':
             $kept = $app->restorer()->restore($argv[2], ($argv[3] ?? null) === '--replace');

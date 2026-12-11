@@ -113,7 +113,7 @@ final class Renderer
             $path = substr($path, strlen($prefix));
             $path = $path === '' ? '/' : $path;
             if (Links::isMedia($path)) {
-                return false;   // media is served from /media/ only, never under the preview prefix
+                return false;   // media (/media/ and /_files/) is served from the site root only, never under the preview prefix
             }
         }
         if (in_array($path, self::FIXED_PATHS, true) || isset($media[$path])) {
