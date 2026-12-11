@@ -121,14 +121,15 @@ final class SiteExporterTest extends TestCase
         self::put($p->files() . '/m_000000000002/x.php', '<?php');
         self::put($p->files() . '/m_000000000002/.hidden.ifc', 'x');
         self::put($p->files() . '/stray.ifc', 'x');
+        self::put($p->files() . '/m_000000000003/a.pdf', 'pdf');
 
         $built = $this->exporter()->build();
         $names = $this->entries("$p->data/exports/" . $built['file']);
         self::assertContains('files/m_000000000002/model.ifc', $names);
         self::assertSame([], array_values(preg_grep('#^data/files#', $names)));
-        self::assertSame(['files/m_000000000002/model.ifc'], array_values(preg_grep('#^files/#', $names)));
+        self::assertSame(['files/m_000000000002/model.ifc', 'files/m_000000000003/a.pdf'], array_values(preg_grep('#^files/#', $names)));
         self::assertTrue($built['media_included']);
-        self::assertSame(50, $built['media_bytes']);
+        self::assertSame(53, $built['media_bytes']);
 
         $c = $this->h->app->config;
         $small = App::boot($p, new Config($c->baseUrl, false, 20, $c->users, exportMaxMediaBytes: 10), new FixedClock('2026-12-03T10:00:00Z'));

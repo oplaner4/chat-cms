@@ -34,7 +34,7 @@ final class DownloadExtensionsTest extends TestCase
         self::assertStringContainsString('lowercase', (string) DownloadExtensions::configError(['.ifc']));
         self::assertStringContainsString('media.types', (string) DownloadExtensions::configError(['pdf']));
         self::assertStringContainsString('media.types', (string) DownloadExtensions::configError(['jpeg']));
-        foreach (['php', 'php7', 'htaccess'] as $blocked) {
+        foreach (['php', 'php7', 'htaccess', 'cfm', 'cfc', 'jspx', 'lua', 'asa', 'cer', 'ashx', 'asmx'] as $blocked) {
             $e = (string) DownloadExtensions::configError([$blocked]);
             self::assertStringContainsString("'$blocked'", $e);
             self::assertStringContainsString('run by the web server', $e);
@@ -48,12 +48,22 @@ final class DownloadExtensionsTest extends TestCase
         self::assertSame(['exe', 'dmg'], (new DownloadExtensions(['ifc', 'exe', 'dmg']))->visitorRun());
     }
 
+    public function test_servable_name_accepts_catalogue_extensions_but_not_server_run_ones(): void
+    {
+        foreach (['model.ifc', 'a.pdf', 'b.png'] as $ok) {
+            self::assertTrue(DownloadExtensions::servableName($ok), $ok);
+        }
+        foreach (['x.php', 'x.cfm', 'Model.ifc', '../x.ifc', 'x.ifc.php', "model.ifc\n"] as $bad) {
+            self::assertFalse(DownloadExtensions::servableName($bad), $bad);
+        }
+    }
+
     public function test_stored_name_allowed(): void
     {
         foreach (['model.ifc', 'file.step', 'price-list-2026.dwg'] as $ok) {
             self::assertTrue(DownloadExtensions::storedNameAllowed($ok), $ok);
         }
-        foreach (['x.php', 'x.pdf', 'Model.ifc', '../x.ifc', 'x', '.ifc', 'x.ifc.php', 'a b.ifc', "model.ifc\n"] as $bad) {
+        foreach (['x.php', 'x.cfm', 'x.pdf', 'Model.ifc', '../x.ifc', 'x', '.ifc', 'x.ifc.php', 'a b.ifc', "model.ifc\n"] as $bad) {
             self::assertFalse(DownloadExtensions::storedNameAllowed($bad), $bad);
         }
     }
