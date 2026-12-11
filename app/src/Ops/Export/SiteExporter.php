@@ -91,49 +91,59 @@ final class SiteExporter
             $data = self::files($p->data, self::EXCLUDED, true);
             $media = is_dir($p->media()) ? self::files($p->media(), [], false) : [];
             $private = is_dir($p->files()) ? self::privateFiles(self::files($p->files(), [], false)) : [];
-            $mediaBytes = 0;
-            foreach ([$media, $private] as $files) {
-                foreach ($files as $abs) {
-                    $mediaBytes += (int) filesize($abs);
-                }
-            }
+            $mediaBytes = self::bytes($media) + self::bytes($private);
             $withMedia = $mediaBytes <= $this->app->config->exportMaxMediaBytes;
 
             $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
             $name = 'export-' . $now->format('Ymd-His') . '-' . bin2hex(random_bytes(4)) . '.zip';
-            $tmp = "$dir/$name.tmp." . bin2hex(random_bytes(6));
-            $zip = new \ZipArchive();
-            if ($zip->open($tmp, \ZipArchive::CREATE | \ZipArchive::EXCL) !== true) {
-                throw new \RuntimeException('Cannot create the export file');
-            }
-            try {
-                foreach ($data as $rel => $abs) {
-                    self::add($zip, $abs, "data/$rel");
-                }
-                foreach ($withMedia ? $media : [] as $rel => $abs) {
-                    self::add($zip, $abs, "media/$rel");
-                }
-                foreach ($withMedia ? $private : [] as $rel => $abs) {
-                    self::add($zip, $abs, "files/$rel");
-                }
-                $manifest = ['created_at' => $now->format('Y-m-d\TH:i:s\Z'), 'release' => $this->app->manifests->currentId(), 'media_included' => $withMedia];
-                if (!$zip->addFromString('manifest.json', json_encode($manifest, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n")) {
-                    throw new \RuntimeException('Cannot write the export file');
-                }
-                // The files are read here, still under the write lock.
-                if (!$zip->close()) {
-                    throw new \RuntimeException('Cannot write the export file');
-                }
-                if (!@rename($tmp, "$dir/$name")) {
-                    throw new \RuntimeException('Cannot write the export file');
-                }
-            } catch (\Throwable $e) {
-                @unlink($tmp);
-                throw $e;
-            }
+            $folders = ['data' => $data] + ($withMedia ? ['media' => $media, 'files' => $private] : []);
+            $manifest = ['created_at' => $now->format('Y-m-d\TH:i:s\Z'), 'release' => $this->app->manifests->currentId(), 'media_included' => $withMedia];
+            self::writeZip("$dir/$name", $folders, $manifest);
             $this->pruneExports($name);
             return ['file' => $name, 'bytes' => (int) filesize("$dir/$name"), 'media_included' => $withMedia, 'media_bytes' => $mediaBytes];
         });
+    }
+
+    /** @param array<string, string> $files relative path => absolute path */
+    private static function bytes(array $files): int
+    {
+        $sum = 0;
+        foreach ($files as $abs) {
+            $sum += (int) filesize($abs);
+        }
+        return $sum;
+    }
+
+    /**
+     * Writes the zip next to $target and renames it into place, so a failed export leaves no partial file.
+     *
+     * @param array<string, array<string, string>> $folders zip folder => (relative path => absolute path)
+     * @param array<string, mixed> $manifest
+     */
+    private static function writeZip(string $target, array $folders, array $manifest): void
+    {
+        $tmp = "$target.tmp." . bin2hex(random_bytes(6));
+        $zip = new \ZipArchive();
+        if ($zip->open($tmp, \ZipArchive::CREATE | \ZipArchive::EXCL) !== true) {
+            throw new \RuntimeException('Cannot create the export file');
+        }
+        try {
+            foreach ($folders as $folder => $files) {
+                foreach ($files as $rel => $abs) {
+                    self::add($zip, $abs, "$folder/$rel");
+                }
+            }
+            if (!$zip->addFromString('manifest.json', json_encode($manifest, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n")) {
+                throw new \RuntimeException('Cannot write the export file');
+            }
+            // The files are read here, still under the caller's write lock.
+            if (!$zip->close() || !@rename($tmp, $target)) {
+                throw new \RuntimeException('Cannot write the export file');
+            }
+        } catch (\Throwable $e) {
+            @unlink($tmp);
+            throw $e;
+        }
     }
 
     /**

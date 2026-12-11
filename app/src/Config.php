@@ -200,21 +200,7 @@ final readonly class Config
             $out[$k] = $raw[$k];
         }
         if (array_key_exists('variant_widths', $raw)) {
-            $w = $raw['variant_widths'];
-            $valid = is_array($w) && array_is_list($w) && count($w) >= 1 && count($w) <= 4
-                && count(array_unique($w)) === count($w);
-            if ($valid) {
-                foreach ($w as $n) {
-                    if (!is_int($n) || $n < 100 || $n > 4000) {
-                        $valid = false;
-                        break;
-                    }
-                }
-            }
-            if (!$valid) {
-                throw new SchemaError('Config: media.variant_widths must be 1 to 4 distinct integers between 100 and 4000');
-            }
-            $out['variant_widths'] = $w;
+            $out['variant_widths'] = self::variantWidths($raw['variant_widths']);
         }
         if (array_key_exists('allow_http_import', $raw)) {
             if (!is_bool($raw['allow_http_import'])) {
@@ -226,13 +212,33 @@ final readonly class Config
             $out['types'] = self::mediaTypes($raw['types']);
         }
         if (array_key_exists('download_extensions', $raw)) {
-            $msg = DownloadExtensions::configError($raw['download_extensions']);
-            if ($msg !== null) {
-                throw new SchemaError('Config: ' . $msg);
-            }
-            $out['download_extensions'] = $raw['download_extensions'];
+            $out['download_extensions'] = self::downloadExtensions($raw['download_extensions']);
         }
         return $out;
+    }
+
+    /** @return list<int> */
+    private static function variantWidths(mixed $w): array
+    {
+        $valid = is_array($w) && array_is_list($w) && count($w) >= 1 && count($w) <= 4
+            && count(array_unique($w)) === count($w);
+        foreach ($valid ? $w : [] as $n) {
+            $valid = $valid && is_int($n) && $n >= 100 && $n <= 4000;
+        }
+        if (!$valid) {
+            throw new SchemaError('Config: media.variant_widths must be 1 to 4 distinct integers between 100 and 4000');
+        }
+        return $w;
+    }
+
+    /** @return list<string> */
+    private static function downloadExtensions(mixed $list): array
+    {
+        $msg = DownloadExtensions::configError($list);
+        if ($msg !== null) {
+            throw new SchemaError('Config: ' . $msg);
+        }
+        return $list;
     }
 
     /** @return list<string> */
