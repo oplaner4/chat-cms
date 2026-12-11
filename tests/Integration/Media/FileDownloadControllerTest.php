@@ -101,6 +101,8 @@ final class FileDownloadControllerTest extends TestCase
             'iso' => ['2999-01-01T00:00:00Z'],
             'no zone' => ['Mon, 01 Jan 2999 00:00:00'],
             'garbage' => ['not a date'],
+            // 1 Jan 2100 is a Friday: PHP would move a wrong day name to the next Monday and still parse it.
+            'wrong day name' => ['Mon, 01 Jan 2100 00:00:00 GMT'],
         ];
     }
 
