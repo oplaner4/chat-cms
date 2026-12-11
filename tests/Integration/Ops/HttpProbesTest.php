@@ -219,4 +219,41 @@ final class HttpProbesTest extends TestCase
         $without = $c->auth(new ServerRequest('GET', 'http://x/_health/auth'));
         self::assertSame(['authorization_seen' => false], json_decode((string) $without->getBody(), true));
     }
+
+    /**
+     * The real curl helper on a real server: a HEAD answer carries Content-Length but no body, which curl must not
+     * wait for (it would fail with "bytes missing", or stall until the timeout on a keep-alive connection).
+     */
+    public function test_curl_head_does_not_wait_for_a_body(): void
+    {
+        $dir = sys_get_temp_dir() . '/chatcms-head-' . bin2hex(random_bytes(6));
+        mkdir($dir);
+        file_put_contents("$dir/router.php", "<?php header('Content-Type: application/octet-stream'); header('Content-Length: 1000'); echo str_repeat('x', 1000);");
+        $port = 20000 + random_int(0, 20000);
+        $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", "$dir/router.php"], [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $dir);
+        self::assertIsResource($proc);
+        try {
+            $deadline = microtime(true) + 5;
+            while (($c = @fsockopen('127.0.0.1', $port, $errno, $error, 0.2)) === false && microtime(true) < $deadline) {
+                usleep(50_000);
+            }
+            self::assertNotFalse($c, 'PHP server did not start');
+            fclose($c);
+
+            $curl = new \ReflectionMethod(HttpProbes::class, 'curl');
+            $start = microtime(true);
+            $r = $curl->invoke(null, 'HEAD', "http://127.0.0.1:$port/data/files/m_000000000001/model.ifc", []);
+            self::assertSame(200, $r['status']);
+            self::assertSame('', $r['body']);
+            self::assertLessThan(3, microtime(true) - $start);
+
+            $get = $curl->invoke(null, 'GET', "http://127.0.0.1:$port/x", []);
+            self::assertSame(1000, strlen($get['body']));
+        } finally {
+            proc_terminate($proc);
+            proc_close($proc);
+            @unlink("$dir/router.php");
+            @rmdir($dir);
+        }
+    }
 }

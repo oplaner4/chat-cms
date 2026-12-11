@@ -224,6 +224,8 @@ final class HttpProbes
         }
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method,
+            // A HEAD answer announces a body it never sends: without NOBODY curl waits for it.
+            CURLOPT_NOBODY => $method === 'HEAD',
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 5,
             CURLOPT_CONNECTTIMEOUT => 5,
@@ -242,11 +244,9 @@ final class HttpProbes
         $body = curl_exec($ch);
         if ($body === false) {
             $e = curl_error($ch);
-            curl_close($ch);
             throw new \RuntimeException($e);
         }
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        curl_close($ch);
         return ['status' => $status, 'headers' => $out, 'body' => (string) $body];
     }
 }
