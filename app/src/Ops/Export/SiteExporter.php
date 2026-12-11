@@ -45,7 +45,13 @@ final class SiteExporter
         return preg_match($isFile ? '/^[A-Za-z0-9_-]+(\.(json|log))?$/D' : '/^[A-Za-z0-9_-]+$/D', $name) === 1;
     }
 
-    /** A private download as the site stores it: files/<media id>/<stored name>. The restorer refuses anything else. */
+    /** A private download as the site stores it: files/<media id>/<stored name>, as the download route serves it. */
+    public static function privateFileExportable(string $id, string $name): bool
+    {
+        return preg_match('/^m_[0-9a-f]{12}$/D', $id) === 1 && DownloadExtensions::servableName($name);
+    }
+
+    /** What a restore accepts: exportable, and not a catalogue extension (those are checked media, never private). */
     public static function privateFileAllowed(string $id, string $name): bool
     {
         return preg_match('/^m_[0-9a-f]{12}$/D', $id) === 1 && DownloadExtensions::storedNameAllowed($name);
@@ -226,7 +232,7 @@ final class SiteExporter
     {
         return array_filter($files, static function (string $rel): bool {
             $parts = explode('/', $rel);
-            return count($parts) === 2 && self::privateFileAllowed($parts[0], $parts[1]);
+            return count($parts) === 2 && self::privateFileExportable($parts[0], $parts[1]);
         }, ARRAY_FILTER_USE_KEY);
     }
 

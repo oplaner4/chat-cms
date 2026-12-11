@@ -143,6 +143,16 @@ final class FileDownloadControllerTest extends TestCase
         self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'));
     }
 
+    public function test_private_file_with_a_catalogue_extension_is_still_served(): void
+    {
+        $dir = $this->site->paths->files() . '/m_0000000000bc';
+        mkdir($dir, 0775, true);
+        file_put_contents($dir . '/a.pdf', '%PDF');
+        $r = $this->get('/_files/m_0000000000bc/a.pdf');
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame('%PDF', (string) $r->getBody());
+    }
+
     public function test_public_media_is_not_served_here(): void
     {
         $dir = $this->site->paths->media() . '/m_0000000000bb';

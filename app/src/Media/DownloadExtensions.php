@@ -14,7 +14,7 @@ final class DownloadExtensions
     /** Run by the web server or read as its configuration: never allowed, whatever the owner lists. */
     private const array SERVER_RUN = [
         'php', 'phtml', 'phar', 'pht', 'phps', 'cgi', 'fcgi', 'pl', 'py', 'rb', 'sh', 'asp', 'aspx', 'jsp',
-        'shtml', 'shtm', 'htaccess', 'htpasswd', 'ini',
+        'shtml', 'shtm', 'htaccess', 'htpasswd', 'ini', 'cfm', 'cfc', 'jspx', 'lua', 'asa', 'cer', 'ashx', 'asmx',
     ];
 
     /** Run by the visitor who opens them: allowed, but site_health warns. */
@@ -82,13 +82,20 @@ final class DownloadExtensions
         return null;
     }
 
-    /** A file name the library stores a listed download under: a slug, one dot and an allowed extension. */
+    /**
+     * A file name the library stores a listed download under: a slug, one dot and an extension the server never runs.
+     * Catalogue extensions pass: a private file stays served and backed up if a later release adds its type to the
+     * catalogue. Config and restore are stricter, see storedNameAllowed().
+     */
+    public static function servableName(string $name): bool
+    {
+        return preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-z0-9]{1,10})$/D', $name, $m) === 1 && !self::blocked($m[1]);
+    }
+
+    /** A servable name that a site could list today: its extension is not one the catalogue checks. Restore uses this. */
     public static function storedNameAllowed(string $name): bool
     {
-        if (preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-z0-9]{1,10})$/D', $name, $m) !== 1) {
-            return false;
-        }
-        return !self::blocked($m[1]) && !in_array($m[1], self::catalogue(), true);
+        return self::servableName($name) && !in_array(substr($name, (int) strrpos($name, '.') + 1), self::catalogue(), true);
     }
 
     private static function blocked(string $ext): bool

@@ -110,7 +110,7 @@ final class FileDownloadController
         } catch (\Throwable) {
             return null;
         }
-        if (!DownloadExtensions::storedNameAllowed($name)) {
+        if (!DownloadExtensions::servableName($name)) {
             return null;
         }
         $root = realpath($this->p->files());
