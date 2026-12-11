@@ -13,6 +13,7 @@ final readonly class ProcessedMedia
      * @param string $file the stored original's name inside the staging dir, e.g. 'original.jpg' or 'price-list.pdf'
      * @param array<int,string> $variants width => file name inside the staging dir, e.g. 800 => 'w800.webp'
      * @param list<string> $warnings e.g. 'orientation_not_checked'
+     * @param bool $private a listed download: kept out of the public media folder and served by PHP
      */
     public function __construct(
         public string $mime,
@@ -24,6 +25,7 @@ final readonly class ProcessedMedia
         public int $bytes,
         public array $variants,
         public array $warnings,
+        public bool $private = false,
     ) {
     }
 }
