@@ -91,6 +91,15 @@ final class SiteRestorerTest extends TestCase
             'data php' => [['data/x.php' => '<?php echo 1;'], 'never holds'],
             'data nested phtml' => [['data/entries/page/x.phtml' => '<?php echo 1;'], 'never holds'],
             'data other extension' => [['data/entries/page/home/v2.json.phar' => 'x'], 'never holds'],
+            // Private downloads: files/<media id>/<stored name> only.
+            'files php' => [['files/m_000000000001/x.php' => '<?php echo 1;'], 'never holds'],
+            'files uppercase' => [['files/m_000000000001/X.ifc' => 'x'], 'never holds'],
+            'files bad id' => [['files/notanid/a.ifc' => 'x'], 'never holds'],
+            'files nested' => [['files/m_000000000001/a/b.ifc' => 'x'], 'never holds'],
+            'files loose' => [['files/a.ifc' => 'x'], 'never holds'],
+            'files catalogue extension' => [['files/m_000000000001/a.png' => 'x'], 'never holds'],
+            'files folder in folder' => [['files/m_000000000001/sub/' => null], 'never holds'],
+            'data files' => [['data/files/m_000000000001/a.ifc' => 'x'], 'never holds'],
             // A file that is also a folder of another entry: found before anything is written.
             'file and folder' => [['media/m_000000000001' => 'x', 'media/m_000000000001/original.png' => 'y'], 'both a file and a folder'],
             'data file and folder' => [['data/entries/page' => 'x'], 'both a file and a folder'],
@@ -206,6 +215,8 @@ final class SiteRestorerTest extends TestCase
         self::assertFalse($saved['is_error'], $saved['text']);
         mkdir($p->media() . '/m_000000000001', 0777, true);
         file_put_contents($p->media() . '/m_000000000001/original.png', 'png bytes');
+        mkdir($p->files() . '/m_000000000002', 0777, true);
+        file_put_contents($p->files() . '/m_000000000002/model.ifc', 'ifc bytes');
         $revision = $app->manifests->draft()->revision;
         $entries = $app->manifests->draft()->entries;
         self::assertArrayHasKey('page/contact', $entries);
@@ -230,9 +241,11 @@ final class SiteRestorerTest extends TestCase
         }
         unlink("$p->data/.htaccess");
         exec('rm -rf ' . escapeshellarg($p->media()));
+        exec('rm -rf ' . escapeshellarg($p->files()));
         exec('rm -rf ' . escapeshellarg($p->public . '/releases'));
 
         $restorer->restore($zip);
+        self::assertSame('ifc bytes', file_get_contents($p->files() . '/m_000000000002/model.ifc'));
         self::assertFileExists("$p->data/installed");
         // The backup holds no .htaccess; a site without one gets the deny-all.
         self::assertSame(Installer::DENY_ALL, file_get_contents("$p->data/.htaccess"));
@@ -290,6 +303,32 @@ final class SiteRestorerTest extends TestCase
         $saved = $h->call('save_entry', ['type' => 'page', 'id' => 'later', 'data' => ['title' => 'Later', 'slug' => 'later', 'description' => 'Later', 'blocks' => []]]);
         self::assertFalse($saved['is_error'], $saved['text']);
         return [$h, $zip];
+    }
+
+    public function test_restore_keeps_private_files_when_left_out(): void
+    {
+        [$h, $zip] = $this->siteWithBackup();   // a backup without files/ entries, as one made before private downloads
+        $p = $h->app->paths;
+        mkdir($p->files() . '/m_000000000001', 0777, true);
+        file_put_contents($p->files() . '/m_000000000001/a.ifc', 'kept ifc');
+        (new SiteRestorer($p))->restore($zip, true);
+        self::assertSame('kept ifc', file_get_contents($p->files() . '/m_000000000001/a.ifc'));
+        // A backup with files/ adds to the site's own.
+        $zip2 = $this->zip(['data/installed' => "x\n", 'files/m_000000000003/b.ifc' => 'new ifc']);
+        (new SiteRestorer($p))->restore($zip2, true);
+        self::assertSame('kept ifc', file_get_contents($p->files() . '/m_000000000001/a.ifc'));
+        self::assertSame('new ifc', file_get_contents($p->files() . '/m_000000000003/b.ifc'));
+    }
+
+    public function test_failed_swap_keeps_private_files(): void
+    {
+        [$h, $zip] = $this->siteWithBackup();
+        $p = $h->app->paths;
+        mkdir($p->files() . '/m_000000000001', 0777, true);
+        file_put_contents($p->files() . '/m_000000000001/a.ifc', 'kept ifc');
+        $failing = new SiteRestorer($p, static fn (string $from, string $to): bool => false);
+        self::refusal(static fn () => $failing->restore($zip, true), 'failed swap');
+        self::assertSame('kept ifc', file_get_contents($p->files() . '/m_000000000001/a.ifc'));
     }
 
     public function test_restore_keeps_existing_users_json(): void

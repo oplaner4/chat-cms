@@ -13,7 +13,9 @@ use ChatCms\Store\WriteLock;
 
 /**
  * Restores a backup made by SiteExporter (cms restore). Every entry is checked before anything is written: only
- * manifest.json, data/… and media/…; no absolute path, drive letter, backslash, control character, empty, '.' or
+ * manifest.json, data/…, media/… and files/<media id>/<stored name> (the listed downloads; see
+ * SiteExporter::privateFileAllowed(): never x.php, never a blocked or catalogue extension, whatever the site's
+ * download_extensions say); no absolute path, drive letter, backslash, control character, empty, '.' or
  * '..' segment; nothing a backup never holds (data/auth/, locks/, preview/, cache/, logs/, exports/, temp files,
  * dotfiles under media/, and under data/ any name the site does not write, see SiteExporter::dataNameAllowed(): so
  * no data/.htaccess and nothing executable); no path that is both a file and a folder; regular files and folders
@@ -29,7 +31,7 @@ use ChatCms\Store\WriteLock;
  */
 final class SiteRestorer
 {
-    private const array EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports'];
+    private const array EXCLUDED = ['auth', 'locks', 'preview', 'cache', 'logs', 'exports', 'files'];
     private const int S_IFMT = 0170000;
     private const int S_IFREG = 0100000;
     private const int S_IFDIR = 0040000;
@@ -50,7 +52,7 @@ final class SiteRestorer
     public function restore(string $zipPath, bool $replace = false): bool
     {
         if (!class_exists(\ZipArchive::class)) {
-            throw new \RuntimeException('The zip extension is not installed; upload data/ and public_html/media/ by FTP instead.');
+            throw new \RuntimeException('The zip extension is not installed; upload data/ (with data/files/) and public_html/media/ by FTP instead.');
         }
         if (is_file($this->p->data . '/installed') && !$replace) {
             throw new \RuntimeException('This site is already installed; pass --replace to overwrite its content with the backup.');
@@ -143,7 +145,7 @@ final class SiteRestorer
         if ($path === 'manifest.json' && !$isDir) {
             return true;
         }
-        if ($segments[0] !== 'data' && $segments[0] !== 'media') {
+        if (!in_array($segments[0], ['data', 'media', 'files'], true)) {
             throw new \RuntimeException("The backup has an entry outside data/ and media/: $shown");
         }
         if (self::neverHeld($segments, $path, $isDir)) {
@@ -163,6 +165,9 @@ final class SiteRestorer
             return true;
         }
         $below = array_slice($segments, 1);
+        if ($segments[0] === 'files') {
+            return !self::privatePathAllowed($below, !$isDir);
+        }
         if ($segments[0] === 'data') {
             return in_array($sub, self::EXCLUDED, true) || !self::dataPathAllowed($below, !$isDir);
         }
@@ -213,6 +218,12 @@ final class SiteRestorer
             foreach ($files as $name => $index) {
                 if (str_starts_with($name, 'media/')) {
                     $this->write($zip, $index, $this->p->media(), substr($name, 6));
+                }
+            }
+            // Private downloads are added to the site's own; data/files/ is not a staged item, so the swap leaves it alone.
+            foreach ($files as $name => $index) {
+                if (str_starts_with($name, 'files/')) {
+                    $this->write($zip, $index, $this->p->files(), substr($name, 6));
                 }
             }
             $kept = $this->keepUsers($stage);
@@ -285,6 +296,16 @@ final class SiteRestorer
             }
             throw new \RuntimeException($e->getMessage() . ' Nothing was changed in data/.', 0, $e);
         }
+    }
+
+    /** @param list<string> $segments the path below files/: a folder files/<media id>, or a file in it */
+    private static function privatePathAllowed(array $segments, bool $isFile): bool
+    {
+        return match (count($segments)) {
+            1 => !$isFile && preg_match('/^m_[0-9a-f]{12}$/D', $segments[0]) === 1,
+            2 => $isFile && SiteExporter::privateFileAllowed($segments[0], $segments[1]),
+            default => false,
+        };
     }
 
     /** @param list<string> $segments the path below data/ */

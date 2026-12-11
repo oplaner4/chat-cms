@@ -57,7 +57,7 @@ final class LocalChecks
             $this->phpVersion(),
             $this->extRequired(),
             $this->disabledFunctions(),
-            $this->optionalExt('ext_zip', 'zip', 'Backups (export_site) are disabled; copy data/ and public_html/media/ by FTP instead'),
+            $this->optionalExt('ext_zip', 'zip', 'Backups (export_site) are disabled; copy data/ (with data/files/) and public_html/media/ by FTP instead'),
             $this->gdWebp($limits),
             $this->memoryLimit($limits),
             new CheckResult('upload_limits', 'ok', 'Uploads up to ' . round($limits->maxBytes() / 1048576, 1) . ' MB are accepted'),

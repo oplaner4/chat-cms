@@ -113,6 +113,32 @@ final class SiteExporterTest extends TestCase
         self::assertContains('data/installed', $names);
     }
 
+    public function test_private_files_are_exported_with_media(): void
+    {
+        $p = $this->h->app->paths;
+        self::put($p->files() . '/m_000000000002/model.ifc', str_repeat('i', 50));
+        self::put($p->files() . '/.staging/u1/upload.bin', 'staged');
+        self::put($p->files() . '/m_000000000002/x.php', '<?php');
+        self::put($p->files() . '/m_000000000002/.hidden.ifc', 'x');
+        self::put($p->files() . '/stray.ifc', 'x');
+
+        $built = $this->exporter()->build();
+        $names = $this->entries("$p->data/exports/" . $built['file']);
+        self::assertContains('files/m_000000000002/model.ifc', $names);
+        self::assertSame([], array_values(preg_grep('#^data/files#', $names)));
+        self::assertSame(['files/m_000000000002/model.ifc'], array_values(preg_grep('#^files/#', $names)));
+        self::assertTrue($built['media_included']);
+        self::assertSame(50, $built['media_bytes']);
+
+        $c = $this->h->app->config;
+        $small = App::boot($p, new Config($c->baseUrl, false, 20, $c->users, exportMaxMediaBytes: 10), new FixedClock('2026-12-03T10:00:00Z'));
+        $built = $this->exporter($small)->build();
+        self::assertFalse($built['media_included']);
+        $names = $this->entries("$p->data/exports/" . $built['file']);
+        self::assertSame([], array_values(preg_grep('#^(files|media)/#', $names)));
+        self::assertContains('data/installed', $names);
+    }
+
     public function test_backup_contains_users_json(): void
     {
         $p = $this->h->app->paths;
