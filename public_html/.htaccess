@@ -40,7 +40,7 @@ RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
 # The dynamic paths go to the front controller (exact, anchored): the MCP endpoint, the OAuth metadata and
 # endpoints, the browser sign-in, the draft preview, the one-time upload links, the first setup, the backup
-# downloads and the health self-probe.
+# downloads, the listed downloads (_files/<id>/<name>) and the health self-probe.
 RewriteRule ^mcp$ index.php [L]
 RewriteRule ^\.well-known/(oauth-protected-resource(/mcp)?|oauth-authorization-server|openid-configuration)$ index.php [L]
 RewriteRule ^oauth/(register|authorize|consent|callback|continue|token|revoke)$ index.php [L]
@@ -48,6 +48,7 @@ RewriteRule ^signin(/dev)?$ index.php [L]
 RewriteRule ^signout$ index.php [L]
 RewriteRule ^_preview(/.*)?$ index.php [L]
 RewriteRule ^upload$ index.php [L]
+RewriteRule ^_files/[^/]+/[^/]+$ index.php [L]
 RewriteRule ^setup$ index.php [L]
 RewriteRule ^export$ index.php [L]
 RewriteRule ^_health/auth$ index.php [L]

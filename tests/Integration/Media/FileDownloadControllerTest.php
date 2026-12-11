@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Tests\Integration\Media;
+
+use ChatCms\Auth\Http\Router;
+use ChatCms\Media\FileDownloadController;
+use ChatCms\Tests\Support\TempSite;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\ServerRequest;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
+
+final class FileDownloadControllerTest extends TestCase
+{
+    private const URL = '/_files/m_0000000000aa/model.ifc';
+
+    private TempSite $site;
+    private string $bytes;
+    private string $file;
+    private FileDownloadController $c;
+
+    protected function setUp(): void
+    {
+        $this->site = TempSite::create();
+        $p = $this->site->paths;
+        $this->bytes = random_bytes(1000);
+        mkdir($p->files() . '/m_0000000000aa', 0775, true);
+        $this->file = $p->files() . '/m_0000000000aa/model.ifc';
+        file_put_contents($this->file, $this->bytes);
+        file_put_contents($p->files() . '/m_0000000000aa/x.php', '<?php echo 1;');
+        $this->c = new FileDownloadController($p, new Psr17Factory());
+    }
+
+    protected function tearDown(): void
+    {
+        $this->site->destroy();
+    }
+
+    private function router(): Router
+    {
+        $router = new Router();
+        $router->add('GET', '/_files/*', fn ($r) => $this->c->serve($r));
+        $router->add('POST', '/_files/*', static fn () => (new Psr17Factory())->createResponse(405)->withHeader('Allow', 'GET, HEAD'));
+        return $router;
+    }
+
+    private function get(string $path, array $headers = [], string $method = 'GET'): ResponseInterface
+    {
+        return $this->router()->dispatch(new ServerRequest($method, $path, $headers));
+    }
+
+    public function test_serves_with_every_header(): void
+    {
+        $r = $this->get(self::URL);
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame($this->bytes, (string) $r->getBody());
+        self::assertSame('application/octet-stream', $r->getHeaderLine('Content-Type'));
+        self::assertSame('attachment; filename="model.ifc"', $r->getHeaderLine('Content-Disposition'));
+        self::assertSame('nosniff', $r->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame("default-src 'none'; sandbox", $r->getHeaderLine('Content-Security-Policy'));
+        self::assertSame('public, max-age=31536000, immutable', $r->getHeaderLine('Cache-Control'));
+        self::assertMatchesRegularExpression('/^"[0-9a-f]+-[0-9a-f]+"$/D', $r->getHeaderLine('ETag'));
+        self::assertSame(gmdate('D, d M Y H:i:s', filemtime($this->file)) . ' GMT', $r->getHeaderLine('Last-Modified'));
+        self::assertSame('1000', $r->getHeaderLine('Content-Length'));
+        self::assertSame('bytes', $r->getHeaderLine('Accept-Ranges'));
+        self::assertFalse($r->hasHeader('Set-Cookie'));
+        self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'));
+    }
+
+    public function test_head_has_no_body(): void
+    {
+        $r = $this->get(self::URL, [], 'HEAD');
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame('1000', $r->getHeaderLine('Content-Length'));
+        self::assertSame('', (string) $r->getBody());
+    }
+
+    public function test_conditional_requests(): void
+    {
+        $first = $this->get(self::URL);
+        $etag = $first->getHeaderLine('ETag');
+        $r = $this->get(self::URL, ['If-None-Match' => $etag]);
+        self::assertSame(304, $r->getStatusCode());
+        self::assertSame('', (string) $r->getBody());
+        self::assertSame($etag, $r->getHeaderLine('ETag'));
+        self::assertSame(304, $this->get(self::URL, ['If-None-Match' => 'W/' . $etag . ', "other"'])->getStatusCode());
+        self::assertSame(200, $this->get(self::URL, ['If-None-Match' => '"other"'])->getStatusCode());
+        self::assertSame(304, $this->get(self::URL, ['If-Modified-Since' => $first->getHeaderLine('Last-Modified')])->getStatusCode());
+    }
+
+    public function test_ranges(): void
+    {
+        $r = $this->get(self::URL, ['Range' => 'bytes=0-0']);
+        self::assertSame(206, $r->getStatusCode());
+        self::assertSame('bytes 0-0/1000', $r->getHeaderLine('Content-Range'));
+        self::assertSame('1', $r->getHeaderLine('Content-Length'));
+        self::assertSame($this->bytes[0], (string) $r->getBody());
+
+        $r = $this->get(self::URL, ['Range' => 'bytes=990-']);
+        self::assertSame(206, $r->getStatusCode());
+        self::assertSame('bytes 990-999/1000', $r->getHeaderLine('Content-Range'));
+        self::assertSame(substr($this->bytes, 990), (string) $r->getBody());
+
+        $r = $this->get(self::URL, ['Range' => 'bytes=-5']);
+        self::assertSame(206, $r->getStatusCode());
+        self::assertSame(substr($this->bytes, -5), (string) $r->getBody());
+
+        $r = $this->get(self::URL, ['Range' => 'bytes=2000-']);
+        self::assertSame(416, $r->getStatusCode());
+        self::assertSame('bytes */1000', $r->getHeaderLine('Content-Range'));
+
+        $r = $this->get(self::URL, ['Range' => 'bytes=0-1,5-6']);
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame($this->bytes, (string) $r->getBody());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function notFound(): array
+    {
+        return [
+            'missing file' => ['/_files/m_0000000000aa/missing.ifc'],
+            'upper case id' => ['/_files/m_0000000000AA/model.ifc'],
+            'bad id' => ['/_files/bad/model.ifc'],
+            'dot dot segment' => ['/_files/m_0000000000aa/../model.ifc'],
+            'encoded dot dot' => ['/_files/m_0000000000aa/%2e%2e'],
+            'extra segment' => ['/_files/m_0000000000aa/model.ifc/extra'],
+            'blocked extension on disk' => ['/_files/m_0000000000aa/x.php'],
+            'no name' => ['/_files/m_0000000000aa/'],
+            'staging' => ['/_files/.staging/model.ifc'],
+        ];
+    }
+
+    #[DataProvider('notFound')]
+    public function test_not_found_cases(string $path): void
+    {
+        $r = $this->get($path);
+        self::assertSame(404, $r->getStatusCode());
+        self::assertStringStartsWith('text/plain', $r->getHeaderLine('Content-Type'));
+        self::assertSame('nosniff', $r->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame("default-src 'none'; sandbox", $r->getHeaderLine('Content-Security-Policy'));
+        self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'));
+    }
+
+    public function test_public_media_is_not_served_here(): void
+    {
+        $dir = $this->site->paths->media() . '/m_0000000000bb';
+        mkdir($dir, 0775, true);
+        file_put_contents($dir . '/a.pdf', '%PDF');
+        self::assertSame(404, $this->get('/_files/m_0000000000bb/a.pdf')->getStatusCode());
+    }
+
+    public function test_symlink_out_of_the_folder_is_not_served(): void
+    {
+        $secret = $this->site->root() . '/secret.txt';
+        file_put_contents($secret, 'secret');
+        $dir = $this->site->paths->files() . '/m_0000000000cc';
+        mkdir($dir, 0775, true);
+        if (!@symlink($secret, $dir . '/link.txt')) {
+            self::markTestSkipped('symlinks not available');
+        }
+        self::assertSame(404, $this->get('/_files/m_0000000000cc/link.txt')->getStatusCode());
+    }
+
+    public function test_streams_without_reading_whole_file(): void
+    {
+        $r = $this->c->serve(new ServerRequest('GET', self::URL));
+        self::assertSame(realpath($this->file), $r->getBody()->getMetadata('uri'));
+        $r = $this->c->serve(new ServerRequest('GET', self::URL, ['Range' => 'bytes=10-19']));
+        self::assertSame(realpath($this->file), $r->getBody()->getMetadata('uri'));
+        self::assertSame(substr($this->bytes, 10, 10), (string) $r->getBody());
+    }
+
+    public function test_other_methods_405(): void
+    {
+        $r = $this->get(self::URL, [], 'POST');
+        self::assertSame(405, $r->getStatusCode());
+        self::assertSame('GET, HEAD', $r->getHeaderLine('Allow'));
+    }
+
+    public function test_served_whatever_the_config_says(): void
+    {
+        // The controller takes no config: an extension removed from media.download_extensions keeps serving.
+        self::assertSame(200, $this->get(self::URL)->getStatusCode());
+    }
+}

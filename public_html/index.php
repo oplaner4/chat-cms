@@ -7,7 +7,7 @@ ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
 // Public front controller: every request it receives goes through the Router: the MCP endpoint and its
-// protected-resource metadata, the one-time upload links (/upload), the first setup (/setup), and (with a
+// protected-resource metadata, the one-time upload links (/upload), the listed downloads (/_files/<id>/<name>), the first setup (/setup), and (with a
 // 'signin' section in config.php) the OAuth server, the browser sign-in, the draft preview and the backup
 // downloads (/export). Anything else is 404. Until the site is installed every path but /setup answers 503
 // "not installed". (Static site files are served by the web server from releases/current/ and media/, see
@@ -21,6 +21,7 @@ use ChatCms\Auth\Http\Html;
 use ChatCms\Auth\Http\Router;
 use ChatCms\Config;
 use ChatCms\Mcp\ActorResolver;
+use ChatCms\Media\FileDownloadController;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
@@ -105,6 +106,17 @@ try {
         );
         $router->add('GET', '/upload', static fn ($request) => $upload()->show($request));
         $router->add('POST', '/upload', static fn ($request) => $upload()->receive($request));
+        // Listed downloads: stored outside the web root, served only here with every security header set by PHP.
+        $files = static fn ($request) => (new FileDownloadController($paths, new \Nyholm\Psr7\Factory\Psr17Factory()))->serve($request);
+        $filesRefuse = static fn ($request) => (new \Nyholm\Psr7\Factory\Psr17Factory())->createResponse(405)
+            ->withHeader('Allow', 'GET, HEAD')
+            ->withHeader(FileDownloadController::ROUTE_HEADER, 'files');
+        foreach (['GET', 'HEAD'] as $method) {
+            $router->add($method, '/_files/*', $files);
+        }
+        foreach (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as $method) {
+            $router->add($method, '/_files/*', $filesRefuse);
+        }
         // Self-probe target for site_health: is the Authorization header handed to PHP?
         $router->add('GET', '/_health/auth', static fn ($request) => (new ProbeController())->auth($request));
         // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.

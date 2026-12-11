@@ -20,6 +20,7 @@ final class RouterTest extends TestCase
         $r->add('GET', '/oauth/token', $h('get'));
         $r->add('post', '/oauth/token', $h('post'));
         $r->add('GET', '/_preview/*', $h('preview'));
+        $r->add('GET', '/_files/*', $h('files'));
         return $r;
     }
 
@@ -47,6 +48,13 @@ final class RouterTest extends TestCase
         [$s, $b, $res] = $this->body('DELETE', '/oauth/token');
         self::assertSame([405, 'Method not allowed'], [$s, $b]);
         self::assertSame('GET, POST', $res->getHeaderLine('Allow'));
+    }
+
+    public function test_files_prefix(): void
+    {
+        self::assertSame([200, 'files'], array_slice($this->body('GET', '/_files/a/b'), 0, 2));
+        self::assertSame(404, $this->body('GET', '/_filesx')[0]);
+        self::assertSame(404, $this->body('GET', '/_files')[0]);
     }
 
     public function test_preview_prefix(): void
