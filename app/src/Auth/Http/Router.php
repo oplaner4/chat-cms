@@ -13,6 +13,7 @@ final class Router
     /** @var list<array{method:string, path:string, prefix:bool, handler:callable}> */
     private array $routes = [];
 
+    /** The method '*' answers every method no other route of the path handles (HEAD still falls back to GET first). */
     public function add(string $method, string $path, callable $handler): void
     {
         $prefix = str_ends_with($path, '/*');
@@ -31,9 +32,14 @@ final class Router
         $allowed = [];
         // HEAD falls back to the GET handler of the same path; the body is dropped, Content-Length kept.
         $head = false;
+        $any = false;
         foreach ($this->routes as $route) {
             $hit = $route['prefix'] ? str_starts_with($path, $route['path']) : $path === $route['path'];
             if (!$hit) {
+                continue;
+            }
+            if ($route['method'] === '*') {
+                $any = $any ?: $route['handler'];
                 continue;
             }
             if ($route['method'] === $method) {
@@ -52,6 +58,9 @@ final class Router
             }
             $response = $response->withBody((new Psr17Factory())->createStream(''));
             return $length === '' ? $response : $response->withHeader('Content-Length', $length);
+        }
+        if ($any !== false) {
+            return $any($r);
         }
         if ($allowed !== []) {
             $methods = array_keys($allowed);

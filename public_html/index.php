@@ -126,6 +126,11 @@ try {
             ->withHeader('Retry-After', '3600')
             ->withHeader('Cache-Control', 'no-store');
     }
+    // A listed download goes straight out: a host with output_buffering=On must not hold a large file in memory.
+    if ($response->hasHeader(FileDownloadController::ROUTE_HEADER)) {
+        while (ob_get_level() > 0 && @ob_end_clean()) {
+        }
+    }
     // Streamed in 8 KiB chunks: a backup download can be larger than memory_limit.
     (new SapiStreamEmitter())->emit($response);
 

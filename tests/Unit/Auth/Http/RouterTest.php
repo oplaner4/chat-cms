@@ -30,6 +30,21 @@ final class RouterTest extends TestCase
         return [$res->getStatusCode(), (string) $res->getBody(), $res];
     }
 
+    public function test_any_method_route_answers_only_what_nothing_else_handles(): void
+    {
+        $f = new Psr17Factory();
+        $router = new Router();
+        $router->add('GET', '/x/*', static fn () => $f->createResponse(200)->withBody($f->createStream('get')));
+        $router->add('*', '/x/*', static fn () => $f->createResponse(405));
+        $router->add('POST', '/y', static fn () => $f->createResponse(201));
+        foreach (['GET' => 200, 'HEAD' => 200, 'TRACE' => 405, 'PROPFIND' => 405] as $method => $status) {
+            self::assertSame($status, $router->dispatch(new ServerRequest($method, '/x/a'))->getStatusCode(), $method);
+        }
+        // Other paths keep their own behaviour.
+        self::assertSame(405, $router->dispatch(new ServerRequest('GET', '/y'))->getStatusCode());
+        self::assertSame(404, $router->dispatch(new ServerRequest('GET', '/z'))->getStatusCode());
+    }
+
     public function test_exact_match_and_methods_uppercased(): void
     {
         self::assertSame([200, 'get'], array_slice($this->body('GET', '/oauth/token'), 0, 2));
