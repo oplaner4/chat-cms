@@ -47,12 +47,12 @@ final class HttpProbesTest extends TestCase
     }
 
     /** @return array<string,array{status:string,message:string}> by id */
-    private function probe(array $override = [], array $config = [], ?string $probeBase = null, ?string $liveId = 'r_0001'): array
+    private function probe(array $override = [], array $config = [], ?string $probeBase = null, ?string $liveId = 'r_0001', ?\Closure $privateFile = null): array
     {
         $c = new Config(...($config + ['baseUrl' => self::BASE, 'allowSetup' => false, 'retention' => 5, 'users' => []]));
         // Always an explicit probe base: the environment's CHATCMS_PROBE_BASE must not leak into a test.
         $out = [];
-        foreach ((new HttpProbes($c, $this->http($override), $probeBase ?? $c->baseUrl, static fn (): ?string => $liveId))->run() as $r) {
+        foreach ((new HttpProbes($c, $this->http($override), $probeBase ?? $c->baseUrl, static fn (): ?string => $liveId, $privateFile))->run() as $r) {
             $out[$r->id] = ['status' => $r->status, 'message' => $r->message];
         }
         return $out;
@@ -111,6 +111,45 @@ final class HttpProbesTest extends TestCase
         self::assertSame('warn', $http['https']['status']);
         $local = ['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"http://localhost:8080/mcp"}')];
         self::assertSame('ok', $this->probe($local, ['baseUrl' => 'http://localhost:8080'])['https']['status']);
+    }
+
+    /** @return array<string,mixed> */
+    private static function withDownloads(): array
+    {
+        return ['media' => [...Config::MEDIA_DEFAULTS, 'download_extensions' => ['ifc']]];
+    }
+
+    public function test_files_route_probe(): void
+    {
+        $route = '/_files/m_000000000000/probe.bin';
+        $reached = [$route => $this->r(404, ['X-Chat-Cms-Route' => 'files'])];
+        $r = $this->probe($reached, self::withDownloads());
+        self::assertSame('ok', $r['files_route']['status'], $r['files_route']['message']);
+        self::assertSame(array_slice(self::IDS, 0, 5), array_slice(array_keys($r), 0, 5));
+
+        // The live release's own 404 (no PHP behind the route) carries no route header.
+        $r = $this->probe([$route => $this->r(404)], self::withDownloads());
+        self::assertSame('fail', $r['files_route']['status']);
+        self::assertSame('The /_files/ route does not reach PHP; add the _files rule from the shipped public_html/.htaccess', $r['files_route']['message']);
+
+        self::assertArrayNotHasKey('files_route', $this->probe());
+
+        $down = $this->probe(['/.well-known/oauth-protected-resource' => new \RuntimeException('refused')], self::withDownloads());
+        self::assertSame('warn', $down['files_route']['status']);
+        self::assertStringContainsString('skipped', $down['files_route']['message']);
+    }
+
+    public function test_private_file_probe(): void
+    {
+        $file = static fn (): ?string => '/data/files/m_000000000001/model.ifc';
+        self::assertSame('ok', $this->probe(privateFile: $file)['private_dirs']['status']);
+
+        $open = $this->probe(['/data/files/m_000000000001/model.ifc' => $this->r(200)], privateFile: $file);
+        self::assertSame('fail', $open['private_dirs']['status']);
+        self::assertStringContainsString('data/', $open['private_dirs']['message']);
+
+        $none = $this->probe(['/data/files/m_000000000001/model.ifc' => $this->r(200)], privateFile: static fn (): ?string => null);
+        self::assertSame('ok', $none['private_dirs']['status']);
     }
 
     public function test_upstream_probe(): void

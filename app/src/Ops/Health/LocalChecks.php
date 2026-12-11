@@ -61,6 +61,7 @@ final class LocalChecks
             $this->gdWebp($limits),
             $this->memoryLimit($limits),
             new CheckResult('upload_limits', 'ok', 'Uploads up to ' . round($limits->maxBytes() / 1048576, 1) . ' MB are accepted'),
+            ...$this->downloadExtensions($limits),
             $this->writable(),
             $this->flock(),
             $this->pointer(),
@@ -145,6 +146,20 @@ final class LocalChecks
             return new CheckResult('memory_limit', 'warn', "memory_limit is $raw (256M or more is recommended, and chat-cms could not raise it): images up to about $mpText megapixels can be processed");
         }
         return new CheckResult('memory_limit', 'ok', 'memory_limit is ' . ($mem > 0 ? $raw : 'unlimited') . ": images up to about $mpText megapixels can be processed");
+    }
+
+    /** @return list<CheckResult> none when no download extension is listed */
+    private function downloadExtensions(MediaLimits $limits): array
+    {
+        $downloads = $limits->downloads();
+        if ($downloads->isEmpty()) {
+            return [];
+        }
+        $dotted = static fn (array $list): string => implode(', ', array_map(static fn (string $e): string => '.' . $e, $list));
+        $programs = $downloads->visitorRun();
+        return [$programs === []
+            ? new CheckResult('download_extensions', 'ok', 'Unchecked downloads: ' . $dotted($downloads->list()))
+            : new CheckResult('download_extensions', 'warn', 'Downloads of programs (' . $dotted($programs) . ") are allowed: offering them from the site's domain can get it flagged as unsafe")];
     }
 
     private function writable(): CheckResult
