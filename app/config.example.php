@@ -54,6 +54,7 @@ return [
     //     'variant_widths' => [800, 1600],  // 1 to 4 distinct widths, 100 to 4000
     //     'allow_http_import' => false,     // allow import_media_from_url over plain http://
     //     'types' => ['jpeg', 'png', 'webp', 'gif', 'pdf'],  // accepted file types; see docs/media.md
+    //     // 'download_extensions' => ['ifc', 'dwg'],  // unchecked downloads; see docs/media.md
     // ],
 
     // Extra origins the live site may load images, styles and other resources from (Content-Security-Policy).

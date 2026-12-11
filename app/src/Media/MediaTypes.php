@@ -33,8 +33,11 @@ final class MediaTypes
     /** @var array<string, array{string, MediaKind, string, list<string>, string}> the accepted part of the catalogue */
     private readonly array $types;
 
-    /** @param list<string> $names catalogue names, already checked by Config */
-    public function __construct(array $names)
+    /**
+     * @param list<string> $names catalogue names, already checked by Config
+     * @param list<string> $downloads media.download_extensions: unchecked files, offered by file name only
+     */
+    public function __construct(array $names, private readonly array $downloads = [])
     {
         $this->types = array_intersect_key(self::CATALOGUE, array_flip($names));
     }
@@ -43,6 +46,12 @@ final class MediaTypes
     public static function catalogueNames(): array
     {
         return array_keys(self::CATALOGUE);
+    }
+
+    /** @return list<string> */
+    public static function catalogueExtensions(): array
+    {
+        return array_map('strval', array_keys((new self(self::catalogueNames()))->fileExtensions()));
     }
 
     /** The extension a file of this type is stored with, for any type in the catalogue; null for any other type. */
@@ -85,6 +94,9 @@ final class MediaTypes
                 $out[$e] = $mime;
             }
         }
+        foreach ($this->downloads as $e) {
+            $out[$e] = 'application/octet-stream';
+        }
         return $out;
     }
 
@@ -98,6 +110,7 @@ final class MediaTypes
         foreach ($this->types as [$mime, $kind, $ext, $aliases]) {
             array_push($out, ...($kind === MediaKind::Inline ? [$mime] : array_map(static fn (string $e): string => ".$e", [$ext, ...$aliases])));
         }
+        array_push($out, ...array_map(static fn (string $e): string => ".$e", $this->downloads));
         return implode(',', $out);
     }
 
@@ -118,6 +131,9 @@ final class MediaTypes
             $parts[] = ($plural ? '' : 'a ') . self::orList($inline) . ($plural ? ' images' : ' image');
         }
         array_push($parts, ...$others);
+        if ($this->downloads !== []) {
+            $parts[] = 'a file ending in ' . self::orList(array_map(static fn (string $e): string => ".$e", $this->downloads));
+        }
         return count($parts) > 1 ? implode(', ', array_slice($parts, 0, -1)) . ', or ' . end($parts) : $parts[0];
     }
 
