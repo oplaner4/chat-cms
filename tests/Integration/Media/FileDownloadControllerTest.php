@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Media;
 
 use ChatCms\Auth\Http\Router;
+use ChatCms\Config;
 use ChatCms\Media\FileDownloadController;
+use ChatCms\Media\MediaLimits;
 use ChatCms\Tests\Support\TempSite;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\ServerRequest;
@@ -88,6 +90,30 @@ final class FileDownloadControllerTest extends TestCase
         self::assertSame(304, $this->get(self::URL, ['If-None-Match' => 'W/' . $etag . ', "other"'])->getStatusCode());
         self::assertSame(200, $this->get(self::URL, ['If-None-Match' => '"other"'])->getStatusCode());
         self::assertSame(304, $this->get(self::URL, ['If-Modified-Since' => $first->getHeaderLine('Last-Modified')])->getStatusCode());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function notAnHttpDate(): array
+    {
+        return [
+            'tomorrow' => ['tomorrow'],
+            'now' => ['now'],
+            'iso' => ['2999-01-01T00:00:00Z'],
+            'no zone' => ['Mon, 01 Jan 2999 00:00:00'],
+            'garbage' => ['not a date'],
+        ];
+    }
+
+    #[DataProvider('notAnHttpDate')]
+    public function test_if_modified_since_must_be_an_http_date(string $value): void
+    {
+        self::assertSame(200, $this->get(self::URL, ['If-Modified-Since' => $value])->getStatusCode());
+    }
+
+    public function test_if_modified_since_in_the_past_still_serves_a_newer_file(): void
+    {
+        self::assertSame(200, $this->get(self::URL, ['If-Modified-Since' => 'Mon, 01 Jan 2001 00:00:00 GMT'])->getStatusCode());
+        self::assertSame(304, $this->get(self::URL, ['If-Modified-Since' => 'Fri, 01 Jan 2100 00:00:00 GMT'])->getStatusCode());
     }
 
     public function test_ranges(): void
@@ -182,18 +208,46 @@ final class FileDownloadControllerTest extends TestCase
         self::assertSame(substr($this->bytes, 10, 10), (string) $r->getBody());
     }
 
-    public function test_other_methods_405(): void
+    public function test_other_methods_405_with_the_security_headers(): void
     {
-        foreach (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as $method) {
+        foreach (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'PROPFIND', 'MKCOL'] as $method) {
             $r = $this->get(self::URL, [], $method);
             self::assertSame(405, $r->getStatusCode(), $method);
             self::assertSame('GET, HEAD', $r->getHeaderLine('Allow'), $method);
+            self::assertSame('nosniff', $r->getHeaderLine('X-Content-Type-Options'), $method);
+            self::assertSame("default-src 'none'; sandbox", $r->getHeaderLine('Content-Security-Policy'), $method);
+            self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'), $method);
+        }
+    }
+
+    public function test_file_that_cannot_be_opened_is_the_routes_404(): void
+    {
+        chmod($this->file, 0000);
+        try {
+            if (is_readable($this->file)) {
+                self::markTestSkipped('permissions are not enforced (running as root)');
+            }
+            $r = $this->get(self::URL);
+            self::assertSame(404, $r->getStatusCode());
+            self::assertSame('Not found', (string) $r->getBody());
+            self::assertSame('nosniff', $r->getHeaderLine('X-Content-Type-Options'));
+            self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'));
+        } finally {
+            chmod($this->file, 0644);
         }
     }
 
     public function test_served_whatever_the_config_says(): void
     {
-        // The controller takes no config: an extension removed from media.download_extensions keeps serving.
-        self::assertSame(200, $this->get(self::URL)->getStatusCode());
+        // With an empty media.download_extensions the route is registered the way public_html/index.php does it.
+        $config = new Config('https://cms.example.com', false, 20, [], [], null, ['download_extensions' => []] + Config::MEDIA_DEFAULTS);
+        self::assertTrue((new MediaLimits($config))->downloads()->isEmpty());
+
+        $router = new Router();
+        (new FileDownloadController($this->site->paths, new Psr17Factory()))->routes($router);
+        $r = $router->dispatch(new ServerRequest('GET', self::URL));
+
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame($this->bytes, (string) $r->getBody());
     }
 }

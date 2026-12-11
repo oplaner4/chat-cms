@@ -28,27 +28,19 @@ final class FileDownloadController
 
     /**
      * Registers /_files/*: GET only; HEAD is answered by the Router's fallback to GET (Content-Length kept, body
-     * dropped, so the file is never emitted), every other method is a 405 with Allow: GET, HEAD.
+     * dropped, so the file is never emitted), every other method (registered or not) is a 405 with Allow: GET, HEAD.
      */
     public function routes(Router $router): void
     {
         $router->add('GET', '/_files/*', $this->serve(...));
-        $refuse = fn (): ResponseInterface => $this->http->createResponse(405)
-            ->withHeader('Allow', 'GET, HEAD')
-            ->withHeader(self::ROUTE_HEADER, 'files');
-        foreach (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as $method) {
-            $router->add($method, '/_files/*', $refuse);
-        }
+        $router->add('*', '/_files/*', fn (): ResponseInterface => $this->secured($this->http->createResponse(405))->withHeader('Allow', 'GET, HEAD'));
     }
 
     public function serve(ServerRequestInterface $r): ResponseInterface
     {
         $file = $this->locate($r->getUri()->getPath());
         if ($file === null) {
-            return $this->secured($this->http->createResponse(404))
-                ->withHeader('Content-Type', 'text/plain; charset=utf-8')
-                ->withHeader('Cache-Control', 'no-store')
-                ->withBody($this->http->createStream('Not found'));
+            return $this->notFound();
         }
         $size = (int) filesize($file);
         $mtime = (int) filemtime($file);
@@ -80,12 +72,20 @@ final class FileDownloadController
         }
         $response = $response->withHeader('Content-Length', (string) $length);
 
-        $handle = fopen($file, 'rb');
+        $handle = @fopen($file, 'rb');
         if ($handle === false) {
-            throw new \RuntimeException('Cannot open the download file');
+            return $this->notFound();   // gone, or unreadable, since locate()
         }
         $body = $range === null ? $this->http->createStreamFromResource($handle) : new RangeStream($handle, $start, $length);
         return $response->withBody($body);
+    }
+
+    private function notFound(): ResponseInterface
+    {
+        return $this->secured($this->http->createResponse(404))
+            ->withHeader('Content-Type', 'text/plain; charset=utf-8')
+            ->withHeader('Cache-Control', 'no-store')
+            ->withBody($this->http->createStream('Not found'));
     }
 
     private function secured(ResponseInterface $response): ResponseInterface
@@ -135,8 +135,9 @@ final class FileDownloadController
             return false;
         }
         $since = $r->getHeaderLine('If-Modified-Since');
-        $time = $since === '' ? false : strtotime($since);
-        return $time !== false && $mtime <= $time;
+        // Only a well-formed HTTP-date counts; anything else ("tomorrow", "now") is ignored.
+        $date = \DateTimeImmutable::createFromFormat('D, d M Y H:i:s \G\M\T', $since, new \DateTimeZone('UTC'));
+        return $date !== false && \DateTimeImmutable::getLastErrors() === false && $mtime <= $date->getTimestamp();
     }
 
     /**
