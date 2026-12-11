@@ -78,12 +78,12 @@ final class MediaProcessorTest extends TestCase
     public function test_listed_download_is_stored_whatever_its_content(string $bytes): void
     {
         $proc = $this->proc(['download_extensions' => ['ifc', 'svg']]);
-        foreach (['model.ifc', 'script.svg'] as $name) {
+        foreach (['model.ifc' => 'ifc', 'script.svg' => 'svg'] as $name => $ext) {
             $p = $proc->process($bytes, $this->dir, $name);
             self::assertTrue($p->private);
             self::assertSame('application/octet-stream', $p->mime);
             self::assertSame($name, $p->file);
-            self::assertSame(substr($name, -3), $p->ext);
+            self::assertSame($ext, $p->ext);
             self::assertNull($p->width);
             self::assertNull($p->height);
             self::assertSame([], $p->variants);
@@ -111,6 +111,24 @@ final class MediaProcessorTest extends TestCase
             self::assertSame('unsupported_type', $e->reason);
             self::assertStringContainsString("send the file's name", $e->getMessage());
         }
+    }
+
+    /** @return array<string,array{list<string>,string}> */
+    public static function nameHints(): array
+    {
+        return [
+            'one' => [['ifc'], "If it is a .ifc file, send the file's name with it."],
+            'two' => [['ifc', 'dwg'], "If it is a .ifc or .dwg file, send the file's name with it."],
+            'three' => [['ifc', 'dwg', 'rvt'], "If it is a .ifc, .dwg or .rvt file, send the file's name with it."],
+        ];
+    }
+
+    /** @param list<string> $listed */
+    #[DataProvider('nameHints')]
+    public function test_no_name_hint_names_the_listed_extensions(array $listed, string $hint): void
+    {
+        $e = $this->reason($this->proc(['download_extensions' => $listed]), "ISO-10303-21;\nHEADER;\n");
+        self::assertStringEndsWith(' ' . $hint, $e->getMessage());
     }
 
     public function test_unlisted_extension_falls_to_content_check(): void

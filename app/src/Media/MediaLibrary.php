@@ -42,6 +42,8 @@ final class MediaLibrary
         private WriteLock $lock,
         private AuditLog $audit,
         private Clock $clock,
+        /** @var (\Closure(): string)|null a source of candidate ids; only tests set it, otherwise random */
+        private ?\Closure $idSource = null,
     ) {
     }
 
@@ -107,7 +109,7 @@ final class MediaLibrary
         $rows = [];
         foreach ($draft->entries as $key => $v) {
             [$type, $id] = explode('/', (string) $key, 2) + [1 => ''];
-            if ($type !== self::TYPE || !self::isMediaId($id)) {
+            if ($type !== self::TYPE || !Ids::isMediaId($id)) {
                 continue;
             }
             $rows[] = [$draft->changedAt[(string) $key] ?? 0, $id, (int) $v];
@@ -241,7 +243,7 @@ final class MediaLibrary
             $swept = [];
             foreach ([$this->p->media(), $this->p->files()] as $root) {
                 foreach (is_dir($root) ? (scandir($root) ?: []) : [] as $name) {
-                    if (!self::isMediaId($name) || isset($referenced[$name])) {
+                    if (!Ids::isMediaId($name) || isset($referenced[$name])) {
                         continue;
                     }
                     $folder = "$root/$name";
@@ -296,7 +298,7 @@ final class MediaLibrary
         $dir = $this->p->entries() . '/' . self::TYPE;
         $found = null;
         foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $id) {
-            if (!self::isMediaId($id) || $this->folderOf($id) === null) {
+            if (!Ids::isMediaId($id) || $this->folderOf($id) === null) {
                 continue;
             }
             $versions = $this->e->versions(self::TYPE, $id);
@@ -317,7 +319,7 @@ final class MediaLibrary
     private function newId(): string
     {
         for ($i = 0; $i < 100; $i++) {
-            $id = 'm_' . bin2hex(random_bytes(6));
+            $id = $this->idSource !== null ? ($this->idSource)() : 'm_' . bin2hex(random_bytes(6));
             if (!$this->idTaken($id)) {
                 return $id;
             }
@@ -384,10 +386,5 @@ final class MediaLibrary
             'version' => $e->version,
             'at' => $e->meta->at,
         ];
-    }
-
-    private static function isMediaId(string $id): bool
-    {
-        return preg_match('/^m_[0-9a-f]{12}$/D', $id) === 1;
     }
 }

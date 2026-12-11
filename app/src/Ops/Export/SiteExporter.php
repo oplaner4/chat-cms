@@ -8,6 +8,7 @@ use ChatCms\Actor;
 use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Clock;
+use ChatCms\Ids;
 use ChatCms\Media\DownloadExtensions;
 use ChatCms\Store\WriteLock;
 
@@ -48,7 +49,7 @@ final class SiteExporter
     /** A private download as the site stores it: files/<media id>/<stored name>. Export writes and restore accepts exactly this. */
     public static function privateFileAllowed(string $id, string $name): bool
     {
-        return preg_match('/^m_[0-9a-f]{12}$/D', $id) === 1 && DownloadExtensions::servableName($name);
+        return Ids::isMediaId($id) && DownloadExtensions::servableName($name);
     }
 
     private readonly \Closure $zipAvailable;
@@ -91,8 +92,10 @@ final class SiteExporter
             $media = is_dir($p->media()) ? self::files($p->media(), [], false) : [];
             $private = is_dir($p->files()) ? self::privateFiles(self::files($p->files(), [], false)) : [];
             $mediaBytes = 0;
-            foreach ($media + $private as $abs) {
-                $mediaBytes += (int) filesize($abs);
+            foreach ([$media, $private] as $files) {
+                foreach ($files as $abs) {
+                    $mediaBytes += (int) filesize($abs);
+                }
             }
             $withMedia = $mediaBytes <= $this->app->config->exportMaxMediaBytes;
 

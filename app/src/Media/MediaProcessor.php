@@ -122,8 +122,7 @@ final class MediaProcessor
             $message = 'This type of file is not accepted. Please upload ' . $types->describe() . '.';
             $listed = array_map(static fn (string $e): string => ".$e", $this->limits->downloads()->list());
             if ($fileName === null && $listed !== []) {
-                $last = array_pop($listed);
-                $message .= ' If it is a ' . ($listed === [] ? $last : implode(', ', $listed) . " or $last") . " file, send the file's name with it.";
+                $message .= ' If it is a ' . MediaTypes::orList($listed) . " file, send the file's name with it.";
             }
             throw new MediaRejected('unsupported_type', $message);
         }

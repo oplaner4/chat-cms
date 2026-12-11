@@ -29,9 +29,14 @@ final class Ids
         return $v;
     }
 
+    public static function isMediaId(string $v): bool
+    {
+        return preg_match('/^m_[0-9a-f]{12}$/D', $v) === 1;
+    }
+
     public static function mediaId(string $v): string
     {
-        return preg_match('/^m_[0-9a-f]{12}$/D', $v) === 1 ? $v : throw new InvalidId('media', $v);
+        return self::isMediaId($v) ? $v : throw new InvalidId('media', $v);
     }
 
     public static function release(int $n): string

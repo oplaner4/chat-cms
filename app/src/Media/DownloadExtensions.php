@@ -63,7 +63,8 @@ final class DownloadExtensions
         if (!is_array($raw) || !array_is_list($raw)) {
             return 'media.download_extensions must be a list of file name extensions, such as [\'ifc\', \'dwg\']';
         }
-        if (count(array_unique($raw, SORT_REGULAR)) !== count($raw)) {
+        // Only text can be compared for duplicates; any other value is reported by the loop below.
+        if (count(array_filter($raw, is_string(...))) === count($raw) && count(array_unique($raw)) !== count($raw)) {
             return 'media.download_extensions must be a list of distinct extensions';
         }
         $catalogue = self::catalogue();
