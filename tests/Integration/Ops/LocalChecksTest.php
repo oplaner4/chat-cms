@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 
 final class LocalChecksTest extends TestCase
 {
-    private const IDS = ['php_version', 'ext_required', 'disabled_functions', 'ext_zip', 'ext_exif', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
+    private const IDS = ['php_version', 'ext_required', 'disabled_functions', 'ext_zip', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
         'pointer', 'keys', 'allow_setup', 'signin', 'users', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built', 'islands_built'];
 
     private TempSite $site;
@@ -129,7 +129,7 @@ final class LocalChecksTest extends TestCase
             ini: static fn (string $n): string => $n === 'memory_limit' ? '128M' : '',
         ));
         self::assertSame('warn', $by['ext_zip']->status);
-        self::assertSame('warn', $by['ext_exif']->status);
+        self::assertArrayNotHasKey('ext_exif', $by, 'orientation is read without the exif extension');
         self::assertSame('ok', $by['ext_required']->status);
         self::assertSame('warn', $by['memory_limit']->status);
         self::assertStringContainsString('about 7 megapixels', $by['memory_limit']->message);

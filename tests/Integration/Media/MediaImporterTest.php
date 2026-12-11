@@ -42,7 +42,7 @@ final class MediaImporterTest extends TestCase
     private function importer(\Closure $transport, bool $allowHttp = false, array $ips = ['93.184.216.34']): MediaImporter
     {
         $config = new Config('https://example.com', false, 20, [], [], null, ['allow_http_import' => $allowHttp] + Config::MEDIA_DEFAULTS);
-        $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true, 'exif' => true]);
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true]);
         $p = $this->site->paths;
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
         $lib = new MediaLibrary($p, new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);

@@ -77,8 +77,8 @@ is refused until they no longer use it); with `confirm: true` it deletes the fil
 broken image). Uploads that no page has ever used become eligible for automatic
 clean-up after 7 days.
 
-**`exif` recommended.** With PHP's `exif` extension, photos are turned the right way up from their camera orientation;
-without it they are kept as stored and the upload reports `orientation_not_checked`.
+**Orientation.** JPEG photos are turned the right way up from their camera orientation; no PHP extension is needed. A
+WebP carrying camera data is kept as stored and the upload reports `orientation_not_checked`.
 
 ## Not supported
 

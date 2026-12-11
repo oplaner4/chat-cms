@@ -20,8 +20,8 @@ the first line they print says which, and why. `--docker` as the first argument,
 `scripts/release` uses the local PHP the same way when Composer is installed too (its own `--docker` option forces the
 container); the release workflow builds in the container. `scripts/css` does the same with a local `tailwindcss` of the
 pinned version (see Styling). All of them share `scripts/lib/local-or-docker.sh`. `scripts/test-http` always needs
-Docker. Optional: the `exif` extension and the `rsync` program;
-without them a few tests are skipped.
+Docker. Optional: the `rsync` program;
+without it a few tests are skipped.
 
 **On Windows,** clone the repository inside WSL2 (for example to `~/chat-cms` in Ubuntu on WSL) and work from there,
 with PHP installed in WSL or with Docker Desktop's WSL integration. A clone on the Windows drive works, but Docker

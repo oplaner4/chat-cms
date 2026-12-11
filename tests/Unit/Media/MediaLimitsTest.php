@@ -78,11 +78,7 @@ final class MediaLimitsTest extends TestCase
     public function test_variant_widths_ascending_and_caps(): void
     {
         self::assertSame([800, 1600], $this->limits(media: ['variant_widths' => [1600, 800]])->variantWidths());
-        $l = $this->limits(caps: static fn (): array => ['webp' => true, 'exif' => false]);
-        self::assertTrue($l->webp());
-        self::assertFalse($l->exif());
-        $l = $this->limits(caps: static fn (): array => ['webp' => false, 'exif' => true]);
-        self::assertFalse($l->webp());
-        self::assertTrue($l->exif());
+        self::assertTrue($this->limits(caps: static fn (): array => ['webp' => true])->webp());
+        self::assertFalse($this->limits(caps: static fn (): array => ['webp' => false])->webp());
     }
 }
