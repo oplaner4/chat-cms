@@ -49,4 +49,12 @@ final class LinksTest extends TestCase
         self::assertSame('/media?x=1', Links::withPrefix('/media?x=1', '/_preview'));
         self::assertSame('/_preview/mediakit/', Links::withPrefix('/mediakit/', '/_preview'));
     }
+
+    public function test_files_urls_count_as_media(): void
+    {
+        self::assertTrue(Links::isMedia('/_files/m_000000000001/a.ifc'));
+        self::assertTrue(Links::isMedia('/_files'));
+        self::assertFalse(Links::isMedia('/_filesx'));
+        self::assertSame('/_files/m_000000000001/a.ifc', Links::withPrefix('/_files/m_000000000001/a.ifc', '/_preview'));
+    }
 }

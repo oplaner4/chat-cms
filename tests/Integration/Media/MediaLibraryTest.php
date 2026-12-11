@@ -37,7 +37,7 @@ final class MediaLibraryTest extends TestCase
         $p = $this->site->paths;
         $this->public = $p->public;
         $limits = new MediaLimits(
-            new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS),
+            new Config('https://example.com', false, 20, [], [], null, ['download_extensions' => ['ifc']] + Config::MEDIA_DEFAULTS),
             static fn (string $n): string => '-1',
             static fn (): array => ['webp' => true],
         );
@@ -230,6 +230,64 @@ final class MediaLibraryTest extends TestCase
         $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator);
         $m = $snapshot->media($r->id);
         self::assertSame(['application/pdf', strlen(ImageFixtures::pdf()), "/media/{$r->id}/prices.pdf"], [$m['mime'], $m['bytes'], $m['url']]);
+    }
+
+    public function test_listed_download_goes_to_data_files(): void
+    {
+        $p = $this->site->paths;
+        $id = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'Model.ifc')->id;
+
+        self::assertFileExists($p->files() . "/$id/model.ifc");
+        self::assertDirectoryDoesNotExist($p->media() . "/$id");
+        self::assertSame("/_files/$id/model.ifc", $this->lib->get($id)['url']);
+        $data = $this->s->draft->get('media', $id)->data;
+        self::assertSame(['private', "$id/model.ifc", 'application/octet-stream'], [$data['store'], $data['file'], $data['mime']]);
+        self::assertSame([], array_values(array_diff(scandir($p->filesStaging()), ['.', '..'])));
+    }
+
+    public function test_dedupe_across_locations(): void
+    {
+        $bytes = ImageFixtures::pdf();
+        $first = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'a.pdf');
+        $again = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'b.ifc');
+
+        self::assertTrue($again->deduplicated);
+        self::assertSame($first->id, $again->id);
+        self::assertDirectoryDoesNotExist($this->site->paths->files() . '/' . $first->id);
+    }
+
+    public function test_ids_never_collide_across_locations(): void
+    {
+        $p = $this->site->paths;
+        $taken = new \ReflectionMethod($this->lib, 'idTaken');
+        self::assertFalse($taken->invoke($this->lib, 'm_000000000001'));
+        mkdir($p->files() . '/m_000000000001', 0770, true);
+        self::assertTrue($taken->invoke($this->lib, 'm_000000000001'));
+    }
+
+    public function test_purge_and_sweep_cover_data_files(): void
+    {
+        $p = $this->site->paths;
+        $purged = $this->lib->add(Actors::editor(), 'one', '', null, 'upload', null, 'one.ifc')->id;
+        self::assertTrue($this->lib->purge(Actors::publisher(), $purged, true)['purged']);
+        self::assertDirectoryDoesNotExist($p->files() . "/$purged");
+
+        $abandoned = $this->lib->add(Actors::editor(), 'two', '', null, 'upload', null, 'two.ifc')->id;
+        $stale = $p->filesStaging() . '/x';
+        mkdir($stale, 0770, true);
+        touch($stale, time() - 7200);
+        $this->s->clock->advance('+8 days');
+        self::assertSame([$abandoned], $this->lib->sweepAbandoned());
+        self::assertDirectoryDoesNotExist($p->files() . "/$abandoned");
+        self::assertDirectoryDoesNotExist($stale);
+    }
+
+    public function test_template_media_gives_files_url(): void
+    {
+        $r = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'Model.ifc');
+        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator);
+        self::assertSame("/_files/{$r->id}/model.ifc", $snapshot->media($r->id)['url']);
+        self::assertArrayHasKey("/_files/{$r->id}/model.ifc", $snapshot->mediaUrls());
     }
 
     public function test_entry_tools_still_refuse_media(): void

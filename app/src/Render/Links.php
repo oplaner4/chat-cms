@@ -34,11 +34,12 @@ final class Links
         return rtrim($prefix, '/') . $href;
     }
 
-    /** Media files are served from /media/ in every mode, so they never get a prefix. */
+    /** Media files are served from /media/ and /_files/ in every mode, so they never get a prefix. */
     public static function isMedia(string $href): bool
     {
         $path = (string) preg_replace('/[?#].*$/s', '', $href);
-        return $path === '/media' || str_starts_with($path, '/media/');
+        return $path === '/media' || str_starts_with($path, '/media/')
+            || $path === '/_files' || str_starts_with($path, '/_files/');
     }
 
     private static function isSiteRelative(string $href): bool

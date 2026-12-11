@@ -108,13 +108,14 @@ final class Cleanup
 
     private function countStaleStaging(): int
     {
-        $staging = $this->app->paths->mediaStaging();
         $old = time() - self::STAGING_MAX_AGE;   // real time, like sweepAbandoned()
         $n = 0;
-        foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
-            $path = "$staging/$name";
-            if ($name !== '.' && $name !== '..' && !is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
-                $n++;
+        foreach ([$this->app->paths->mediaStaging(), $this->app->paths->filesStaging()] as $staging) {
+            foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
+                $path = "$staging/$name";
+                if ($name !== '.' && $name !== '..' && !is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
+                    $n++;
+                }
             }
         }
         return $n;
