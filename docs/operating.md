@@ -44,15 +44,16 @@ unreadable (the `users` check fails, `cms check` too). Repair it, or restore it 
 A publisher asks the agent for a backup (`export_site`) or runs `php app/bin/cms backup` on the server. The zip holds
 `data/` without sign-in keys, sessions, locks, caches and the `data/logs/` folder. The audit log
 (`data/audit-YYYY.log`: user ids, actions and refused sign-ins, no secrets or IP addresses) and `data/setup.log` are
-included. It also holds `public_html/media/` while that is at most `export_max_media_bytes` (default 200 MB). Above
-that, copy `public_html/media/` by FTP. The download link works once, for 15 minutes, and only in a browser where the
+included. It also holds `public_html/media/` (as `media/`) and the listed downloads of `data/files/` (as `files/`)
+while together they are at most `export_max_media_bytes` (default 200 MB). Above that, copy `public_html/media/` and
+`data/files/` by FTP. The download link works once, for 15 minutes, and only in a browser where the
 publisher who asked is signed in to the site. Exports are kept in `data/exports/` for 24 hours, at most the three
-newest. Without PHP's `zip` extension, copy `data/` and `public_html/media/` by FTP instead.
+newest. Without PHP's `zip` extension, copy `data/` (with `data/files/`) and `public_html/media/` by FTP instead.
 
 ### Restore by FTP
 
-Unzip the backup on your computer. Upload its `data/` contents into the site's `data/` folder and its `media/`
-contents into `public_html/media/`. Then ask the agent to `rerender` (or run `php app/bin/cms render`).
+Unzip the backup on your computer. Upload its `data/` contents into the site's `data/` folder, its `media/`
+contents into `public_html/media/` and its `files/` contents (the listed downloads) into `data/files/`. Then ask the agent to `rerender` (or run `php app/bin/cms render`).
 
 When the site's history differs from the backup's (for example after a re-install), first delete the
 `public_html/releases/r_*` folders. **Replace** `data/entries/` and `data/releases/` rather than merging into them:
