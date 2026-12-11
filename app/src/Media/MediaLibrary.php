@@ -247,46 +247,49 @@ final class MediaLibrary
                         continue;
                     }
                     $folder = "$root/$name";
-                    if (is_link($folder) || !is_dir($folder)) {
+                    if (is_link($folder) || !is_dir($folder) || !$this->abandoned($name, $folder, $cutoff)) {
                         continue;
-                    }
-                    $versions = $this->e->versions(self::TYPE, $name);
-                    if ($versions === []) {
-                        // Orphan folder without any entry: judged by the file system's own time, not the injected clock.
-                        if ((int) filemtime($folder) >= time() - 7 * 86400) {
-                            continue;
-                        }
-                    } else {
-                        // The latest version: media brought back by a re-upload gets a fresh 7 days.
-                        try {
-                            $latest = $this->e->get(self::TYPE, $name, $versions[count($versions) - 1]);
-                            $created = $latest === null ? null : new \DateTimeImmutable($latest->meta->at);
-                        } catch (\Throwable) {
-                            $created = null;   // unreadable or malformed: keep it and carry on
-                        }
-                        if ($created === null || $created >= $cutoff) {
-                            continue;
-                        }
                     }
                     $this->draft->removeMedia(null, $name, 'media.sweep', true);
                     Fs::removeTree($folder);
                     $swept[] = $name;
                 }
             }
-            $old = time() - 3600;
-            foreach ([$this->p->mediaStaging(), $this->p->filesStaging()] as $staging) {
-                foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
-                    if ($name === '.' || $name === '..') {
-                        continue;
-                    }
-                    $path = "$staging/$name";
-                    if (!is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
-                        Fs::removeTree($path);
-                    }
-                }
-            }
+            $this->clearStaleStaging();
             return $swept;
         });
+    }
+
+    /** Whether an unreferenced media folder is old enough to sweep. */
+    private function abandoned(string $id, string $folder, \DateTimeImmutable $cutoff): bool
+    {
+        $versions = $this->e->versions(self::TYPE, $id);
+        if ($versions === []) {
+            // Orphan folder without any entry: judged by the file system's own time, not the injected clock.
+            return (int) filemtime($folder) < time() - 7 * 86400;
+        }
+        // The latest version: media brought back by a re-upload gets a fresh 7 days.
+        try {
+            $latest = $this->e->get(self::TYPE, $id, $versions[count($versions) - 1]);
+            $created = $latest === null ? null : new \DateTimeImmutable($latest->meta->at);
+        } catch (\Throwable) {
+            $created = null;   // unreadable or malformed: keep it and carry on
+        }
+        return $created !== null && $created < $cutoff;
+    }
+
+    /** Removes staging folders older than 1 hour, in both storage locations. Caller holds the write lock. */
+    private function clearStaleStaging(): void
+    {
+        $old = time() - 3600;
+        foreach ([$this->p->mediaStaging(), $this->p->filesStaging()] as $staging) {
+            foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
+                $path = "$staging/$name";
+                if ($name !== '.' && $name !== '..' && !is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
+                    Fs::removeTree($path);
+                }
+            }
+        }
     }
 
     /**
