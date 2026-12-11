@@ -134,6 +134,19 @@ final class LocalChecksTest extends TestCase
         self::assertSame('warn', $by['memory_limit']->status);
         self::assertStringContainsString('about 7 megapixels', $by['memory_limit']->message);
 
+        $ini = ['memory_limit' => '128M'];
+        $raised = new LocalChecks(
+            App::boot($this->site->paths, new Config('https://example.com', false, 20, []), new FixedClock('2026-12-04T10:00:00Z')),
+            null,
+            static function (string $n) use (&$ini): string { return $ini[$n] ?? ''; },
+            static fn (string $n): string|false => false,
+            static function (string $n, string $v) use (&$ini): bool { $ini[$n] = $v; return true; },
+        );
+        $r = self::byId($raised)['memory_limit'];
+        self::assertSame('ok', $r->status);
+        self::assertStringContainsString('128M and is raised', $r->message);
+        self::assertStringContainsString('about 25 megapixels', $r->message);
+
         $by = self::byId($this->checks(ext: static fn (string $n): bool => $n !== 'gd' && $n !== 'curl'));
         self::assertSame('fail', $by['ext_required']->status);
         self::assertStringContainsString('gd, curl', $by['ext_required']->message);

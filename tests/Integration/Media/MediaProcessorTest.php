@@ -231,7 +231,8 @@ final class MediaProcessorTest extends TestCase
 
     /**
      * The real memory_limit, in a child process: the largest image the pixel budget allows at
-     * 256M must be processed without exhausting memory.
+     * 256M must be processed without exhausting memory. ini_set is turned off, so MediaLimits
+     * cannot raise the limit and the budget itself is what is measured.
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('nearLimitImages')]
     public function test_largest_allowed_image_fits_in_memory_at_256m(string $kind): void
@@ -240,7 +241,7 @@ final class MediaProcessorTest extends TestCase
             self::markTestSkipped('exif extension not loaded');
         }
         $proc = proc_open(
-            [PHP_BINARY, '-d', 'memory_limit=256M', __DIR__ . '/../../Support/process_image.php', $kind, $this->dir],
+            [PHP_BINARY, '-d', 'memory_limit=256M', '-d', 'disable_functions=ini_set', __DIR__ . '/../../Support/process_image.php', $kind, $this->dir],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
         );
@@ -254,6 +255,24 @@ final class MediaProcessorTest extends TestCase
         self::assertGreaterThan(0.999 * $r['max_pixels'], $r['pixels'], 'the image is at the limit');
         self::assertSame([800, 1600], array_keys($r['variants']));
         self::assertLessThan(256 * 1048576, $r['peak']);
+    }
+
+    /** At PHP's default 128M the limit is raised for the request, so the configured 25 megapixels are processed. */
+    public function test_low_memory_limit_is_raised_for_a_full_size_image(): void
+    {
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'memory_limit=128M', __DIR__ . '/../../Support/process_image.php', 'jpeg', $this->dir],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        $code = proc_close($proc);
+        self::assertSame(0, $code, "child failed: $out $err");
+        $r = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(25_000_000, $r['max_pixels']);
+        self::assertGreaterThan(0.999 * 25_000_000, $r['pixels']);
+        self::assertSame([800, 1600], array_keys($r['variants']));
     }
 
     public function test_byte_limit_and_empty(): void

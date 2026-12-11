@@ -30,16 +30,19 @@ final class LocalChecks
 
     private \Closure $extLoaded;
     private \Closure $ini;
+    private ?\Closure $setIni;
     private \Closure $env;
 
     /**
      * @param ?\Closure(string $name): bool $extLoaded
      * @param ?\Closure(string $ini): string $ini
      * @param ?\Closure(string $name): (string|false) $env
+     * @param ?\Closure(string $name, string $value): bool $setIni ini_set by default (MediaLimits'); none with a replaced $ini
      */
-    public function __construct(private App $app, ?\Closure $extLoaded = null, ?\Closure $ini = null, ?\Closure $env = null)
+    public function __construct(private App $app, ?\Closure $extLoaded = null, ?\Closure $ini = null, ?\Closure $env = null, ?\Closure $setIni = null)
     {
         $this->extLoaded = $extLoaded ?? static fn (string $n): bool => extension_loaded($n);
+        $this->setIni = $setIni ?? ($ini === null ? null : static fn (): bool => false);
         $this->ini = $ini ?? static fn (string $n): string => (string) ini_get($n);
         $this->env = $env ?? static fn (string $n): string|false => getenv($n);
     }
@@ -47,7 +50,9 @@ final class LocalChecks
     /** @return list<CheckResult> */
     public function run(): array
     {
-        $limits = new MediaLimits($this->app->config, $this->ini);
+        $limits = $this->setIni === null
+            ? new MediaLimits($this->app->config)
+            : new MediaLimits($this->app->config, $this->ini, null, $this->setIni);
         return [
             $this->phpVersion(),
             $this->extRequired(),
@@ -132,10 +137,13 @@ final class LocalChecks
     {
         $raw = ($this->ini)('memory_limit');
         $mem = MediaLimits::iniBytes($raw);
-        $mp = round($limits->maxPixels() / 1_000_000, 1);
+        $mp = round($limits->maxPixels() / 1_000_000, 1);   // may raise memory_limit for this request
         $mpText = rtrim(rtrim(number_format($mp, 1, '.', ''), '0'), '.');
+        if (($this->ini)('memory_limit') !== $raw) {
+            return new CheckResult('memory_limit', 'ok', "memory_limit is $raw and is raised while images are processed: images up to about $mpText megapixels can be processed");
+        }
         if ($mem > 0 && $mem < 256 * 1048576) {
-            return new CheckResult('memory_limit', 'warn', "memory_limit is $raw (256M or more is recommended): images up to about $mpText megapixels can be processed");
+            return new CheckResult('memory_limit', 'warn', "memory_limit is $raw (256M or more is recommended, and chat-cms could not raise it): images up to about $mpText megapixels can be processed");
         }
         return new CheckResult('memory_limit', 'ok', 'memory_limit is ' . ($mem > 0 ? $raw : 'unlimited') . ": images up to about $mpText megapixels can be processed");
     }
