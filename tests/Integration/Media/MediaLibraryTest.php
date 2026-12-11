@@ -245,15 +245,38 @@ final class MediaLibraryTest extends TestCase
         self::assertSame([], array_values(array_diff(scandir($p->filesStaging()), ['.', '..'])));
     }
 
-    public function test_dedupe_across_locations(): void
+    public function test_checked_upload_never_dedupes_onto_a_listed_download(): void
     {
         $bytes = ImageFixtures::pdf();
-        $first = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'a.pdf');
-        $again = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'b.ifc');
+        $listed = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'photo.ifc');
+        $checked = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'photo.pdf');
+
+        self::assertFalse($checked->deduplicated);
+        self::assertNotSame($listed->id, $checked->id);
+        self::assertDirectoryExists($this->site->paths->files() . '/' . $listed->id);
+        self::assertDirectoryExists($this->site->paths->media() . '/' . $checked->id);
+    }
+
+    public function test_listed_download_never_dedupes_onto_a_checked_file(): void
+    {
+        $bytes = ImageFixtures::pdf();
+        $checked = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'photo.pdf');
+        $listed = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'photo.ifc');
+
+        self::assertFalse($listed->deduplicated);
+        self::assertNotSame($checked->id, $listed->id);
+        self::assertDirectoryExists($this->site->paths->files() . '/' . $listed->id);
+        self::assertSame('private', $this->s->draft->get('media', $listed->id)->data['store']);
+        self::assertArrayNotHasKey('store', $this->s->draft->get('media', $checked->id)->data);
+    }
+
+    public function test_same_tier_still_dedupes(): void
+    {
+        $first = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'a.ifc');
+        $again = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'b.ifc');
 
         self::assertTrue($again->deduplicated);
         self::assertSame($first->id, $again->id);
-        self::assertDirectoryDoesNotExist($this->site->paths->files() . '/' . $first->id);
     }
 
     public function test_ids_never_collide_across_locations(): void

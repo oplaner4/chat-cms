@@ -26,7 +26,7 @@ use ChatCms\Store\WriteLock;
 
 /**
  * The media library: files live in public_html/media/<id>/ (listed downloads in data/files/<id>/), their entries (built-in type `media`)
- * in the shared draft. URLs returned here are site-relative (/media/...).
+ * in the shared draft. URLs returned here are site-relative (/media/..., or /_files/<id>/<name> for a listed download).
  */
 final class MediaLibrary
 {
@@ -67,7 +67,7 @@ final class MediaLibrary
             }
             return $this->lock->run(function () use ($a, $pm, $alt, $caption, $source, $sourceHost, $staging): AddResult {
                 $details = ['source' => $source] + ($sourceHost !== null ? ['host' => $sourceHost] : []);
-                $dup = $this->findDuplicate($pm->sha256);
+                $dup = $this->findDuplicate($pm->sha256, $pm->private);
                 if ($dup !== null) {
                     if (!$this->draft->mediaExists($dup->id)) {
                         $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, $details);
@@ -288,10 +288,10 @@ final class MediaLibrary
     }
 
     /**
-     * A stored media entry with this sha256 whose folder still exists (a purged id is never reused);
+     * A stored media entry in the same tier (checked or private) with this sha256 whose folder still exists (a purged id is never reused);
      * one in the draft wins. Caller holds the write lock.
      */
-    private function findDuplicate(string $sha256): ?EntryVersion
+    private function findDuplicate(string $sha256, bool $private): ?EntryVersion
     {
         $dir = $this->p->entries() . '/' . self::TYPE;
         $found = null;
@@ -301,7 +301,8 @@ final class MediaLibrary
             }
             $versions = $this->e->versions(self::TYPE, $id);
             $latest = $versions === [] ? null : $this->e->get(self::TYPE, $id, $versions[count($versions) - 1]);
-            if ($latest === null || ($latest->data['sha256'] ?? null) !== $sha256) {
+            if ($latest === null || ($latest->data['sha256'] ?? null) !== $sha256
+                || (($latest->data['store'] ?? null) === 'private') !== $private) {
                 continue;
             }
             if ($this->draft->mediaExists($id)) {
