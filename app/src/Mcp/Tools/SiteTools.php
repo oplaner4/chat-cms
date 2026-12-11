@@ -93,6 +93,7 @@ final class SiteTools
             'max_bytes' => $limits->maxBytes(),
             'max_pixels' => $limits->maxPixels(),
             'types' => $limits->types()->names(),
+            'download_extensions' => $limits->downloads()->list(),
             'variant_widths' => $limits->variantWidths(),
             'webp_variants' => $limits->webp(),
             'public_before_publish' => 'Uploaded files are reachable by their direct link immediately, before the page using them is published.',

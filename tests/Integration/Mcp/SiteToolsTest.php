@@ -52,6 +52,13 @@ final class SiteToolsTest extends TestCase
         self::assertSame(['png', 'pdf'], $h->call('describe_site', [], 'bob')['structured']['media']['types']);
     }
 
+    public function test_describe_site_reports_download_extensions(): void
+    {
+        self::assertSame([], $this->h->call('describe_site', [], 'bob')['structured']['media']['download_extensions']);
+        $h = McpHarness::create(null, ['media' => ['download_extensions' => ['ifc']]]);
+        self::assertSame(['ifc'], $h->call('describe_site', [], 'bob')['structured']['media']['download_extensions']);
+    }
+
     public function test_describe_site_reports_media_limits(): void
     {
         $m = $this->h->call('describe_site', [], 'bob')['structured']['media'];
