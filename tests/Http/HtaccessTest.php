@@ -137,6 +137,40 @@ final class HtaccessTest extends TestCase
         self::assertSame('Not found', $r['body']);
     }
 
+    public function test_listed_download_is_served_through_php(): void
+    {
+        $files = $this->siteDir() . '/data/files';
+        $dir = "$files/m_00000000d0a1";
+        $this->write($files, null);
+        $this->write($dir, null);
+        $content = "ISO-10303-21;\nHEADER;\nENDSEC;\n";
+        $this->write("$dir/model.ifc", $content);
+        $url = '/_files/m_00000000d0a1/model.ifc';
+
+        $get = $this->request('GET', $url);
+        self::assertSame(200, $get['status']);
+        self::assertSame($content, $get['body']);
+        self::assertSame('application/octet-stream', $get['headers']['content-type'] ?? '');
+        self::assertSame('attachment; filename="model.ifc"', $get['headers']['content-disposition'] ?? '');
+        self::assertSame('nosniff', $get['headers']['x-content-type-options'] ?? '');
+        self::assertSame("default-src 'none'; sandbox", $get['headers']['content-security-policy'] ?? '');
+        self::assertSame('bytes', $get['headers']['accept-ranges'] ?? '');
+        self::assertArrayNotHasKey('set-cookie', $get['headers']);
+
+        $head = $this->request('HEAD', $url);
+        self::assertSame(200, $head['status']);
+        // Apache may drop the length of a HEAD answer (it does on both test hosts), but must never send a wrong one.
+        self::assertContains($head['headers']['content-length'] ?? (string) strlen($content), [(string) strlen($content)]);
+        self::assertSame('', $head['body']);
+        self::assertArrayNotHasKey('set-cookie', $head['headers']);
+
+        $range = $this->request('GET', $url, headers: ['Range' => 'bytes=0-0']);
+        self::assertSame(206, $range['status']);
+        self::assertSame('I', $range['body']);
+        self::assertSame('bytes 0-0/' . strlen($content), $range['headers']['content-range'] ?? '');
+        self::assertArrayNotHasKey('set-cookie', $range['headers']);
+    }
+
     public function test_media_never_executes(): void
     {
         $dir = $this->siteDir() . '/' . self::MEDIA;
