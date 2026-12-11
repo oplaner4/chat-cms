@@ -85,17 +85,11 @@ final class DownloadExtensions
     /**
      * A file name the library stores a listed download under: a slug, one dot and an extension the server never runs.
      * Catalogue extensions pass: a private file stays served and backed up if a later release adds its type to the
-     * catalogue. Config and restore are stricter, see storedNameAllowed().
+     * catalogue. Config is stricter: it refuses catalogue extensions.
      */
     public static function servableName(string $name): bool
     {
         return preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-z0-9]{1,10})$/D', $name, $m) === 1 && !self::blocked($m[1]);
-    }
-
-    /** A servable name that a site could list today: its extension is not one the catalogue checks. Restore uses this. */
-    public static function storedNameAllowed(string $name): bool
-    {
-        return self::servableName($name) && !in_array(substr($name, (int) strrpos($name, '.') + 1), self::catalogue(), true);
     }
 
     private static function blocked(string $ext): bool
