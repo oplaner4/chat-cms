@@ -34,15 +34,24 @@ final class MediaLibraryTest extends TestCase
     {
         $this->site = TempSite::create();
         $this->s = new SiteServices($this->site, new FixedClock('2026-12-04T10:00:00Z'));
+        $this->public = $this->site->paths->public;
+        $this->lib = $this->library();
+    }
+
+    /**
+     * @param list<string> $downloads media.download_extensions of the site
+     * @param (\Closure(): string)|null $idSource candidate ids, instead of random ones
+     */
+    private function library(array $downloads = [], ?\Closure $idSource = null): MediaLibrary
+    {
         $p = $this->site->paths;
-        $this->public = $p->public;
         $limits = new MediaLimits(
-            new Config('https://example.com', false, 20, [], [], null, ['download_extensions' => ['ifc']] + Config::MEDIA_DEFAULTS),
+            new Config('https://example.com', false, 20, [], [], null, ['download_extensions' => $downloads] + Config::MEDIA_DEFAULTS),
             static fn (string $n): string => '-1',
             static fn (): array => ['webp' => true],
         );
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
-        $this->lib = new MediaLibrary($p, new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
+        return new MediaLibrary($p, new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock, $idSource);
     }
 
     protected function tearDown(): void
@@ -234,6 +243,7 @@ final class MediaLibraryTest extends TestCase
 
     public function test_listed_download_goes_to_data_files(): void
     {
+        $this->lib = $this->library(['ifc']);
         $p = $this->site->paths;
         $id = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'Model.ifc')->id;
 
@@ -247,6 +257,7 @@ final class MediaLibraryTest extends TestCase
 
     public function test_checked_upload_never_dedupes_onto_a_listed_download(): void
     {
+        $this->lib = $this->library(['ifc']);
         $bytes = ImageFixtures::pdf();
         $listed = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'photo.ifc');
         $checked = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'photo.pdf');
@@ -259,6 +270,7 @@ final class MediaLibraryTest extends TestCase
 
     public function test_listed_download_never_dedupes_onto_a_checked_file(): void
     {
+        $this->lib = $this->library(['ifc']);
         $bytes = ImageFixtures::pdf();
         $checked = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'photo.pdf');
         $listed = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'photo.ifc');
@@ -272,6 +284,7 @@ final class MediaLibraryTest extends TestCase
 
     public function test_same_tier_still_dedupes(): void
     {
+        $this->lib = $this->library(['ifc']);
         $first = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'a.ifc');
         $again = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'b.ifc');
 
@@ -279,17 +292,26 @@ final class MediaLibraryTest extends TestCase
         self::assertSame($first->id, $again->id);
     }
 
-    public function test_ids_never_collide_across_locations(): void
+    public function test_new_ids_skip_ids_taken_in_either_location_or_by_an_entry(): void
     {
         $p = $this->site->paths;
-        $taken = new \ReflectionMethod($this->lib, 'idTaken');
-        self::assertFalse($taken->invoke($this->lib, 'm_000000000001'));
-        mkdir($p->files() . '/m_000000000001', 0770, true);
-        self::assertTrue($taken->invoke($this->lib, 'm_000000000001'));
+        mkdir($p->media() . '/m_000000000001', 0775, true);
+        mkdir($p->files() . '/m_000000000002', 0770, true);
+        mkdir($p->entries() . '/media/m_000000000003', 0775, true);
+        $candidates = ['m_000000000001', 'm_000000000002', 'm_000000000003', 'm_000000000004'];
+        $lib = $this->library([], static function () use (&$candidates): string {
+            return array_shift($candidates);
+        });
+
+        $id = $lib->add(Actors::editor(), ImageFixtures::png(10, 10), 'x')->id;
+
+        self::assertSame('m_000000000004', $id);
+        self::assertSame([], $candidates);
     }
 
     public function test_purge_and_sweep_cover_data_files(): void
     {
+        $this->lib = $this->library(['ifc']);
         $p = $this->site->paths;
         $purged = $this->lib->add(Actors::editor(), 'one', '', null, 'upload', null, 'one.ifc')->id;
         self::assertTrue($this->lib->purge(Actors::publisher(), $purged, true)['purged']);
@@ -307,6 +329,7 @@ final class MediaLibraryTest extends TestCase
 
     public function test_template_media_gives_files_url(): void
     {
+        $this->lib = $this->library(['ifc']);
         $r = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'Model.ifc');
         $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator);
         self::assertSame("/_files/{$r->id}/model.ifc", $snapshot->media($r->id)['url']);

@@ -51,7 +51,8 @@ final class MediaTypes
     /** @return list<string> */
     public static function catalogueExtensions(): array
     {
-        return array_map('strval', array_keys((new self(self::catalogueNames()))->fileExtensions()));
+        static $extensions = null;
+        return $extensions ??= array_map('strval', array_keys((new self(self::catalogueNames()))->fileExtensions()));
     }
 
     /** The extension a file of this type is stored with, for any type in the catalogue; null for any other type. */
@@ -149,7 +150,7 @@ final class MediaTypes
     }
 
     /** @param non-empty-list<string> $names "A, B or C" */
-    private static function orList(array $names): string
+    public static function orList(array $names): string
     {
         $last = array_pop($names);
         return $names === [] ? $last : implode(', ', $names) . ' or ' . $last;

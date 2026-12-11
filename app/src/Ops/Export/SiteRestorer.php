@@ -6,6 +6,7 @@ namespace ChatCms\Ops\Export;
 
 use ChatCms\Error\Busy;
 use ChatCms\Fs;
+use ChatCms\Ids;
 use ChatCms\Install\Installer;
 use ChatCms\Paths;
 use ChatCms\Store\PublishLock;
@@ -302,7 +303,7 @@ final class SiteRestorer
     private static function privatePathAllowed(array $segments, bool $isFile): bool
     {
         return match (count($segments)) {
-            1 => !$isFile && preg_match('/^m_[0-9a-f]{12}$/D', $segments[0]) === 1,
+            1 => !$isFile && Ids::isMediaId($segments[0]),
             2 => $isFile && SiteExporter::privateFileAllowed($segments[0], $segments[1]),
             default => false,
         };

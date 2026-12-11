@@ -137,7 +137,7 @@ final class App
                 if ($dir[0] === '.' || !is_dir("$files/$dir")) {
                     continue;
                 }
-                foreach (scandir("$files/$dir") ?: [] as $name) {
+                foreach (@scandir("$files/$dir") ?: [] as $name) {
                     if ($name[0] !== '.' && is_file("$files/$dir/$name")) {
                         return substr($p->data, strlen($p->public)) . "/files/$dir/" . rawurlencode($name);
                     }

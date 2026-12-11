@@ -26,8 +26,11 @@ final class DownloadExtensionsTest extends TestCase
     {
         self::assertNull(DownloadExtensions::configError(['ifc', 'dwg']));
         self::assertNull(DownloadExtensions::configError(['exe', 'svg', 'html']));
+        foreach (['exe', 'msi', 'dmg'] as $visitorRun) {
+            self::assertNull(DownloadExtensions::configError([$visitorRun]), $visitorRun);
+        }
         self::assertNull(DownloadExtensions::configError([]));
-        foreach (['ifc', ['a' => 'ifc'], ['ifc', 'ifc'], [1]] as $raw) {
+        foreach (['ifc', ['a' => 'ifc'], ['ifc', 'ifc'], [1], [['ifc'], ['ifc']], [1, 1]] as $raw) {
             self::assertStringStartsWith('media.download_extensions must be', (string) DownloadExtensions::configError($raw));
         }
         self::assertStringContainsString('lowercase', (string) DownloadExtensions::configError(['IFC']));
@@ -53,7 +56,7 @@ final class DownloadExtensionsTest extends TestCase
         foreach (['model.ifc', 'a.pdf', 'b.png'] as $ok) {
             self::assertTrue(DownloadExtensions::servableName($ok), $ok);
         }
-        foreach (['x.php', 'x.cfm', 'Model.ifc', '../x.ifc', 'x.ifc.php', "model.ifc\n"] as $bad) {
+        foreach (['x.php', 'x.php7', 'x.php56', 'x.cfm', 'x.ashx', 'x.htaccess', 'Model.ifc', '../x.ifc', 'x.ifc.php', "model.ifc\n"] as $bad) {
             self::assertFalse(DownloadExtensions::servableName($bad), $bad);
         }
     }
