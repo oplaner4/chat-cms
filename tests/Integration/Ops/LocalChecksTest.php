@@ -66,6 +66,18 @@ final class LocalChecksTest extends TestCase
 
     private const ADMIN = ['provider' => 'github', 'id' => 1, 'name' => 'Ann', 'role' => 'admin'];
 
+    public function test_download_extensions_check(): void
+    {
+        $with = fn (array $ext): array => self::byId($this->checks(['media' => [...Config::MEDIA_DEFAULTS, 'download_extensions' => $ext]]));
+        self::assertArrayNotHasKey('download_extensions', $with([]));
+        $ok = $with(['ifc', 'dwg'])['download_extensions'];
+        self::assertSame('ok', $ok->status);
+        self::assertSame('Unchecked downloads: .ifc, .dwg', $ok->message);
+        $warn = $with(['ifc', 'exe', 'msi'])['download_extensions'];
+        self::assertSame('warn', $warn->status);
+        self::assertSame("Downloads of programs (.exe, .msi) are allowed: offering them from the site's domain can get it flagged as unsafe", $warn->message);
+    }
+
     public function test_healthy_site_is_all_ok_or_expected_warnings(): void
     {
         $results = $this->checks(['users' => [self::ADMIN]])->run();

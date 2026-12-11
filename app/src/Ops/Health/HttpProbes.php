@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Ops\Health;
 
 use ChatCms\Config;
+use ChatCms\Media\FileDownloadController;
 use ChatCms\Render\FixedRoutes;
 
 /**
@@ -20,15 +21,18 @@ final class HttpProbes
     private \Closure $http;
     private string $probeBase;
     private ?\Closure $liveId;
+    private ?\Closure $privateFile;
 
     /**
      * @param ?\Closure(string $method, string $url, array<string,string> $headers): array{status:int, headers:array<string,string>, body:string} $http default curl, 5 s timeout, no redirects, TLS verified
      * @param ?string $probeBase default CHATCMS_PROBE_BASE, else the config's base_url
      * @param ?\Closure(): ?string $liveId the live release id, null when none; without it the answer alone decides
+     * @param ?\Closure(): ?string $privateFile the site-relative URL path of one stored private file when data/ is inside the web root, else null
      */
-    public function __construct(private Config $c, ?\Closure $http = null, ?string $probeBase = null, ?\Closure $liveId = null)
+    public function __construct(private Config $c, ?\Closure $http = null, ?string $probeBase = null, ?\Closure $liveId = null, ?\Closure $privateFile = null)
     {
         $this->liveId = $liveId;
+        $this->privateFile = $privateFile;
         $this->http = $http ?? self::curl(...);
         $env = getenv('CHATCMS_PROBE_BASE');
         $this->probeBase = rtrim($probeBase ?? (is_string($env) && $env !== '' ? $env : $c->baseUrl), '/');
@@ -37,7 +41,8 @@ final class HttpProbes
     /** @return list<CheckResult> */
     public function run(): array
     {
-        $ids = ['live_page', 'https', 'private_dirs', 'media_folder', 'live_headers', 'authorization_header', 'upstream'];
+        $files = $this->c->media['download_extensions'] !== [];
+        $ids = ['live_page', 'https', 'private_dirs', 'media_folder', ...($files ? ['files_route'] : []), 'live_headers', 'authorization_header', 'upstream'];
         $reachable = $this->reachable();
         if ($reachable->status === 'fail') {
             return [$reachable, ...array_map(static fn (string $id): CheckResult => new CheckResult($id, 'warn', self::SKIPPED), $ids)];
@@ -50,6 +55,7 @@ final class HttpProbes
             $this->https(),
             $this->privateDirs(),
             $this->mediaFolder(),
+            ...($files ? [$this->filesRoute()] : []),
             $this->liveHeaders($home, $live),
             $this->authorizationHeader(),
             $this->upstream(),
@@ -99,7 +105,12 @@ final class HttpProbes
     {
         $open = [];
         $odd = false;
-        foreach (['/app/config.php' => 'app/', '/data/installed' => 'data/', '/data/audit-' . gmdate('Y') . '.log' => 'data/', '/releases/' => 'releases/'] as $path => $dir) {
+        $paths = ['/app/config.php' => 'app/', '/data/installed' => 'data/', '/data/audit-' . gmdate('Y') . '.log' => 'data/', '/releases/' => 'releases/'];
+        $stored = $this->privateFile === null ? null : ($this->privateFile)();
+        if ($stored !== null) {
+            $paths[$stored] = 'data/';
+        }
+        foreach ($paths as $path => $dir) {
             $r = $this->fetch('GET', $path);
             if ($r !== null && $r['status'] >= 200 && $r['status'] < 300) {
                 $open[$dir] = true;
@@ -124,6 +135,14 @@ final class HttpProbes
         return in_array($r['status'], [403, 404], true)
             ? new CheckResult('media_folder', 'ok', 'The media folder answers as expected')
             : new CheckResult('media_folder', 'warn', 'The media folder answered an unknown file with an unexpected status');
+    }
+
+    private function filesRoute(): CheckResult
+    {
+        $r = $this->fetch('GET', '/_files/m_000000000000/probe.bin');
+        return $r !== null && $r['status'] === 404 && ($r['headers'][strtolower(FileDownloadController::ROUTE_HEADER)] ?? '') === 'files'
+            ? new CheckResult('files_route', 'ok', 'The /_files/ route reaches PHP')
+            : new CheckResult('files_route', 'fail', 'The /_files/ route does not reach PHP; add the _files rule from the shipped public_html/.htaccess');
     }
 
     /** @param ?array{status:int, headers:array<string,string>, body:string} $home */

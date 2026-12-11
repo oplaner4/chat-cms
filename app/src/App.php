@@ -117,7 +117,34 @@ final class App
     /** The local checks plus the HTTP self-probes (the site requests itself at base_url or CHATCMS_PROBE_BASE). */
     public function healthCheck(): HealthCheck
     {
-        return new HealthCheck($this->localChecks(), new HttpProbes($this->config, null, null, fn (): ?string => $this->live->liveId()));
+        return new HealthCheck($this->localChecks(), new HttpProbes($this->config, null, null, fn (): ?string => $this->live->liveId(), $this->privateFileProbe()));
+    }
+
+    /**
+     * The URL path of one stored download, when data/ is inside the web root (so it could be fetched directly), else null.
+     *
+     * @return \Closure(): ?string
+     */
+    private function privateFileProbe(): \Closure
+    {
+        return function (): ?string {
+            $p = $this->paths;
+            if (!str_starts_with($p->data, $p->public . '/')) {
+                return null;
+            }
+            $files = $p->files();
+            foreach (@scandir($files) ?: [] as $dir) {
+                if ($dir[0] === '.' || !is_dir("$files/$dir")) {
+                    continue;
+                }
+                foreach (scandir("$files/$dir") ?: [] as $name) {
+                    if ($name[0] !== '.' && is_file("$files/$dir/$name")) {
+                        return substr($p->data, strlen($p->public)) . "/files/$dir/" . rawurlencode($name);
+                    }
+                }
+            }
+            return null;
+        };
     }
 
     /** The local health checks with the real PHP environment. */
