@@ -42,8 +42,7 @@ final class FileDownloadControllerTest extends TestCase
     private function router(): Router
     {
         $router = new Router();
-        $router->add('GET', '/_files/*', fn ($r) => $this->c->serve($r));
-        $router->add('POST', '/_files/*', static fn () => (new Psr17Factory())->createResponse(405)->withHeader('Allow', 'GET, HEAD'));
+        $this->c->routes($router);
         return $router;
     }
 
@@ -175,9 +174,11 @@ final class FileDownloadControllerTest extends TestCase
 
     public function test_other_methods_405(): void
     {
-        $r = $this->get(self::URL, [], 'POST');
-        self::assertSame(405, $r->getStatusCode());
-        self::assertSame('GET, HEAD', $r->getHeaderLine('Allow'));
+        foreach (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as $method) {
+            $r = $this->get(self::URL, [], $method);
+            self::assertSame(405, $r->getStatusCode(), $method);
+            self::assertSame('GET, HEAD', $r->getHeaderLine('Allow'), $method);
+        }
     }
 
     public function test_served_whatever_the_config_says(): void

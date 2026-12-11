@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Media;
 
+use ChatCms\Auth\Http\Router;
 use ChatCms\Ids;
 use ChatCms\Paths;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -23,6 +24,21 @@ final class FileDownloadController
 
     public function __construct(private readonly Paths $p, private readonly Psr17Factory $http)
     {
+    }
+
+    /**
+     * Registers /_files/*: GET only; HEAD is answered by the Router's fallback to GET (Content-Length kept, body
+     * dropped, so the file is never emitted), every other method is a 405 with Allow: GET, HEAD.
+     */
+    public function routes(Router $router): void
+    {
+        $router->add('GET', '/_files/*', $this->serve(...));
+        $refuse = fn (): ResponseInterface => $this->http->createResponse(405)
+            ->withHeader('Allow', 'GET, HEAD')
+            ->withHeader(self::ROUTE_HEADER, 'files');
+        foreach (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as $method) {
+            $router->add($method, '/_files/*', $refuse);
+        }
     }
 
     public function serve(ServerRequestInterface $r): ResponseInterface
