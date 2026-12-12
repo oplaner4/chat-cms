@@ -6,12 +6,14 @@ namespace ChatCms\Ops\Health;
 
 use ChatCms\Config;
 use ChatCms\Media\FileDownloadController;
+use ChatCms\Media\MediaController;
 use ChatCms\Render\FixedRoutes;
 
 /**
  * The health checks that need the site to answer over HTTP: it requests itself at base_url (or CHATCMS_PROBE_BASE,
  * for a container that reaches itself on another address; the Host header then stays base_url's). Messages name
- * logical locations (app/, data/), never filesystem paths.
+ * logical locations (app/, data/), never filesystem paths. With media.storage.driver 's3' the /media/ route is checked
+ * instead of the media folder, and with a public media base the newest public media file is fetched from it.
  */
 final class HttpProbes
 {
@@ -22,17 +24,20 @@ final class HttpProbes
     private string $probeBase;
     private ?\Closure $liveId;
     private ?\Closure $privateFile;
+    private ?\Closure $publicMedia;
 
     /**
      * @param ?\Closure(string $method, string $url, array<string,string> $headers): array{status:int, headers:array<string,string>, body:string} $http default curl, 5 s timeout, no redirects, TLS verified
      * @param ?string $probeBase default CHATCMS_PROBE_BASE, else the config's base_url
      * @param ?\Closure(): ?string $liveId the live release id, null when none; without it the answer alone decides
      * @param ?\Closure(): ?string $privateFile the site-relative URL path of one stored private file when data/ is inside the web root, else null
+     * @param ?\Closure(): ?array{url: string, mime: string} $publicMedia the absolute URL and content type of the newest public media file, null when none
      */
-    public function __construct(private Config $c, ?\Closure $http = null, ?string $probeBase = null, ?\Closure $liveId = null, ?\Closure $privateFile = null)
+    public function __construct(private Config $c, ?\Closure $http = null, ?string $probeBase = null, ?\Closure $liveId = null, ?\Closure $privateFile = null, ?\Closure $publicMedia = null)
     {
         $this->liveId = $liveId;
         $this->privateFile = $privateFile;
+        $this->publicMedia = $publicMedia;
         $this->http = $http ?? self::curl(...);
         $env = getenv('CHATCMS_PROBE_BASE');
         $this->probeBase = rtrim($probeBase ?? (is_string($env) && $env !== '' ? $env : $c->baseUrl), '/');
@@ -42,7 +47,10 @@ final class HttpProbes
     public function run(): array
     {
         $files = $this->c->media['download_extensions'] !== [];
-        $ids = ['live_page', 'https', 'private_dirs', 'media_folder', ...($files ? ['files_route'] : []), 'live_headers', 'authorization_header', 'upstream'];
+        $s3 = $this->c->storage?->isS3() === true;
+        $public = $this->c->mediaBase() !== '';
+        $ids = ['live_page', 'https', 'private_dirs', $s3 ? 'media_route' : 'media_folder', ...($files ? ['files_route'] : []), ...($public ? ['s3_public'] : []),
+            'live_headers', 'authorization_header', 'upstream'];
         $reachable = $this->reachable();
         if ($reachable->status === 'fail') {
             return [$reachable, ...array_map(static fn (string $id): CheckResult => new CheckResult($id, 'warn', self::SKIPPED), $ids)];
@@ -54,8 +62,9 @@ final class HttpProbes
             $live,
             $this->https(),
             $this->privateDirs(),
-            $this->mediaFolder(),
+            $s3 ? $this->mediaRoute() : $this->mediaFolder(),
             ...($files ? [$this->filesRoute()] : []),
+            ...($public ? [$this->s3Public()] : []),
             $this->liveHeaders($home, $live),
             $this->authorizationHeader(),
             $this->upstream(),
@@ -138,6 +147,37 @@ final class HttpProbes
             : new CheckResult('media_folder', 'warn', 'The media folder answered an unknown file with an unexpected status');
     }
 
+    /** With the S3 driver PHP serves /media/: an unknown file is its 404, which carries the route header. */
+    private function mediaRoute(): CheckResult
+    {
+        $r = $this->fetch('GET', '/media/m_000000000000/probe.txt');
+        return $r !== null && $r['status'] === 404 && ($r['headers'][strtolower(FileDownloadController::ROUTE_HEADER)] ?? '') === MediaController::ROUTE
+            ? new CheckResult('media_route', 'ok', 'The /media/ route reaches PHP')
+            : new CheckResult('media_route', 'fail', 'The /media/ route does not reach PHP; add the media rule from the shipped public_html/.htaccess');
+    }
+
+    /** The newest public media file at the public base: 200, its own content type, nosniff (HEAD: the body is not needed). */
+    private function s3Public(): CheckResult
+    {
+        $newest = $this->publicMedia === null ? null : ($this->publicMedia)();
+        if ($newest === null) {
+            return new CheckResult('s3_public', 'ok', 'No public media to check yet');
+        }
+        $url = $newest['url'];
+        $r = $this->fetchUrl('HEAD', $url);
+        $type = strtolower(trim(explode(';', $r['headers']['content-type'] ?? '')[0]));
+        $wrong = match (true) {
+            $r === null => 'did not answer',
+            $r['status'] !== 200 => "answered {$r['status']} instead of 200",
+            $type !== strtolower($newest['mime']) => 'sent Content-Type ' . ($type === '' ? 'none' : $type) . " instead of {$newest['mime']}",
+            strtolower($r['headers']['x-content-type-options'] ?? '') !== 'nosniff' => 'did not send X-Content-Type-Options: nosniff',
+            default => null,
+        };
+        return $wrong === null
+            ? new CheckResult('s3_public', 'ok', 'Public media are served from the public media address')
+            : new CheckResult('s3_public', 'fail', "The public media file $url $wrong; check the bucket's public access and media.storage.public_url");
+    }
+
     private function filesRoute(): CheckResult
     {
         $r = $this->fetch('GET', '/_files/m_000000000000/probe.bin');
@@ -205,8 +245,17 @@ final class HttpProbes
         if (rtrim($this->c->baseUrl, '/') !== $this->probeBase && $authority !== '') {
             $headers['Host'] = $authority;
         }
+        return $this->fetchUrl($method, $this->probeBase . $path, $headers);
+    }
+
+    /**
+     * @param array<string,string> $headers
+     * @return ?array{status:int, headers:array<string,string>, body:string} an absolute URL; null when the request failed; header names lowercased
+     */
+    private function fetchUrl(string $method, string $url, array $headers = []): ?array
+    {
         try {
-            $r = ($this->http)($method, $this->probeBase . $path, $headers);
+            $r = ($this->http)($method, $url, $headers);
         } catch (\Throwable) {
             return null;
         }

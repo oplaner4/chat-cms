@@ -35,6 +35,7 @@ use ChatCms\Ops\Export\SiteRestorer;
 use ChatCms\Ops\Health\HealthCheck;
 use ChatCms\Ops\Health\HttpProbes;
 use ChatCms\Ops\Health\LocalChecks;
+use ChatCms\Ops\Health\StorageChecks;
 use ChatCms\Ops\MediaPush;
 use ChatCms\Ops\Setup;
 use ChatCms\Release\LiveSwitch;
@@ -152,10 +153,36 @@ final class App
         return new SiteRestorer($this->paths, null, $this->config->storage?->isS3() === true ? $this->s3 : null);
     }
 
-    /** The local checks plus the HTTP self-probes (the site requests itself at base_url or CHATCMS_PROBE_BASE). */
+    /** The local checks, the storage checks and the HTTP self-probes (the site requests itself at base_url or CHATCMS_PROBE_BASE). */
     public function healthCheck(): HealthCheck
     {
-        return new HealthCheck($this->localChecks(), new HttpProbes($this->config, null, null, fn (): ?string => $this->live->liveId(), $this->privateFileProbe()));
+        $http = new HttpProbes($this->config, null, null, fn (): ?string => $this->live->liveId(), $this->privateFileProbe(), $this->publicMediaProbe());
+        return new HealthCheck($this->localChecks(), $http, $this->storageChecks());
+    }
+
+    /** The checks of media.storage, null when it is not set. */
+    public function storageChecks(): ?StorageChecks
+    {
+        return $this->s3 === null ? null : new StorageChecks($this->config, $this->s3, $this->paths, $this->manifests);
+    }
+
+    /**
+     * The URL and content type of the newest public media entry (a listed download is no public file), null when none.
+     *
+     * @return \Closure(): ?array{url: string, mime: string}
+     */
+    public function publicMediaProbe(): \Closure
+    {
+        return function (): ?array {
+            for ($offset = 0; ($page = $this->media->list(100, $offset)) !== []; $offset += 100) {
+                foreach ($page as $m) {
+                    if (!str_starts_with($m['url'], '/_files/')) {
+                        return ['url' => $m['url'], 'mime' => $m['mime']];
+                    }
+                }
+            }
+            return null;
+        };
     }
 
     /**

@@ -57,7 +57,7 @@ final class MediaPush
         };
         $there = $this->s3->sizes();
         $out = ['uploaded' => 0, 'skipped' => 0, 'failed' => []];
-        foreach ($this->localFolders() as [$tier, $id, $folder]) {
+        foreach (self::localFolders($this->p) as [$tier, $id, $folder]) {
             foreach (self::filesOf($folder) as $name) {
                 $key = self::key($tier, $id, $name);
                 if (($there[$key] ?? null) === @filesize("$folder/$name")) {
@@ -97,7 +97,7 @@ final class MediaPush
         };
         $there = $this->s3->sizes();
         $out = ['removed' => 0, 'kept' => 0, 'folders' => 0];
-        foreach ($this->localFolders() as [$tier, $id, $folder]) {
+        foreach (self::localFolders($this->p) as [$tier, $id, $folder]) {
             $unused = !$this->hasEntry($id);
             $note = $unused ? ' (no media entry uses it)' : '';
             foreach (self::filesOf($folder) as $name) {
@@ -143,11 +143,25 @@ final class MediaPush
         return $this->entries->versions('media', $id) !== [] || file_exists($this->p->entries() . "/media/$id");
     }
 
+    /**
+     * Every local media file push looks at, as its key ("<media|files>/<id>/<name>") => its path.
+     *
+     * @return \Generator<string, string>
+     */
+    public static function localFiles(Paths $p): \Generator
+    {
+        foreach (self::localFolders($p) as [$tier, $id, $folder]) {
+            foreach (self::filesOf($folder) as $name) {
+                yield self::key($tier, $id, $name) => "$folder/$name";
+            }
+        }
+    }
+
     /** @return \Generator<array{MediaTier, string, string}> tier, id and path of each local media folder (no links) */
-    private function localFolders(): \Generator
+    private static function localFolders(Paths $p): \Generator
     {
         foreach (MediaTier::cases() as $tier) {
-            $root = $tier === MediaTier::Private ? $this->p->files() : $this->p->media();
+            $root = $tier === MediaTier::Private ? $p->files() : $p->media();
             foreach (is_dir($root) ? (scandir($root) ?: []) : [] as $id) {
                 $folder = "$root/$id";
                 if (Ids::isMediaId($id) && !is_link($folder) && is_dir($folder)) {
