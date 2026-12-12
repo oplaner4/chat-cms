@@ -68,7 +68,7 @@ final class UploadTickets
     public function peek(string $ticket): ?array
     {
         $rec = $this->s->get(self::TICKETS, $ticket);
-        return $rec === null || isset($rec['processing_at']) ? null : self::valid($rec);
+        return $rec === null || isset($rec['processing_at']) || $this->linkOver($rec) ? null : self::valid($rec);
     }
 
     /**
@@ -79,7 +79,7 @@ final class UploadTickets
     public function claim(string $ticket): array|string|null
     {
         $rec = $this->s->get(self::TICKETS, $ticket);
-        if ($rec === null || (!isset($rec['processing_at']) && self::valid($rec) === null)) {
+        if ($rec === null || (!isset($rec['processing_at']) && ($this->linkOver($rec) || self::valid($rec) === null))) {
             return null;
         }
         $result = null;
@@ -87,7 +87,7 @@ final class UploadTickets
         $saved = $this->s->updateExisting(self::TICKETS, $ticket, function (array $rec) use (&$result, &$failedLeft): array {
             [$next, $result, $failedLeft] = $this->claimRecord($rec);
             return $next;
-        }, $this->lifetime($rec));
+        }, $this->lifetime($rec, $this->isFresh($rec) ? (int) $rec['processing_at'] : $this->now()));
         if ($saved === null) {
             return null;
         }
@@ -110,28 +110,50 @@ final class UploadTickets
         $failedLeft = null;
         $at = $rec['processing_at'] ?? null;
         if (is_int($at)) {
-            if ($this->now() - $at < self::PROCESSING_TIMEOUT) {
+            if ($this->isFresh($rec)) {
                 return [$rec, 'processing', null];
             }
             unset($rec['processing_at']);
             $failedLeft = max(0, (int) ($rec['attempts_left'] ?? 0) - 1);
             $rec['attempts_left'] = $failedLeft;
-            if (self::unix((string) ($rec['expires_at'] ?? '')) <= $this->now()) {
-                return [$rec, null, $failedLeft];
-            }
         }
-        $data = self::valid($rec);
+        $data = $this->linkOver($rec) ? null : self::valid($rec);
         if ($data === null) {
+            $rec['attempts_left'] = $this->linkOver($rec) ? 0 : $rec['attempts_left'] ?? 0;
             return [$rec, null, $failedLeft];
         }
         $rec['processing_at'] = $this->now();
         return [$rec, $data, $failedLeft];
     }
 
-    /** How long the ticket record lives: its link time, and while claimed at least PROCESSING_TIMEOUT. */
-    private function lifetime(array $rec): int
+    /** @param array<mixed> $rec */
+    private function isFresh(array $rec): bool
     {
-        return max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), self::PROCESSING_TIMEOUT);
+        return is_int($rec['processing_at'] ?? null) && $this->now() - $rec['processing_at'] < self::PROCESSING_TIMEOUT;
+    }
+
+    /** @param array<mixed> $rec */
+    private function linkOver(array $rec): bool
+    {
+        return self::unix((string) ($rec['expires_at'] ?? '')) <= $this->now();
+    }
+
+    /** How long the ticket record lives: its link time, and while claimed until PROCESSING_TIMEOUT after the last sign of life $at. */
+    private function lifetime(array $rec, int $at): int
+    {
+        return max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), $at + self::PROCESSING_TIMEOUT - $this->now());
+    }
+
+    /** The ticket stays as a used-up one (no attempts, not processing), so the status route can still find the upload behind it. */
+    private function retire(string $ticket): void
+    {
+        $rec = $this->s->get(self::TICKETS, $ticket);
+        if ($rec !== null) {
+            $this->s->updateExisting(self::TICKETS, $ticket, static function (array $rec): array {
+                unset($rec['processing_at']);
+                return ['attempts_left' => 0] + $rec;
+            }, max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), self::PROCESSING_TIMEOUT));
+        }
     }
 
     private function recordStaleFailure(string $uploadId, int $left): void
@@ -164,7 +186,7 @@ final class UploadTickets
         $now = $this->now();
         $saved = $this->s->updateExisting(self::TICKETS, $ticket, static function (array $rec) use ($now): array {
             return isset($rec['processing_at']) ? ['processing_at' => $now] + $rec : $rec;
-        }, $this->lifetime($rec));
+        }, $this->lifetime($rec, $now));
         $uploadId = (string) ($saved['upload_id'] ?? '');
         $this->s->updateExisting(self::UPLOADS, $uploadId, static function (array $rec) use ($now): array {
             return ($rec['status'] ?? null) === 'processing' ? ['processing_at' => $now] + $rec : $rec;
@@ -190,7 +212,7 @@ final class UploadTickets
         if ($left > 0 && $remaining > 0) {
             $this->s->put(self::TICKETS, $ticket, ['attempts_left' => $left] + $data, $remaining);
         } else {
-            $this->s->delete(self::TICKETS, $ticket);
+            $this->retire($ticket);
         }
         $this->s->updateExisting(self::UPLOADS, (string) ($data['upload_id'] ?? ''), static function (array $rec) use ($left, $reason): array {
             if (($rec['status'] ?? null) === 'done') {
@@ -206,11 +228,9 @@ final class UploadTickets
      * with no attempts left.
      * @param array<mixed> $data what claim() returned
      */
-    public function refuse(array $data, string $reason, ?string $ticket = null): void
+    public function refuse(array $data, string $reason, string $ticket): void
     {
-        if ($ticket !== null) {
-            $this->s->delete(self::TICKETS, $ticket);
-        }
+        $this->retire($ticket);
         $this->s->updateExisting(self::UPLOADS, (string) ($data['upload_id'] ?? ''), static function (array $rec) use ($reason): array {
             if (($rec['status'] ?? null) === 'done') {
                 return $rec;
@@ -228,14 +248,7 @@ final class UploadTickets
             unset($rec['reason'], $rec['processing_at']);
             return ['status' => 'done', 'media_id' => $mediaId, 'warnings' => array_values($warnings)] + $rec;
         }, self::STATUS_TTL);
-        // The ticket stays as a used-up one, so the status route can still find the upload behind it.
-        $rec = $this->s->get(self::TICKETS, $ticket);
-        if ($rec !== null) {
-            $this->s->updateExisting(self::TICKETS, $ticket, static function (array $rec): array {
-                unset($rec['processing_at']);
-                return ['attempts_left' => 0] + $rec;
-            }, $this->lifetime($rec));
-        }
+        $this->retire($ticket);
     }
 
     /** @return array{status:'waiting'|'processing'|'done'|'rejected'|'expired', media_id?:string, reason?:string, attempts_left?:int, warnings?:list<string>} */
