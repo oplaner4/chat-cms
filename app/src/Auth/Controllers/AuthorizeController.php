@@ -112,30 +112,13 @@ final class AuthorizeController
         }
         $state = $rawState === '' ? null : $rawState;
 
-        if (Requests::str($q, 'response_type') !== 'code') {
-            return $this->redirectError($redirect, $state, 'unsupported_response_type', 'response_type must be code');
+        $invalid = $this->invalidParams($q, $redirect, $state);
+        if ($invalid !== null) {
+            return $invalid;
         }
-        // PKCE: S256 only, and the method must be explicit (league would default a bare challenge to plain).
-        if (Requests::str($q, 'code_challenge_method') !== 'S256') {
-            return $this->redirectError($redirect, $state, 'invalid_request', 'code_challenge_method must be S256');
-        }
-        $challenge = Requests::str($q, 'code_challenge');
-        if ($challenge === null || preg_match(self::CHALLENGE, $challenge) !== 1) {
-            return $this->redirectError($redirect, $state, 'invalid_request', 'code_challenge must be 43 to 128 characters of A-Z a-z 0-9 - . _ ~');
-        }
-        if (Requests::str($q, 'resource') !== $this->resource()) {
-            return $this->redirectError($redirect, $state, 'invalid_target', 'resource must be ' . $this->resource());
-        }
+        $challenge = (string) Requests::str($q, 'code_challenge');
 
-        // league sees the registered URI (its own loopback rule leaves out localhost) and only the scopes
-        // this server knows: unknown ones (offline_access, openid, ...) are ignored, the token gets 'site'.
-        $leagueQuery = ['redirect_uri' => $registered] + $q;
-        $scope = ScopeRepository::knownScopes(Requests::str($q, 'scope'));
-        if ($scope === null) {
-            unset($leagueQuery['scope']);
-        } else {
-            $leagueQuery['scope'] = $scope;
-        }
+        $leagueQuery = self::leagueQuery($q, $registered);
         try {
             $request = $this->server->authorizationServer()->validateAuthorizationRequest($r->withQueryParams($leagueQuery));
         } catch (OAuthServerException $e) {
@@ -160,6 +143,49 @@ final class AuthorizeController
             $res = $this->consentPage($client, $redirect, (string) $flow['csrf']);
         }
         return $this->flows->setCookie($res, $flowId);
+    }
+
+    /**
+     * The error redirect for the first unsupported or invalid parameter after state, null when all are valid.
+     *
+     * @param array<mixed> $q
+     */
+    private function invalidParams(array $q, string $redirect, ?string $state): ?ResponseInterface
+    {
+        if (Requests::str($q, 'response_type') !== 'code') {
+            return $this->redirectError($redirect, $state, 'unsupported_response_type', 'response_type must be code');
+        }
+        // PKCE: S256 only, and the method must be explicit (league would default a bare challenge to plain).
+        if (Requests::str($q, 'code_challenge_method') !== 'S256') {
+            return $this->redirectError($redirect, $state, 'invalid_request', 'code_challenge_method must be S256');
+        }
+        $challenge = Requests::str($q, 'code_challenge');
+        if ($challenge === null || preg_match(self::CHALLENGE, $challenge) !== 1) {
+            return $this->redirectError($redirect, $state, 'invalid_request', 'code_challenge must be 43 to 128 characters of A-Z a-z 0-9 - . _ ~');
+        }
+        if (Requests::str($q, 'resource') !== $this->resource()) {
+            return $this->redirectError($redirect, $state, 'invalid_target', 'resource must be ' . $this->resource());
+        }
+        return null;
+    }
+
+    /**
+     * league sees the registered URI (its own loopback rule leaves out localhost) and only the scopes
+     * this server knows: unknown ones (offline_access, openid, ...) are ignored, the token gets 'site'.
+     *
+     * @param array<mixed> $q
+     * @return array<mixed>
+     */
+    private static function leagueQuery(array $q, string $registered): array
+    {
+        $leagueQuery = ['redirect_uri' => $registered] + $q;
+        $scope = ScopeRepository::knownScopes(Requests::str($q, 'scope'));
+        if ($scope === null) {
+            unset($leagueQuery['scope']);
+        } else {
+            $leagueQuery['scope'] = $scope;
+        }
+        return $leagueQuery;
     }
 
     private function doConsent(ServerRequestInterface $r): ResponseInterface

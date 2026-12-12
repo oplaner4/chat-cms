@@ -286,6 +286,18 @@ final class UploadTickets
             }
             [$status, $left, $rec['reason']] = ['rejected', max(0, $left - 1), 'server_error'];   // no sign of life: that attempt failed
         }
+        return $this->settledStatus($rec, $status, $left);
+    }
+
+    /**
+     * The status of a record that is neither done nor still processing: rejected for good, expired, rejected
+     * with attempts left, or waiting.
+     *
+     * @param array<mixed> $rec
+     * @return array{status:'waiting'|'rejected'|'expired', reason?:string, attempts_left?:int}
+     */
+    private function settledStatus(array $rec, mixed $status, int $left): array
+    {
         if ($status === 'rejected' && $left === 0) {
             return ['status' => 'rejected', 'reason' => (string) ($rec['reason'] ?? ''), 'attempts_left' => 0];
         }

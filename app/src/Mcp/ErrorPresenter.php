@@ -51,22 +51,36 @@ final class ErrorPresenter
     /** @return array<string,mixed> */
     private function details(DomainError $e): array
     {
-        return match (true) {
-            $e instanceof ValidationFailed => ['errors' => self::fieldErrors($e->errors)],
-            $e instanceof Conflict => ['current_version' => $e->currentVersion, 'by' => $e->by, 'at' => $e->at],
-            $e instanceof StaleDraft => ['current_revision' => $e->currentRevision, 'changes_since' => self::changes($e->changesSince)],
-            $e instanceof DraftHasChanges => ['draft_revision' => $e->revision, 'changes' => self::changes($e->changes)],
-            $e instanceof ContentInvalid => ['entries' => array_map(self::fieldErrors(...), $e->byEntry)],
-            $e instanceof RenderFailed => ['problems' => $e->problems],
-            $e instanceof SlugTaken => ['slug' => $e->slug, 'by_entry' => $e->byEntry],
-            $e instanceof Forbidden => ['required_role' => $e->required->value],
-            $e instanceof NotRollbackable => ['release' => $e->releaseId, 'status' => $e->status],
-            $e instanceof InvalidId => ['kind' => $e->kind, 'value' => $e->value],
-            $e instanceof UnknownType => ['type' => $e->type],
-            $e instanceof MediaRejected => ['reason' => $e->reason],
-            $e instanceof MediaInUse => ['media_id' => $e->mediaId, 'used_by' => $e->usedBy],
-            default => [],
-        };
+        foreach (self::detailReaders() as $class => $read) {
+            if ($e instanceof $class) {
+                return $read($e);
+            }
+        }
+        return [];
+    }
+
+    /**
+     * The details of each error class, in the order they are tried: the first class the error is an instance of wins.
+     *
+     * @return array<class-string<DomainError>, \Closure(DomainError): array<string,mixed>>
+     */
+    private static function detailReaders(): array
+    {
+        return [
+            ValidationFailed::class => static fn (ValidationFailed $e): array => ['errors' => self::fieldErrors($e->errors)],
+            Conflict::class => static fn (Conflict $e): array => ['current_version' => $e->currentVersion, 'by' => $e->by, 'at' => $e->at],
+            StaleDraft::class => static fn (StaleDraft $e): array => ['current_revision' => $e->currentRevision, 'changes_since' => self::changes($e->changesSince)],
+            DraftHasChanges::class => static fn (DraftHasChanges $e): array => ['draft_revision' => $e->revision, 'changes' => self::changes($e->changes)],
+            ContentInvalid::class => static fn (ContentInvalid $e): array => ['entries' => array_map(self::fieldErrors(...), $e->byEntry)],
+            RenderFailed::class => static fn (RenderFailed $e): array => ['problems' => $e->problems],
+            SlugTaken::class => static fn (SlugTaken $e): array => ['slug' => $e->slug, 'by_entry' => $e->byEntry],
+            Forbidden::class => static fn (Forbidden $e): array => ['required_role' => $e->required->value],
+            NotRollbackable::class => static fn (NotRollbackable $e): array => ['release' => $e->releaseId, 'status' => $e->status],
+            InvalidId::class => static fn (InvalidId $e): array => ['kind' => $e->kind, 'value' => $e->value],
+            UnknownType::class => static fn (UnknownType $e): array => ['type' => $e->type],
+            MediaRejected::class => static fn (MediaRejected $e): array => ['reason' => $e->reason],
+            MediaInUse::class => static fn (MediaInUse $e): array => ['media_id' => $e->mediaId, 'used_by' => $e->usedBy],
+        ];
     }
 
     /**

@@ -432,6 +432,18 @@ final class SafeFetcher
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $connectedTo = (string) curl_getinfo($ch, CURLINFO_PRIMARY_IP);
 
+        self::assertTransferred($sinkFailed, $tooLarge, $errno, $connectedTo, $pinnedIp);
+        return new FetchResult($status, $headers, $body);
+    }
+
+    /**
+     * Turns a failed transfer into its error: a sink that could not write, a body over the limit, a timeout,
+     * any other curl error, or a connection to another address than the pinned one.
+     *
+     * @throws FetchRefused
+     */
+    private static function assertTransferred(bool $sinkFailed, bool $tooLarge, int $errno, string $connectedTo, string $pinnedIp): void
+    {
         if ($sinkFailed) {
             throw new \RuntimeException('Could not write the download to disk');
         }
@@ -448,6 +460,5 @@ final class SafeFetcher
         if (@inet_pton($connectedTo) !== @inet_pton($pinnedIp)) {
             throw new FetchRefused('connection failed');
         }
-        return new FetchResult($status, $headers, $body);
     }
 }

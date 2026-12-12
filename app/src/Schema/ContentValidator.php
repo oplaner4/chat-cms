@@ -71,27 +71,44 @@ final class ContentValidator
     private static function objectify(object $schema, mixed $data): mixed
     {
         if (is_array($data)) {
-            if ($data === [] && (($schema->type ?? null) === 'object' || isset($schema->properties))) {
-                return new \stdClass();
-            }
-            if (isset($schema->items) && is_object($schema->items)) {
-                foreach ($data as $i => $item) {
-                    $data[$i] = self::objectify($schema->items, $item);
-                }
-            }
-            return $data;
+            return self::objectifyArray($schema, $data);
         }
         if (is_object($data)) {
-            foreach ((array) ($schema->properties ?? []) as $name => $sub) {
-                if (is_object($sub) && property_exists($data, (string) $name)) {
-                    $data->{$name} = self::objectify($sub, $data->{$name});
-                }
+            $data = self::objectifyObject($schema, $data);
+        }
+        return $data;
+    }
+
+    /**
+     * objectify() for decoded array data: `{}` where the schema wants an object, else each item.
+     *
+     * @param array<mixed> $data
+     */
+    private static function objectifyArray(object $schema, array $data): mixed
+    {
+        if ($data === [] && (($schema->type ?? null) === 'object' || isset($schema->properties))) {
+            return new \stdClass();
+        }
+        if (isset($schema->items) && is_object($schema->items)) {
+            foreach ($data as $i => $item) {
+                $data[$i] = self::objectify($schema->items, $item);
             }
-            if (isset($schema->oneOf) && is_string($data->type ?? null)) {
-                foreach ($schema->oneOf as $branch) {
-                    if (($branch->properties->type->const ?? null) === $data->type) {
-                        $data = self::objectify($branch, $data);
-                    }
+        }
+        return $data;
+    }
+
+    /** objectify() for decoded object data: each known property, then the oneOf branch its `type` names. */
+    private static function objectifyObject(object $schema, object $data): mixed
+    {
+        foreach ((array) ($schema->properties ?? []) as $name => $sub) {
+            if (is_object($sub) && property_exists($data, (string) $name)) {
+                $data->{$name} = self::objectify($sub, $data->{$name});
+            }
+        }
+        if (isset($schema->oneOf) && is_string($data->type ?? null)) {
+            foreach ($schema->oneOf as $branch) {
+                if (($branch->properties->type->const ?? null) === $data->type) {
+                    $data = self::objectify($branch, $data);
                 }
             }
         }

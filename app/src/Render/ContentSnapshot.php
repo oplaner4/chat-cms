@@ -109,8 +109,28 @@ final class ContentSnapshot
             }
         }
 
+        $redirects = self::liveRedirects($m->redirects, $slugs, $invalid);
+
+        if ($invalid !== []) {
+            ksort($invalid, SORT_STRING);
+            throw new ContentInvalid($invalid);
+        }
+        usort($pages, static fn (array $a, array $b): int => strcmp((string) $a['data']['slug'], (string) $b['data']['slug']));
+        return new self($m->id, $pages, $singletons, $media, $redirects, $templates, $slugs, $urls);
+    }
+
+    /**
+     * The valid redirects whose path is not a live page; each invalid one is added to $invalid['redirects'].
+     *
+     * @param array<array-key, mixed> $raw old path => new path
+     * @param array<string, string> $slugs slug => entry key of the live pages
+     * @param array<string, list<FieldError>> $invalid
+     * @return array<string, string>
+     */
+    private static function liveRedirects(array $raw, array $slugs, array &$invalid): array
+    {
         $redirects = [];
-        foreach ($m->redirects as $old => $new) {
+        foreach ($raw as $old => $new) {
             $old = (string) $old;
             $new = (string) $new;
             if ($old === '' || !self::isSlug($old) || !self::isSlug($new)) {
@@ -121,13 +141,7 @@ final class ContentSnapshot
                 $redirects[$old] = $new;
             }
         }
-
-        if ($invalid !== []) {
-            ksort($invalid, SORT_STRING);
-            throw new ContentInvalid($invalid);
-        }
-        usort($pages, static fn (array $a, array $b): int => strcmp((string) $a['data']['slug'], (string) $b['data']['slug']));
-        return new self($m->id, $pages, $singletons, $media, $redirects, $templates, $slugs, $urls);
+        return $redirects;
     }
 
     private static function isSlug(string $slug): bool
