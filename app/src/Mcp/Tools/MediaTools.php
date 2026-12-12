@@ -61,7 +61,7 @@ final class MediaTools
 
         return [
             $def('request_upload', 'Request an upload link',
-                'Get a one-time link for one image or file. If you can read the file yourself (for example with a shell), POST its bytes to the url with the header X-File-Name; otherwise the user opens the link on their device. Pass alt (a description of the image, 1-500 characters) and purpose (what it is for, shown on the upload page). Give the user the url; it works for 15 minutes and 3 attempts. Then call check_upload with upload_id. Uploaded files are reachable by their direct link immediately, before publish. An identical file already in the library keeps its existing alt text; use update_media to change it.',
+                'Get a one-time link for one image or file. If you can read the file yourself (for example with a shell), send it yourself: follow upload_hint in the answer, which says how this site takes files; otherwise the user opens the link on their device. Pass alt (a description of the image, 1-500 characters) and purpose (what it is for, shown on the upload page). Give the user the url; it works for 15 minutes and 3 attempts. Then call check_upload with upload_id. Uploaded files are reachable by their direct link immediately, before publish. An identical file already in the library keeps its existing alt text; use update_media to change it.',
                 $schema(['alt' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_ALT], 'purpose' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_PURPOSE]], ['alt', 'purpose']),
                 [], fn (ToolArgs $a, Actor $u): array => $this->requestUpload($a, $u)),
             $def('check_upload', 'Check an upload',
