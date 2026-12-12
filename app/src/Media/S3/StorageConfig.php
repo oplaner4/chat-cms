@@ -9,7 +9,7 @@ use ChatCms\Error\SchemaError;
 /** The validated `media.storage` section of the site config. */
 final readonly class StorageConfig
 {
-    private const array KEYS = ['driver', 'access', 'endpoint', 'region', 'bucket', 'access_key', 'secret_key', 'public_url', 'prefix', 'path_style'];
+    private const array KEYS = ['driver', 'access', 'endpoint', 'region', 'bucket', 'access_key', 'secret_key', 'public_url', 'prefix', 'path_style', 'private_bucket'];
 
     public function __construct(
         public string $driver,
@@ -21,12 +21,41 @@ final readonly class StorageConfig
         public ?string $publicUrl = null,
         public string $prefix = '',
         public bool $pathStyle = false,
+        public string $access = 'server',
+        public ?string $privateBucket = null,
     ) {
     }
 
     public function isS3(): bool
     {
         return $this->driver === 's3';
+    }
+
+    public function isDirect(): bool
+    {
+        return $this->driver === 's3' && $this->access === 'direct';
+    }
+
+    /** The bucket the browser uploads into: the private one when there is one. */
+    public function incomingBucket(): string
+    {
+        return $this->privateBucket ?? $this->bucket;
+    }
+
+    /** The scheme and host (and port) the browser talks to for this bucket. */
+    public function bucketOrigin(string $bucket): string
+    {
+        if ($this->pathStyle) {
+            return $this->endpoint;
+        }
+        $parts = explode('://', $this->endpoint, 2);
+        return $parts[0] . '://' . $bucket . '.' . $parts[1];
+    }
+
+    public function objectUrl(string $bucket, string $key): string
+    {
+        $base = $this->bucketOrigin($bucket);
+        return $this->pathStyle ? "$base/$bucket/$key" : "$base/$key";
     }
 
     /**
@@ -37,17 +66,21 @@ final readonly class StorageConfig
     {
         self::checkKeys($raw);
         $driver = self::driver($raw['driver'] ?? 's3');
-        self::access($raw['access'] ?? 'server');
+        $access = self::access($raw['access'] ?? 'server');
+        $bucket = self::bucket($raw['bucket'] ?? null, 'bucket');
+        $publicUrl = array_key_exists('public_url', $raw) ? self::publicUrl($raw['public_url'], $baseUrl) : null;
         return new self(
             $driver,
             self::endpoint($raw['endpoint'] ?? null),
             self::pattern($raw, 'region', '/^[a-z0-9-]+$/D', 'lower-case letters, digits and hyphens'),
-            self::bucket($raw['bucket'] ?? null),
+            $bucket,
             self::secret($raw, 'access_key'),
             self::secret($raw, 'secret_key'),
-            array_key_exists('public_url', $raw) ? self::publicUrl($raw['public_url'], $baseUrl) : null,
+            self::directPublicUrl($access, $publicUrl),
             self::prefix($raw['prefix'] ?? ''),
             self::pathStyle($raw['path_style'] ?? false),
+            $access,
+            self::privateBucket($raw, $access, $bucket),
         );
     }
 
@@ -56,9 +89,6 @@ final readonly class StorageConfig
     {
         foreach (array_keys($raw) as $key) {
             $key = (string) $key;
-            if ($key === 'private_bucket') {
-                throw new SchemaError('Config: media.storage.private_bucket comes with direct access, which is not available yet');
-            }
             if (!in_array($key, self::KEYS, true)) {
                 throw new SchemaError("Config: media.storage.$key is not a known key; known keys: " . implode(', ', self::KEYS));
             }
@@ -73,14 +103,36 @@ final readonly class StorageConfig
         return $v;
     }
 
-    private static function access(mixed $v): void
+    private static function access(mixed $v): string
     {
-        if ($v === 'direct') {
-            throw new SchemaError("Config: media.storage.access 'direct' is not available yet; use 'server'");
+        if ($v !== 'server' && $v !== 'direct') {
+            throw new SchemaError("Config: media.storage.access must be 'server' or 'direct'");
         }
-        if ($v !== 'server') {
-            throw new SchemaError("Config: media.storage.access must be 'server'");
+        return $v;
+    }
+
+    private static function directPublicUrl(string $access, ?string $publicUrl): ?string
+    {
+        if ($access === 'direct' && $publicUrl === null) {
+            throw new SchemaError("Config: media.storage.public_url is required with access 'direct': the public address of the bucket (with the prefix)");
         }
+        return $publicUrl;
+    }
+
+    /** @param array<mixed> $raw */
+    private static function privateBucket(array $raw, string $access, string $bucket): ?string
+    {
+        if (!array_key_exists('private_bucket', $raw)) {
+            return null;
+        }
+        if ($access !== 'direct') {
+            throw new SchemaError("Config: media.storage.private_bucket is only for access 'direct': with 'server' nothing in the bucket is public");
+        }
+        $private = self::bucket($raw['private_bucket'], 'private_bucket');
+        if ($private === $bucket) {
+            throw new SchemaError('Config: media.storage.private_bucket must differ from bucket');
+        }
+        return $private;
     }
 
     private static function endpoint(mixed $v): string
@@ -105,10 +157,10 @@ final readonly class StorageConfig
         return $v;
     }
 
-    private static function bucket(mixed $v): string
+    private static function bucket(mixed $v, string $key): string
     {
         if (!is_string($v) || preg_match('/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/D', $v) !== 1) {
-            throw new SchemaError('Config: media.storage.bucket must be 3 to 63 characters of a-z, 0-9, dot and hyphen, starting and ending with a letter or digit');
+            throw new SchemaError("Config: media.storage.$key must be 3 to 63 characters of a-z, 0-9, dot and hyphen, starting and ending with a letter or digit");
         }
         return $v;
     }
