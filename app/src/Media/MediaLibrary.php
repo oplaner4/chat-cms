@@ -107,6 +107,8 @@ final class MediaLibrary
             }
             $details = ['source' => $source] + ($sourceHost !== null ? ['host' => $sourceHost] : []);
             $reserved = $this->lock->run(function () use ($a, $pm, &$staging, $details): AddResult|string {
+                // With a bucket, dedupe() and newId() send a few small LIST requests (one id's folder each) under the
+                // lock: accepted, unlike the whole-bucket listing of the sweep, which runs before the lock.
                 return $this->dedupe($a, $pm, $details) ?? $this->reserve($staging);
             });
             if ($reserved instanceof AddResult) {
@@ -327,16 +329,20 @@ final class MediaLibrary
 
     /**
      * Deletes media never referenced by any non-media version whose first version is older than 7 days
-     * (also removing it from the draft), and clears stale staging folders (older than 1 hour).
+     * (also removing it from the draft), and clears stale staging folders (older than 1 hour). The store is listed
+     * before the write lock is taken (a bucket listing may take long, and chat saves wait for the lock); each listed
+     * id is then judged under the lock by what the references and entries say at that moment.
      * @return list<string> swept ids
+     * @throws S3\StorageError when the bucket cannot be listed: nothing is swept then
      */
     public function sweepAbandoned(): array
     {
-        return $this->lock->run(function (): array {
+        $stored = $this->store->stored();
+        return $this->lock->run(function () use ($stored): array {
             $cutoff = $this->clock->now()->modify('-7 days');
             $referenced = $this->refs->everReferenced();
             $swept = [];
-            foreach ($this->store->stored() as $name => $storedAt) {
+            foreach ($stored as $name => $storedAt) {
                 $name = (string) $name;
                 if (isset($referenced[$name]) || !$this->abandoned($name, $storedAt, $cutoff)) {
                     continue;
