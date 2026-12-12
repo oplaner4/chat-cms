@@ -16,6 +16,8 @@ use ChatCms\Store\PublishLock;
 /**
  * The hourly housekeeping that runs at the end of a normal request (shared hosting has no cron):
  * expired auth records, releases stuck in rendering, old release folders, abandoned media, old exports.
+ * The media sweep lists every stored id, which costs requests on a bucket: it runs only every sweepEvery() seconds
+ * (data/media-sweep-last), and stale staging folders are cleared on every run either way.
  */
 final class Cleanup
 {
@@ -77,12 +79,36 @@ final class Cleanup
             (new Retention($app->paths, $app->manifests, $app->live))->prune($app->config->retention),
         )));
         $result['abandoned_media'] = $this->step('abandoned_media', function () use ($app, &$stagingStale): int {
-            $stagingStale = $this->countStaleStaging();   // sweepAbandoned clears them right after
+            $stagingStale = $this->countStaleStaging();   // cleared right after, by either branch
+            if (!$this->sweepDue()) {
+                $app->media->clearStaleStaging();
+                return 0;
+            }
             return count($app->media->sweepAbandoned());
         });
         $result['staging'] = $result['abandoned_media'] < 0 ? -1 : max(0, $stagingStale - $this->countStaleStaging());
         $result['exports'] = $this->step('exports', fn (): int => $this->removeOldExports());
         return $result;
+    }
+
+    /**
+     * Whether the media sweep runs now: always when listing the store costs nothing (sweepEvery 0), else when
+     * data/media-sweep-last (a unix time) is at least sweepEvery() seconds ago, missing, unreadable or in the future;
+     * then it is stamped first, like data/cleanup-last.
+     */
+    private function sweepDue(): bool
+    {
+        $every = $this->app->media->sweepEvery();
+        if ($every <= 0) {
+            return true;
+        }
+        $file = $this->app->paths->data . '/media-sweep-last';
+        $now = $this->clock->now()->getTimestamp();
+        $last = trim((string) @file_get_contents($file));
+        if (preg_match('/^\d{1,12}$/D', $last) === 1 && $now >= (int) $last && $now - (int) $last < $every) {
+            return false;
+        }
+        return @file_put_contents($file, (string) $now, LOCK_EX) !== false;   // cannot record it: skip rather than list every hour
     }
 
     /** @param \Closure(): int $fn @return int 0 (skipped until the next run) while a publish is running */

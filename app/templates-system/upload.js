@@ -157,6 +157,7 @@
     empty: 'The file did not arrive completely.',
     too_many_entries: 'This archive lists too many files to check.',
     server_error: 'The server could not process the file.',
+    storage_error: 'The media storage refused the file.',
     invalid_alt: 'The description for this file does not fit.',
     not_allowed: 'Your account is no longer allowed to upload to this site.',
   };
@@ -237,7 +238,8 @@
       close('Uploaded', 'Uploaded. You can go back to the chat.', false);
       return;
     }
-    if (xhr.status === 422 && state === 'rejected') {
+    // A 502 that says `rejected` comes from the server itself (the media storage refused the file), not a gateway.
+    if ((xhr.status === 422 || xhr.status === 502) && state === 'rejected') {
       rejectedWith(body.message, body.attempts_left);
       return;
     }

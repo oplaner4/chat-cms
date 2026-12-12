@@ -7,12 +7,17 @@ namespace ChatCms;
 use ChatCms\Draft\DraftService;
 use ChatCms\Install\Installer;
 use ChatCms\Auth\SafeFetcher;
+use ChatCms\Media\BothStores;
 use ChatCms\Media\LocalStore;
 use ChatCms\Media\MediaImporter;
 use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
+use ChatCms\Media\MediaStore;
+use ChatCms\Media\S3\AsyncAwsBucket;
+use ChatCms\Media\S3\Bucket;
+use ChatCms\Media\S3\S3Store;
 use ChatCms\Auth\AuthApp;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Auth\Http\Cookies;
@@ -69,10 +74,13 @@ final class App
         public readonly MediaLibrary $media,
         public readonly MediaImporter $mediaImporter,
         public readonly UserStore $users,
+        /** The bucket of media.storage (either driver), null without that section. */
+        public readonly ?S3Store $s3,
     ) {
     }
 
-    public static function boot(Paths $p, Config $c, ?Clock $clock = null, ?SafeFetcher $fetcher = null): self
+    /** @param ?Bucket $bucket the bucket of media.storage (tests); by default the S3 client, built only when the section is set */
+    public static function boot(Paths $p, Config $c, ?Clock $clock = null, ?SafeFetcher $fetcher = null, ?Bucket $bucket = null): self
     {
         $clock ??= new SystemClock();
         $schema = SchemaRegistry::fromFile($p->schemaFile());
@@ -90,12 +98,23 @@ final class App
         $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
         $installer = new Installer($draft, $releases, $manifests, $p, $clock, $validator);
         $limits = new MediaLimits($c);
+        $s3 = $c->storage === null ? null : new S3Store($bucket ?? new AsyncAwsBucket($c->storage), $c->storage->prefix);
         $media = new MediaLibrary(
-            $p, new LocalStore($p), new MediaProcessor($limits), $draft, $manifests, $entries,
+            $p, self::mediaStore($p, $c, $s3), new MediaProcessor($limits), $draft, $manifests, $entries,
             new MediaReferences($p, $entries, $manifests), $writeLock, $audit, $clock,
         );
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,
-            new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c), new UserStore($p, $writeLock));
+            new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c), new UserStore($p, $writeLock), $s3);
+    }
+
+    /** Local disk alone without media.storage; with it, new media goes to the driver's store and removal clears both. */
+    private static function mediaStore(Paths $p, Config $c, ?S3Store $s3): MediaStore
+    {
+        $local = new LocalStore($p);
+        if ($s3 === null || $c->storage === null) {
+            return $local;
+        }
+        return $c->storage->isS3() ? new BothStores($s3, $local, true) : new BothStores($local, $s3, false);
     }
 
     /** The hourly clean-up (no OAuth server is booted, so it never creates keys). */

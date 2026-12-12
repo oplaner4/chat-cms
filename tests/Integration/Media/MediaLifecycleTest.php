@@ -8,11 +8,15 @@ use ChatCms\Config;
 use ChatCms\Error\Forbidden;
 use ChatCms\Error\MediaInUse;
 use ChatCms\Error\NotFound;
+use ChatCms\Media\BothStores;
+use ChatCms\Media\LocalStore;
 use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
+use ChatCms\Media\S3\S3Store;
 use ChatCms\Tests\Support\Actors;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\ImageFixtures;
 use ChatCms\Tests\Support\SiteServices;
@@ -275,5 +279,51 @@ final class MediaLifecycleTest extends TestCase
         self::assertSame(['m_bbbbbbbbbbbb'], $this->lib->sweepAbandoned());
         self::assertDirectoryDoesNotExist($old);
         self::assertDirectoryExists($new);
+    }
+
+    /** The library on an in-memory bucket (driver: s3), with the same services. */
+    private function s3Library(FakeBucket $bucket): MediaLibrary
+    {
+        $p = $this->site->paths;
+        $limits = new MediaLimits(
+            new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS),
+            static fn (string $n): string => '-1',
+            static fn (): array => ['webp' => true],
+        );
+        $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
+        return new MediaLibrary($p, new BothStores(new S3Store($bucket), new LocalStore($p), true), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
+    }
+
+    public function test_sweep_removes_objects_without_an_entry(): void
+    {
+        // Left by a crash, or by a failed put whose clean-up failed too: objects, but no entry.
+        $bucket = new FakeBucket();
+        $bucket->put('media/m_bbbbbbbbbbbb/original.jpg', 'x', 'image/jpeg');
+        $bucket->put('media/m_bbbbbbbbbbbb/800.webp', 'x', 'image/webp');
+        $bucket->put('files/m_cccccccccccc/model.ifc', 'x', 'application/octet-stream');
+        $bucket->objects['media/m_bbbbbbbbbbbb/original.jpg']['modified'] = time() - 8 * 86400;
+        $bucket->objects['media/m_bbbbbbbbbbbb/800.webp']['modified'] = time() - 8 * 86400;
+        $bucket->objects['files/m_cccccccccccc/model.ifc']['modified'] = time() - 6 * 86400;
+
+        self::assertSame(['m_bbbbbbbbbbbb'], $this->s3Library($bucket)->sweepAbandoned());
+        self::assertSame(['files/m_cccccccccccc/model.ifc'], array_keys($bucket->objects));
+    }
+
+    public function test_sweep_keeps_referenced_media(): void
+    {
+        $bucket = new FakeBucket();
+        $lib = $this->s3Library($bucket);
+        $ed = Actors::editor();
+        $a = $lib->add($ed, ImageFixtures::png(10, 10), 'a')->id;
+        $b = $lib->add($ed, ImageFixtures::png(11, 11), 'b')->id;
+        $v = $this->savePage($b);
+        $this->savePage(null, $v);
+        $this->s->clock->advance('+8 days');
+
+        self::assertSame([$a], $lib->sweepAbandoned());
+        $ids = array_unique(array_map(static fn (string $k): string => explode('/', $k)[1], array_keys($bucket->objects)));
+        self::assertSame([$b], array_values($ids));
+        self::assertTrue($this->s->draft->mediaExists($b));
+        self::assertFalse($this->s->draft->mediaExists($a));
     }
 }

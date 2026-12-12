@@ -15,4 +15,10 @@ final class StorageError extends \RuntimeException
     {
         parent::__construct($message !== '' ? $message : "S3: $s3Code");
     }
+
+    /** What a person uploading or importing a file is told. */
+    public function forPeople(): string
+    {
+        return "The media storage refused the file ({$this->s3Code}). Ask the site's developer to run the health check.";
+    }
 }

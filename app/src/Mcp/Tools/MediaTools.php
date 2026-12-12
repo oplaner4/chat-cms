@@ -6,6 +6,7 @@ namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
 use ChatCms\Config;
+use ChatCms\Error\MediaRejected;
 use ChatCms\Error\NotFound;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ToolArgs;
@@ -13,6 +14,7 @@ use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Media\MediaImporter;
 use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Media\S3\StorageError;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
@@ -36,6 +38,7 @@ final class MediaTools
         'corrupt' => 'the file could not be read',
         'invalid_alt' => 'the alt text given with the link does not fit',
         'server_error' => 'the server failed while storing it',
+        'storage_error' => 'the media storage refused the file',
     ];
 
     public function __construct(
@@ -177,7 +180,11 @@ final class MediaTools
     /** @return array<string,mixed> */
     private function import(ToolArgs $a, Actor $u): array
     {
-        $r = $this->importer->import($u, $a->string('url'), $a->string('alt'), $a->optionalString('caption'));
+        try {
+            $r = $this->importer->import($u, $a->string('url'), $a->string('alt'), $a->optionalString('caption'));
+        } catch (StorageError $e) {
+            throw new MediaRejected('storage_error', $e->forPeople());
+        }
         return ['media_id' => $r->id, 'deduplicated' => $r->deduplicated, 'warnings' => $r->warnings, 'media' => $this->get($r->id)];
     }
 

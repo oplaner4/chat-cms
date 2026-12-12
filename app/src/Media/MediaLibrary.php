@@ -27,8 +27,9 @@ use Nyholm\Psr7\Stream;
 use Psr\Http\Message\StreamInterface;
 
 /**
- * The media library: files live in public_html/media/<id>/ (listed downloads in data/files/<id>/), their entries (built-in type `media`)
- * in the shared draft. URLs returned here are site-relative (/media/..., or /_files/<id>/<name> for a listed download).
+ * The media library: files live in the MediaStore (public_html/media/<id>/ and, for listed downloads, data/files/<id>/
+ * on local disk, or the bucket of media.storage), their entries (built-in type `media`) in the shared draft. URLs
+ * returned here are site-relative (/media/..., or /_files/<id>/<name> for a listed download).
  */
 final class MediaLibrary
 {
@@ -61,12 +62,15 @@ final class MediaLibrary
     }
 
     /**
-     * Writes the body to disk in a fresh staging folder (hashing it on the way), processes it, then under the write lock:
-     * dedupes by hash, else moves the folder to media/<id> and puts the entry into the draft.
+     * Writes the body to disk in a fresh staging folder (hashing it on the way) and processes it. Under the write lock:
+     * dedupes by hash, else picks a new id and reserves it by renaming the staging folder to the id. Then, with no lock
+     * held (a bucket may take minutes), the store takes the folder; then, under the lock again, the entry goes into the
+     * draft (the stored files are removed when that fails).
      * @param ?int $declaredBytes the length the sender announced
-     * @param ?\Closure(): void $onProgress called now and then while bytes arrive
+     * @param ?\Closure(): void $onProgress called now and then while bytes arrive and while the store takes them
      * @throws MediaRejected|ValidationFailed
-     * @throws \RuntimeException when the upload cannot be written or stored; the staging folder is gone then
+     * @throws \RuntimeException when the upload cannot be written or stored (a StorageError when the bucket refused);
+     *         the staging folder is gone then
      */
     public function addStream(
         Actor $a,
@@ -82,16 +86,32 @@ final class MediaLibrary
         $alt = trim($alt);
         $caption = $caption === null || trim($caption) === '' ? null : trim($caption);
         $staging = $this->newStaging($this->proc->isListedDownload($fileName));
+        // Touching the folder keeps the hourly clean-up (which takes folders untouched for an hour) off it.
+        $tick = static function () use (&$staging, $onProgress): void {
+            if (is_dir($staging)) {
+                @touch($staging);
+            }
+            if ($onProgress !== null) {
+                $onProgress();
+            }
+        };
         try {
             $incoming = "$staging/.incoming";
-            $got = $this->intake->write($body, $incoming, $this->proc->maxBytes(), $declaredBytes, $onProgress);
+            $got = $this->intake->write($body, $incoming, $this->proc->maxBytes(), $declaredBytes, $tick);
             $pm = $this->proc->process(new IncomingFile($incoming, $fileName, $got['size'], $got['sha256'], $got['md5']), $staging);
             $errors = DraftService::mediaTextErrors($pm->mime, $alt, $caption);
             if ($errors !== []) {
                 throw new ValidationFailed($errors);
             }
             $details = ['source' => $source] + ($sourceHost !== null ? ['host' => $sourceHost] : []);
-            return $this->lock->run(fn (): AddResult => $this->store($a, $pm, $staging, $alt, $caption, $details));
+            $reserved = $this->lock->run(function () use ($a, $pm, &$staging, $details): AddResult|string {
+                return $this->dedupe($a, $pm, $details) ?? $this->reserve($staging);
+            });
+            if ($reserved instanceof AddResult) {
+                return $reserved;
+            }
+            $this->store->put($reserved, $pm->private ? MediaTier::Private : MediaTier::Public, $staging, $tick);
+            return $this->lock->run(fn (): AddResult => $this->enter($a, $reserved, $pm, $alt, $caption, $details));
         } finally {
             if (is_dir($staging)) {
                 Fs::removeTree($staging);
@@ -109,20 +129,44 @@ final class MediaLibrary
     }
 
     /**
+     * The stored media with the same bytes, its entry put back into the draft when it was removed; null when none.
      * Caller holds the write lock.
      * @param array<string,mixed> $details
      */
-    private function store(Actor $a, ProcessedMedia $pm, string $staging, string $alt, ?string $caption, array $details): AddResult
+    private function dedupe(Actor $a, ProcessedMedia $pm, array $details): ?AddResult
     {
         $dup = $this->findDuplicate($pm->sha256, $pm->md5, $pm->private);
-        if ($dup !== null) {
-            if (!$this->draft->mediaExists($dup->id)) {
-                $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, $details);
-            }
-            return new AddResult($dup->id, true, $pm->warnings);
+        if ($dup === null) {
+            return null;
         }
+        if (!$this->draft->mediaExists($dup->id)) {
+            $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, $details);
+        }
+        return new AddResult($dup->id, true, $pm->warnings);
+    }
+
+    /**
+     * A new id, reserved until the upload ends by renaming its staging folder to it (newId() skips staging folders of
+     * that name), so no other upload picks it while this one is stored outside the lock. Caller holds the write lock.
+     */
+    private function reserve(string &$staging): string
+    {
         $id = $this->newId();
-        $this->store->put($id, $pm->private ? MediaTier::Private : MediaTier::Public, $staging);
+        $reserved = dirname($staging) . "/$id";
+        if (!@rename($staging, $reserved)) {
+            throw new \RuntimeException('Cannot reserve a media id');
+        }
+        $staging = $reserved;
+        return $id;
+    }
+
+    /**
+     * Puts the entry of the stored media into the draft; when that fails, removes what was stored. Caller holds the
+     * write lock.
+     * @param array<string,mixed> $details
+     */
+    private function enter(Actor $a, string $id, ProcessedMedia $pm, string $alt, ?string $caption, array $details): AddResult
+    {
         try {
             $this->draft->putMedia($a, $id, self::entryData($id, $pm, $alt, $caption), null, 'media.add', true, $details);
         } catch (\Throwable $t) {
@@ -131,7 +175,7 @@ final class MediaLibrary
                 try {
                     $this->store->remove($id);
                 } catch (\Throwable) {
-                    // the original failure is the one to report
+                    // the original failure is the one to report; the sweep finds what is left
                 }
             }
             throw $t;
@@ -267,6 +311,12 @@ final class MediaLibrary
         });
     }
 
+    /** The fewest seconds between two sweeps (sweepAbandoned lists every stored id): 0 when listing costs nothing. */
+    public function sweepEvery(): int
+    {
+        return $this->store->sweepEvery();
+    }
+
     /**
      * Deletes media never referenced by any non-media version whose first version is older than 7 days
      * (also removing it from the draft), and clears stale staging folders (older than 1 hour).
@@ -314,18 +364,23 @@ final class MediaLibrary
         return $created !== null && $created < $cutoff;
     }
 
-    /** Removes staging folders older than 1 hour, in both storage locations. Caller holds the write lock. */
-    private function clearStaleStaging(): void
+    /**
+     * Removes staging folders untouched for 1 hour, in both staging locations (an upload in progress touches its own
+     * now and then).
+     */
+    public function clearStaleStaging(): void
     {
-        $old = time() - 3600;
-        foreach ([$this->p->mediaStaging(), $this->p->filesStaging()] as $staging) {
-            foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
-                $path = "$staging/$name";
-                if ($name !== '.' && $name !== '..' && !is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
-                    Fs::removeTree($path);
+        $this->lock->run(function (): void {
+            $old = time() - 3600;
+            foreach ([$this->p->mediaStaging(), $this->p->filesStaging()] as $staging) {
+                foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
+                    $path = "$staging/$name";
+                    if ($name !== '.' && $name !== '..' && !is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
+                        Fs::removeTree($path);
+                    }
                 }
             }
-        }
+        });
     }
 
     /**
@@ -373,11 +428,16 @@ final class MediaLibrary
         throw new \RuntimeException('Cannot allocate a media id');
     }
 
-    /** An id is taken by a folder in either location or by an entry, so a purged id is never reused. */
+    /**
+     * An id is taken by stored media, by an entry (so a purged id is never reused) or by a staging folder of that name
+     * (an upload being stored under it).
+     */
     private function idTaken(string $id): bool
     {
-        return $this->store->exists($id)
-            || file_exists($this->p->entries() . '/' . self::TYPE . "/$id");
+        return file_exists($this->p->entries() . '/' . self::TYPE . "/$id")
+            || file_exists($this->p->mediaStaging() . "/$id")
+            || file_exists($this->p->filesStaging() . "/$id")
+            || $this->store->exists($id);
     }
 
     /** @return array<string,mixed> */

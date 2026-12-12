@@ -8,6 +8,7 @@ use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Auth\SafeFetcher;
 use ChatCms\Config;
+use ChatCms\Media\S3\Bucket;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Mcp\ErrorPresenter;
 use ChatCms\Mcp\ToolDefinition;
@@ -60,8 +61,9 @@ final class McpHarness
     /**
      * @param ?SafeFetcher $fetcher for import_media_from_url; tests pass one with fake resolver/transport
      * @param array<string,mixed> $config config.php keys that replace the defaults (such as signin or users)
+     * @param ?Bucket $bucket stands in for the bucket of media.storage
      */
-    public static function create(?SafeFetcher $fetcher = null, array $config = []): self
+    public static function create(?SafeFetcher $fetcher = null, array $config = [], ?Bucket $bucket = null): self
     {
         $site = TempSite::createDemo();
         $users = [
@@ -72,7 +74,7 @@ final class McpHarness
         $config = array_replace(['base_url' => 'http://localhost:8080', 'users' => $users], $config);
         file_put_contents($site->paths->app . '/config.php', '<?php return ' . var_export($config, true) . ';');
         $clock = new FixedClock('2026-12-03T10:00:00Z');
-        $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock, $fetcher);
+        $app = App::boot($site->paths, Config::fromFile($site->paths->app . '/config.php'), $clock, $fetcher, $bucket);
         $app->installer->install();
         $runner = new ToolRunner(new ActorResolver($app->config, $app->users), new ErrorPresenter($app->paths, $clock));
         return new self($app, $site, $runner);

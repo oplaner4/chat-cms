@@ -387,6 +387,36 @@ final class MediaLibraryTest extends TestCase
         self::assertSame([], $candidates);
     }
 
+    public function test_new_ids_skip_ids_reserved_by_an_upload_in_progress(): void
+    {
+        // Another upload picked these ids under the lock and is storing them now, outside it.
+        $p = $this->site->paths;
+        mkdir($p->mediaStaging() . '/m_000000000001', 0775, true);
+        mkdir($p->filesStaging() . '/m_000000000002', 0770, true);
+        $candidates = ['m_000000000001', 'm_000000000002', 'm_000000000003'];
+        $lib = $this->library([], static function () use (&$candidates): string {
+            return array_shift($candidates);
+        });
+
+        $id = $lib->add(Actors::editor(), ImageFixtures::png(10, 10), 'x')->id;
+
+        self::assertSame('m_000000000003', $id);
+        self::assertDirectoryExists($p->mediaStaging() . '/m_000000000001', 'another upload\'s folder is left alone');
+        self::assertDirectoryDoesNotExist($p->mediaStaging() . '/m_000000000003');
+    }
+
+    public function test_clear_stale_staging_and_sweep_every(): void
+    {
+        $p = $this->site->paths;
+        mkdir($p->mediaStaging() . '/old', 0775, true);
+        mkdir($p->mediaStaging() . '/new', 0775, true);
+        touch($p->mediaStaging() . '/old', time() - 7200);
+        $this->lib->clearStaleStaging();
+        self::assertDirectoryDoesNotExist($p->mediaStaging() . '/old');
+        self::assertDirectoryExists($p->mediaStaging() . '/new');
+        self::assertSame(0, $this->lib->sweepEvery());
+    }
+
     public function test_purge_and_sweep_cover_data_files(): void
     {
         $this->lib = $this->library(['ifc']);
