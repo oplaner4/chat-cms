@@ -28,7 +28,6 @@ use ChatCms\Media\UploadTickets;
 use ChatCms\Ops\CanonicalHost;
 use ChatCms\Ops\Export\ExportController;
 use ChatCms\Ops\Health\ProbeController;
-use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupController;
 use ChatCms\Paths;
 use Http\Discovery\Psr17Factory;
@@ -80,7 +79,7 @@ try {
     $app = App::boot($paths, $config);
 
     $html = new Html($paths);
-    $setup = new Setup($app, $app->clock);
+    $setup = $app->setup();
     $installed = $setup->installed();
     $request = (new Psr17Factory())->createServerRequestFromGlobals();
 

@@ -220,7 +220,7 @@ final class SiteRestorerTest extends TestCase
         $entries = $app->manifests->draft()->entries;
         self::assertArrayHasKey('page/contact', $entries);
 
-        $built = (new SiteExporter($app, new AuthStore($p, $app->clock), $app->clock))->build();
+        $built = (new SiteExporter($app->paths, $app->config, $app->manifests, new AuthStore($p, $app->clock), $app->clock))->build();
         $zip = $this->tmp . '/backup.zip';
         rename("$p->data/exports/" . $built['file'], $zip);
 
@@ -296,7 +296,7 @@ final class SiteRestorerTest extends TestCase
         $h = McpHarness::create();
         $this->cleanup[] = $h;
         $app = $h->app;
-        $built = (new SiteExporter($app, new AuthStore($app->paths, $app->clock), $app->clock))->build();
+        $built = (new SiteExporter($app->paths, $app->config, $app->manifests, new AuthStore($app->paths, $app->clock), $app->clock))->build();
         $zip = $this->tmp . '/backup.zip';
         rename($app->paths->data . '/exports/' . $built['file'], $zip);
         $saved = $h->call('save_entry', ['type' => 'page', 'id' => 'later', 'data' => ['title' => 'Later', 'slug' => 'later', 'description' => 'Later', 'blocks' => []]]);
@@ -327,7 +327,7 @@ final class SiteRestorerTest extends TestCase
         $p = $app->paths;
         mkdir($p->files() . '/m_000000000004', 0777, true);
         file_put_contents($p->files() . '/m_000000000004/a.pdf', 'private pdf');
-        $built = (new SiteExporter($app, new AuthStore($p, $app->clock), $app->clock))->build();
+        $built = (new SiteExporter($app->paths, $app->config, $app->manifests, new AuthStore($p, $app->clock), $app->clock))->build();
         $zip = $this->tmp . '/backup.zip';
         rename($p->data . '/exports/' . $built['file'], $zip);
         unlink($p->files() . '/m_000000000004/a.pdf');

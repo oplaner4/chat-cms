@@ -27,7 +27,7 @@ final class ExportControllerTest extends TestCase
         $this->h = McpHarness::create();
         $app = $this->h->app;
         $store = new AuthStore($app->paths, $app->clock);
-        $this->exporter = new SiteExporter($app, $store, $app->clock);
+        $this->exporter = new SiteExporter($app->paths, $app->config, $app->manifests, $store, $app->clock);
         $this->sessions = new BrowserSessions($store, new Cookies($app->config), $app->clock);
         $this->controller = new ExportController($this->exporter, $this->sessions, $app->config, $app->users);
     }

@@ -9,7 +9,6 @@ use ChatCms\Auth\Keys;
 use ChatCms\Config;
 use ChatCms\Ops\Health\CheckResult;
 use ChatCms\Ops\Health\LocalChecks;
-use ChatCms\Ops\Setup;
 use ChatCms\Render\IslandFingerprint;
 use ChatCms\Render\StyleFingerprint;
 use ChatCms\Store\AuditLog;
@@ -43,8 +42,8 @@ final class LocalChecksTest extends TestCase
         $clock = new FixedClock('2026-12-04T10:00:00Z');
         $cfg = new Config(...[...['baseUrl' => 'https://example.com', 'allowSetup' => false, 'retention' => 20, 'users' => []], ...$config]);
         $app = App::boot($this->site->paths, $cfg, $clock);
-        if ($install && !(new Setup($app, $clock))->installed()) {
-            (new Setup($app, $clock))->run(fromShell: true);
+        if ($install && !$app->setup()->installed()) {
+            $app->setup()->run(fromShell: true);
         }
         return new LocalChecks(
             $app,
@@ -392,7 +391,7 @@ final class LocalChecksTest extends TestCase
     {
         $clock = new FixedClock('2026-12-04T10:00:00Z');
         $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, []), $clock);
-        (new Setup($app, $clock))->run(fromShell: true);
+        $app->setup()->run(fromShell: true);
         for ($i = 1; $i <= 12; $i++) {
             $id = sprintf('p%02d', $i);
             $app->draft->save(Actors::publisher(), 'page', $id, ['slug' => $id, 'title' => 'T', 'description' => 'D', 'blocks' => []], null);
