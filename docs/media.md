@@ -45,21 +45,27 @@ number of commas, semicolons or tabs. A Word file on a site that accepts ZIP but
   agent then calls `check_upload`.
   A link is for one file and the person who asked for it, works for 15 minutes and allows 3 attempts
   (a refused file can be retried with the same link). No sign-in is needed on that page: the link is the key,
-  so do not share it.
+  so do not share it. A second send while the first is still being processed is answered `409` with status
+  `processing`. If the answer to a send is lost, the page asks `/upload/status` every 3 seconds. A file that is
+  processed for 15 minutes without progress counts as a failed attempt.
 - **Agents that can read the file.** An agent with a shell, such as Claude Code on your computer, sends the file to
   the upload link itself instead of giving you the link (`request_upload` tells it how, in `upload_hint`):
 
   ```bash
-  curl --data-binary @price-list.xlsx -H "Content-Type: application/octet-stream" \
+  curl -T price-list.xlsx -X POST -H "Content-Type: application/octet-stream" \
        -H "X-File-Name: price-list.xlsx" "https://example.com/upload?t=…"
   ```
 
-  The answer is JSON: `{"status":"done","media_id":"m_…"}`, or `{"status":"rejected","reason":…,"message":…,
-  "attempts_left":…}` with HTTP 422. The same rules apply as on the page. Send `X-File-Name` (the name,
+  `-T` streams the file; `--data-binary @file` would read it into memory whole. The answer is JSON:
+  `{"status":"done","media_id":"m_…"}`, or `{"status":"rejected","reason":…,"message":…,"attempts_left":…}` with
+  HTTP 422. The same rules apply as on the page. If the connection drops before the answer arrives, the agent calls
+  `check_upload`, which still reports the outcome. A body shorter than its `Content-Length` is refused as not having
+  arrived completely. Send `X-File-Name` (the name,
   percent-encoded): without it a file is stored as `file.<ext>`, and a CSV is told from text by its content only.
 - **Import from a URL.** `import_media_from_url` downloads a file from a public `https://` address
   (plain `http://` only with `'media' => ['allow_http_import' => true]`). Addresses inside your network are refused,
-  at most 3 redirects are followed, and the download stops after 15 seconds or at the size limit.
+  at most 3 redirects are followed, and the download stops at the size limit or when its time is up: 15 seconds plus 1 second per 2 MB of `max_bytes`,
+  at most 10 minutes.
 - **Alt text.** Every image needs alt text (1–500 characters) describing it; for a file for download it is optional and
   serves as its description. Captions are optional (≤ 1000).
 - **Processing.** Images are re-encoded (metadata dropped) and get smaller variants (`variant_widths`, default
@@ -67,8 +73,13 @@ number of commas, semicolons or tabs. A Word file on a site that accepts ZIP but
   twice is stored once.
 
 **Limits.** `'media' => ['max_bytes' => …, 'max_pixels' => …]` in `app/config.php` (defaults 10 MB and 25 megapixels;
-see `app/config.example.php`). PHP caps them further: the size limit is the smallest of `max_bytes`, `post_max_size` and
-`upload_max_filesize` from `php.ini`. Processing an image needs 12 bytes per pixel above 48 MB of memory, so when
+see `app/config.example.php`). `max_bytes` is the one size limit for every file. Uploads and imports are streamed to
+disk while they are checksummed, so a large file does not need memory; raise PHP's `upload_max_filesize` and
+`post_max_size` together with `max_bytes`, because the size limit is the smallest of the three. An image is also
+bounded by `max_pixels`, and its file may be at most `max_pixels` × 4 bytes. Only an image is read into memory, so
+it must fit in `memory_limit`; otherwise it is refused as `too_large` with a message naming the size that would fit.
+A ZIP-based file (ZIP, DOCX, XLSX, PPTX, ODT, ODS) whose directory is over 32 MB is refused (`too_many_entries`).
+Processing an image needs 12 bytes per pixel above 48 MB of memory, so when
 `memory_limit` is lower than that, chat-cms raises it for the request (about 350M for 25 megapixels). Where the host
 refuses (`ini_set` disabled, or `memory_limit` set with `php_admin_value`), the pixel limit is lowered to fit instead:
 with PHP's default 128M that is about 7 megapixels, so a 12-megapixel phone photo is refused; **set

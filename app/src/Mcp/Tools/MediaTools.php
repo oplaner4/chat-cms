@@ -112,7 +112,7 @@ final class MediaTools
         $t = $this->tickets->issue($a->claims(), $alt, $purpose);
         $url = $this->config->baseUrl . '/upload?t=' . $t['url_token'];
         $downloads = $this->limits->downloads()->list();
-        $hint = sprintf('If you can read the file yourself: curl --data-binary @<file> -H "Content-Type: application/octet-stream" -H "X-File-Name: <the file\'s name, percent-encoded>" "%s". The answer is JSON. Otherwise give the user the url.', $url);
+        $hint = sprintf('If you can read the file yourself: curl -T <file> -X POST -H "Content-Type: application/octet-stream" -H "X-File-Name: <the file\'s name, percent-encoded>" "%s". The answer is JSON; if the connection drops, call check_upload. Otherwise give the user the url.', $url);
         if ($downloads !== []) {
             $hint .= ' Always send X-File-Name: files ending in .' . implode(' or .', $downloads) . ' are accepted by their name only.';
         }

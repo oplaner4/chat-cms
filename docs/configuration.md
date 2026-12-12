@@ -15,7 +15,7 @@
 | `signin.require_verified_email` | `true` | OIDC only: refuse sign-ins whose e-mail is not verified. |
 | `signin.trusted_email_domains` | `[]` | List of lower-case domains (`['example.com']`). An e-mail at one of them (exact match, no subdomains) is trusted when someone added from the chat signs in for the first time. A security setting, see [Managing people from the chat](#managing-people-from-the-chat). |
 | `dev_tokens` | `[]` | Development only, honoured only with `CHATCMS_DEV_AUTH=1`: static bearer tokens of 32+ characters mapped to a user. |
-| `media.max_bytes` | `10000000` | Largest upload. PHP's `post_max_size` and `upload_max_filesize` cap it further. |
+| `media.max_bytes` | `10000000` | Largest file, for every file type. PHP's `post_max_size` and `upload_max_filesize` cap it further. |
 | `media.max_pixels` | `25000000` | Largest image in pixels. `memory_limit` is raised to fit it while an image is processed; where the host refuses, `memory_limit` caps it. |
 | `media.variant_widths` | `[800, 1600]` | Widths of the resized copies for `srcset`: 1 to 4 distinct values, 100–4000. |
 | `media.allow_http_import` | `false` | Lets `import_media_from_url` use plain `http://` addresses. |

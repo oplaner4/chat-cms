@@ -138,7 +138,9 @@ final class MediaToolsTest extends TestCase
         self::assertSame((new MediaLimits($this->h->app->config))->maxBytes(), $s['max_bytes']);
         self::assertSame(['jpeg', 'png', 'webp', 'gif', 'pdf'], $s['types']);
         self::assertStringNotContainsString($s['upload_id'], $s['url']);
-        self::assertStringContainsString('curl --data-binary @<file>', $s['upload_hint']);
+        self::assertStringContainsString('curl -T <file> -X POST', $s['upload_hint']);
+        self::assertStringNotContainsString('--data-binary', $s['upload_hint']);
+        self::assertStringContainsString('call check_upload', $s['upload_hint']);
         self::assertStringContainsString('X-File-Name', $s['upload_hint']);
         self::assertStringContainsString('-H "Content-Type: application/octet-stream"', $s['upload_hint']);
         self::assertStringContainsString('"' . $s['url'] . '"', $s['upload_hint']);
