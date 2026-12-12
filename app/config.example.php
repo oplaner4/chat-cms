@@ -49,12 +49,25 @@ return [
 
     // Uploaded images and files. Every key is optional; these are the defaults.
     // 'media' => [
-    //     'max_bytes' => 10000000,          // also capped by PHP post_max_size / upload_max_filesize
+    //     'max_bytes' => 10000000,          // also capped by PHP post_max_size / upload_max_filesize (with S3 too)
     //     'max_pixels' => 25000000,         // also capped by PHP memory_limit
     //     'variant_widths' => [800, 1600],  // 1 to 4 distinct widths, 100 to 4000
     //     'allow_http_import' => false,     // allow import_media_from_url over plain http://
     //     'types' => ['jpeg', 'png', 'webp', 'gif', 'pdf'],  // accepted file types; see docs/media.md
     //     // 'download_extensions' => ['ifc', 'dwg'],  // unchecked downloads; see docs/media.md
+    //     // Keep the media in an S3 bucket instead of on the disk; see docs/media.md and docs/configuration.md.
+    //     // 'storage' => [
+    //     //     'driver' => 's3',                  // 's3', or 'local' = configured, not switched (for cms media push)
+    //     //     'access' => 'server',              // the only mode so far: only the web server reaches the bucket
+    //     //     'endpoint' => 'https://<account>.r2.cloudflarestorage.com',  // https://host[:port], no path
+    //     //     'region' => 'auto',
+    //     //     'bucket' => 'my-site-media',       // must exist
+    //     //     'access_key' => getenv('CHATCMS_S3_ACCESS_KEY'),
+    //     //     'secret_key' => getenv('CHATCMS_S3_SECRET_KEY'),
+    //     //     'public_url' => 'https://cdn.example.com',  // optional CDN in front of the site; not on base_url's host
+    //     //     'prefix' => '',                    // optional, e.g. 'sites/blog/'
+    //     //     'path_style' => false,             // true for services that want the bucket in the path
+    //     // ],
     // ],
 
     // Extra origins the live site may load images, styles and other resources from (Content-Security-Policy).
