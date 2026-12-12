@@ -16,6 +16,8 @@ use ChatCms\Error\NotFound;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Fs;
 use ChatCms\Ids;
+use ChatCms\Media\S3\IncomingObject;
+use ChatCms\Media\S3\S3Store;
 use ChatCms\Paths;
 use ChatCms\Role;
 use ChatCms\Store\AuditLog;
@@ -51,6 +53,8 @@ final class MediaLibrary
         /** @var (\Closure(): string)|null a source of candidate ids; only tests set it, otherwise random */
         private ?\Closure $idSource = null,
         private Intake $intake = new Intake(),
+        /** the bucket direct uploads arrive in (access 'direct'); null otherwise, and addObject() is refused */
+        private ?S3Store $direct = null,
     ) {
     }
 
@@ -109,7 +113,7 @@ final class MediaLibrary
             $reserved = $this->lock->run(function () use ($a, $pm, &$staging, $details): AddResult|string {
                 // With a bucket, dedupe() and newId() send a few small LIST requests (one id's folder each) under the
                 // lock: accepted, unlike the whole-bucket listing of the sweep, which runs before the lock.
-                return $this->dedupe($a, $pm, $details) ?? $this->reserve($staging);
+                return $this->dedupe($a, $pm->sha256, $pm->md5, $pm->private, $pm->warnings, $details) ?? $this->reserve($staging);
             });
             if ($reserved instanceof AddResult) {
                 return $reserved;
@@ -121,6 +125,88 @@ final class MediaLibrary
                 Fs::removeTree($staging);
             }
         }
+    }
+
+    /**
+     * A direct upload (`access: direct`) becomes media: the object the browser put under `incoming/` is checked, then,
+     * under the write lock, deduped or given a new id reserved by an empty folder of that name in the tier's staging
+     * location. With no lock held, its files are copied (or, for an image, encoded and put) to their final keys; then
+     * the entry goes into the draft under the lock again. When storing or entering fails, the objects of the new id
+     * are removed. The incoming object is deleted in every outcome (a failure to delete it is left to the sweep).
+     * @param ?\Closure(): void $onProgress called now and then while the files are stored
+     * @throws MediaRejected|ValidationFailed
+     * @throws S3\StorageError when the bucket refused; nothing is entered then
+     * @throws \LogicException when the site is not in `direct` mode
+     */
+    public function addObject(Actor $a, IncomingObject $in, string $alt, ?string $caption = null, ?\Closure $onProgress = null): AddResult
+    {
+        $direct = $this->direct ?? throw new \LogicException('Direct uploads need media.storage with access direct');
+        $folder = null;
+        try {
+            $checked = $this->proc->check($in);
+            $alt = trim($alt);
+            $caption = $caption === null || trim($caption) === '' ? null : trim($caption);
+            $errors = DraftService::mediaTextErrors($checked->mime, $alt, $caption);
+            if ($errors !== []) {
+                throw new ValidationFailed($errors);
+            }
+            $details = ['source' => 'upload', 'direct' => true];
+            $reserved = $this->lock->run(function () use ($a, $in, $checked, $details, &$folder): AddResult|string {
+                return $this->dedupe($a, $in->sha256, $in->md5, $checked->private, [], $details) ?? $this->reserveFolder($checked->private, $folder);
+            });
+            if ($reserved instanceof AddResult) {
+                return $reserved;
+            }
+            $pm = $this->storeObject($direct, $reserved, $checked, $in, (string) $folder, $onProgress);
+            return $this->enterLocked($a, $reserved, $pm, $alt, $caption, $details);
+        } finally {
+            if ($folder !== null && is_dir($folder)) {
+                Fs::removeTree($folder);
+            }
+            try {
+                $direct->dropIncoming($in->key);
+            } catch (\Throwable) {
+                // the sweep of incoming/ takes it
+            }
+        }
+    }
+
+    /**
+     * Writes the files of the checked direct upload as media `$id`, with no lock held; on failure removes what was
+     * written. Touching the reserved folder keeps the hourly clean-up off it.
+     */
+    private function storeObject(S3Store $direct, string $id, CheckedUpload $checked, IncomingObject $in, string $folder, ?\Closure $onProgress): ProcessedMedia
+    {
+        $tick = static function () use ($folder, $onProgress): void {
+            if (is_dir($folder)) {
+                @touch($folder);
+            }
+            if ($onProgress !== null) {
+                $onProgress();
+            }
+        };
+        $tier = $checked->private ? MediaTier::Private : MediaTier::Public;
+        try {
+            return $this->proc->finish($checked, $direct->sink($id, $tier, $in, $tick));
+        } catch (\Throwable $t) {
+            $this->unstore($id);
+            throw $t;
+        }
+    }
+
+    /**
+     * A new id, reserved until the upload ends by the empty folder `<staging of the tier>/<id>` (idTaken() looks
+     * there); `$folder` is set to it. Caller holds the write lock.
+     */
+    private function reserveFolder(bool $private, ?string &$folder): string
+    {
+        $id = $this->newId();
+        $path = ($private ? $this->p->filesStaging() : $this->p->mediaStaging()) . "/$id";
+        if (!@mkdir($path, $private ? 0770 : 0775, true)) {
+            throw new \RuntimeException('Cannot reserve a media id');
+        }
+        $folder = $path;
+        return $id;
     }
 
     private function newStaging(bool $private): string
@@ -135,18 +221,19 @@ final class MediaLibrary
     /**
      * The stored media with the same bytes, its entry put back into the draft when it was removed; null when none.
      * Caller holds the write lock.
+     * @param list<string> $warnings
      * @param array<string,mixed> $details
      */
-    private function dedupe(Actor $a, ProcessedMedia $pm, array $details): ?AddResult
+    private function dedupe(Actor $a, ?string $sha256, string $md5, bool $private, array $warnings, array $details): ?AddResult
     {
-        $dup = $this->findDuplicate($pm->sha256, $pm->md5, $pm->private);
+        $dup = $this->findDuplicate($sha256, $md5, $private);
         if ($dup === null) {
             return null;
         }
         if (!$this->draft->mediaExists($dup->id)) {
             $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, $details);
         }
-        return new AddResult($dup->id, true, $pm->warnings);
+        return new AddResult($dup->id, true, $warnings);
     }
 
     /**
@@ -455,7 +542,7 @@ final class MediaLibrary
      * have an md5 and those must match (a direct upload only knows its md5).
      * @param array<string,mixed> $data the entry's data
      */
-    public static function matches(array $data, ?string $sha256, string $md5): bool
+    private static function matches(array $data, ?string $sha256, string $md5): bool
     {
         if (isset($data['sha256']) && $sha256 !== null) {
             return $data['sha256'] === $sha256;
