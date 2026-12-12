@@ -7,14 +7,25 @@ namespace ChatCms\Tests\Support;
 use ChatCms\Media\S3\Bucket;
 use ChatCms\Media\S3\Fetched;
 use ChatCms\Media\S3\ObjectInfo;
+use ChatCms\Media\S3\StorageError;
 
 /**
  * The behaviour every `Bucket` keeps, so FakeBucket and AsyncAwsBucket (against a real S3 server) are held to the
- * same answers. A test case using it gives `bucket()`, and may put every key under a prefix of its own (`keyPrefix()`).
+ * same answers. A test case using it gives `bucket()`, its name, a second bucket it may copy from (or null: those tests
+ * are skipped), the headers a stored object answers with, and may put every key under a prefix of its own
+ * (`keyPrefix()`).
  */
 trait BucketContract
 {
     abstract protected function bucket(): Bucket;
+
+    abstract protected function bucketName(): string;
+
+    /** A second bucket `bucket()` may copy from, or null when there is none. */
+    abstract protected function peerBucket(): ?Bucket;
+
+    /** @return array{contentType: ?string, disposition: ?string, cacheControl: ?string} what the stored object answers */
+    abstract protected function storedHeaders(string $key): array;
 
     protected function keyPrefix(): string
     {
@@ -175,5 +186,70 @@ trait BucketContract
 
         $b->delete([$key]);
         self::assertNull($b->head($key));
+    }
+
+    public function test_name(): void
+    {
+        self::assertSame($this->bucketName(), $this->bucket()->name());
+    }
+
+    public function test_copy_replaces_type_and_disposition(): void
+    {
+        $b = $this->bucket();
+        $b->put($this->k('src'), 'hello copy', 'application/octet-stream', 'attachment');
+
+        $b->copy($b->name(), $this->k('src'), $this->k('dst.pdf'), 10, 'application/pdf', 'attachment; filename="a.pdf"');
+        $b->copy($b->name(), $this->k('src'), $this->k('dst.jpg'), 10, 'image/jpeg');
+
+        self::assertSame('hello copy', self::body($b->get($this->k('dst.pdf'))));
+        self::assertSame(10, $b->head($this->k('dst.jpg'))?->size);
+        self::assertSame(
+            ['contentType' => 'application/pdf', 'disposition' => 'attachment; filename="a.pdf"', 'cacheControl' => Bucket::CACHE_CONTROL],
+            $this->storedHeaders($this->k('dst.pdf')),
+        );
+        self::assertSame(
+            ['contentType' => 'image/jpeg', 'disposition' => null, 'cacheControl' => Bucket::CACHE_CONTROL],
+            $this->storedHeaders($this->k('dst.jpg')),
+        );
+        self::assertSame('application/octet-stream', $this->storedHeaders($this->k('src'))['contentType']);
+    }
+
+    public function test_copy_of_a_missing_object_fails(): void
+    {
+        try {
+            $this->bucket()->copy($this->bucket()->name(), $this->k('nope'), $this->k('dst'), 1, 'text/plain');
+            self::fail('the copy of a missing object should have failed');
+        } catch (StorageError $e) {
+            self::assertSame('NoSuchKey', $e->s3Code);
+        }
+        self::assertNull($this->bucket()->head($this->k('dst')));
+    }
+
+    public function test_copy_of_another_size_fails(): void
+    {
+        $b = $this->bucket();
+        $b->put($this->k('src'), 'hello', 'text/plain');
+        try {
+            $b->copy($b->name(), $this->k('src'), $this->k('dst'), 6, 'text/plain');
+            self::fail('a copy that does not have the announced size should have failed');
+        } catch (StorageError $e) {
+            self::assertSame('copy_failed', $e->s3Code);
+        }
+    }
+
+    public function test_copy_from_another_bucket(): void
+    {
+        $peer = $this->peerBucket();
+        if ($peer === null) {
+            self::markTestSkipped('no second bucket to copy from (CHATCMS_S3_PRIVATE_BUCKET)');
+        }
+        self::assertNotSame($this->bucket()->name(), $peer->name());
+        $peer->put($this->k('incoming/x'), 'from the peer', 'application/octet-stream');
+
+        $this->bucket()->copy($peer->name(), $this->k('incoming/x'), $this->k('media/x.txt'), 13, 'text/plain; charset=utf-8');
+
+        self::assertSame('from the peer', self::body($this->bucket()->get($this->k('media/x.txt'))));
+        self::assertSame('text/plain; charset=utf-8', $this->storedHeaders($this->k('media/x.txt'))['contentType']);
+        self::assertNotNull($peer->head($this->k('incoming/x')), 'a copy leaves its source');
     }
 }

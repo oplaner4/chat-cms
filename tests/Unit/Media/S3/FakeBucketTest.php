@@ -21,6 +21,73 @@ final class FakeBucketTest extends TestCase
         return $this->fake ??= new FakeBucket();
     }
 
+    protected function bucketName(): string
+    {
+        return 'fake';
+    }
+
+    protected function peerBucket(): ?Bucket
+    {
+        $peer = new FakeBucket('other');
+        $fake = $this->bucket();
+        self::assertInstanceOf(FakeBucket::class, $fake);
+        $fake->peers['other'] = $peer;
+        return $peer;
+    }
+
+    protected function storedHeaders(string $key): array
+    {
+        $fake = $this->bucket();
+        self::assertInstanceOf(FakeBucket::class, $fake);
+        $o = $fake->objects[$key];
+        return ['contentType' => $o['contentType'], 'disposition' => $o['disposition'], 'cacheControl' => $o['cacheControl']];
+    }
+
+    public function test_signed_links_are_recorded(): void
+    {
+        $b = new FakeBucket('priv');
+
+        self::assertSame('https://fake.invalid/priv/incoming/a/b?method=PUT&size=1234&ttl=900', $b->signedPut('incoming/a/b', 1234, 900));
+        self::assertSame('https://fake.invalid/priv/files/m_1/a.pdf?method=GET&size=0&ttl=300', $b->signedGet('files/m_1/a.pdf', 300));
+        self::assertSame([
+            ['method' => 'PUT', 'key' => 'incoming/a/b', 'size' => 1234, 'ttl' => 900],
+            ['method' => 'GET', 'key' => 'files/m_1/a.pdf', 'size' => 0, 'ttl' => 300],
+        ], $b->signed);
+        self::assertSame(0, $b->requests, 'signing a link is no request');
+    }
+
+    public function test_copy_honours_fail_on_and_knows_only_its_peers(): void
+    {
+        $b = new FakeBucket();
+        $b->put('a', 'a', 'text/plain');
+        $b->failOn = static fn (string $method, string $key): ?StorageError => $method === 'copy' && $key === 'b' ? new StorageError('AccessDenied') : null;
+
+        try {
+            $b->copy('fake', 'a', 'b', 1, 'text/plain');
+            self::fail('copy should have failed');
+        } catch (StorageError $e) {
+            self::assertSame('AccessDenied', $e->s3Code);
+        }
+        self::assertArrayNotHasKey('b', $b->objects);
+
+        try {
+            $b->copy('elsewhere', 'a', 'c', 1, 'text/plain');
+            self::fail('a bucket that is no peer should have failed');
+        } catch (StorageError $e) {
+            self::assertSame('NoSuchBucket', $e->s3Code);
+        }
+    }
+
+    public function test_the_etag_can_be_overridden(): void
+    {
+        $b = new FakeBucket();
+        $b->put('a', 'abc', 'text/plain');
+        $b->etagOverride = '"0123456789abcdef0123456789abcdef-2"';
+
+        self::assertSame('"0123456789abcdef0123456789abcdef-2"', $b->head('a')?->etag);
+        self::assertSame('"0123456789abcdef0123456789abcdef-2"', $b->get('a')->etag);
+    }
+
     public function test_keeps_the_headers_and_counts_requests(): void
     {
         $b = new FakeBucket();
