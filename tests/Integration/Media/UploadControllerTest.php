@@ -9,11 +9,16 @@ use ChatCms\Auth\AuthStore;
 use ChatCms\Auth\Http\Html;
 use ChatCms\Config;
 use ChatCms\Mcp\ActorResolver;
+use ChatCms\Media\LocalStore;
+use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Media\MediaProcessor;
+use ChatCms\Media\MediaReferences;
 use ChatCms\Media\MediaTypes;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Paths;
+use ChatCms\Store\WriteLock;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\ImageFixtures;
 use ChatCms\Tests\Support\TempSite;
@@ -195,16 +200,96 @@ final class UploadControllerTest extends TestCase
 
     public function test_raw_body_over_the_limit_is_too_large(): void
     {
-        $config = new Config('https://cms.example.com', false, 20, [
-            ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
-        ], [], null, ['max_bytes' => 1000] + Config::MEDIA_DEFAULTS);
-        $limits = new MediaLimits($config, static fn (string $n): string => '-1');
-        $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
-        $c = new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $this->app->media, $limits, $html);
+        $c = $this->controllerWithLimit(1000);
         $issued = $this->tickets->issue(self::ALICE, 'alt', 'purpose');
         $r = $c->receive($this->raw($issued['url_token'], str_repeat('x', 5000)));
         self::assertSame(422, $r->getStatusCode());
         self::assertSame('too_large', self::json($r)['reason']);
+    }
+
+    private function controllerWithLimit(int $maxBytes): UploadController
+    {
+        $config = new Config('https://cms.example.com', false, 20, [
+            ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
+        ], [], null, ['max_bytes' => $maxBytes] + Config::MEDIA_DEFAULTS);
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1');
+        $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
+        $p = $this->site->paths;
+        $lib = new MediaLibrary($p, new LocalStore($p), new MediaProcessor($limits), $this->app->draft, $this->app->manifests, $this->app->entries,
+            new MediaReferences($p, $this->app->entries, $this->app->manifests), new WriteLock($p), $this->app->audit, $this->clock);
+        return new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $lib, $limits, $html);
+    }
+
+    /** A PDF of this size on disk, never held in memory. */
+    private function bigPdf(int $bytes): string
+    {
+        $path = $this->site->root() . '/big-upload.pdf';
+        file_put_contents($path, "%PDF-1.4\n");
+        $h = fopen($path, 'r+');
+        ftruncate($h, $bytes);
+        fclose($h);
+        return $path;
+    }
+
+    public function test_raw_upload_streams(): void
+    {
+        $c = $this->controllerWithLimit(60_000_000);
+        $path = $this->bigPdf(50_000_000);
+        $issued = $this->tickets->issue(self::ALICE, 'Big report', 'download');
+        $r = $this->f->createServerRequest('POST', 'https://cms.example.com/upload?t=' . $issued['url_token'])
+            ->withQueryParams(['t' => $issued['url_token']])
+            ->withHeader('Content-Type', 'application/octet-stream')
+            ->withHeader('Content-Length', '50000000')
+            ->withHeader('X-File-Name', 'big.pdf')
+            ->withBody($this->f->createStreamFromFile($path));
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $res = $c->receive($r);
+        $growth = memory_get_peak_usage() - $before;
+        self::assertSame(201, $res->getStatusCode(), (string) $res->getBody());
+        self::assertLessThan(16_000_000, $growth);
+    }
+
+    public function test_multipart_upload_streams(): void
+    {
+        $c = $this->controllerWithLimit(60_000_000);
+        $path = $this->bigPdf(50_000_000);
+        $issued = $this->tickets->issue(self::ALICE, 'Big report', 'download');
+        $file = new UploadedFile($path, 50_000_000, UPLOAD_ERR_OK, 'big.pdf', 'application/pdf');
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $res = $c->receive($this->multipart($issued['url_token'], $file));
+        $growth = memory_get_peak_usage() - $before;
+        self::assertSame(201, $res->getStatusCode(), (string) $res->getBody());
+        self::assertLessThan(16_000_000, $growth);
+    }
+
+    public function test_short_body_is_refused(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'Report', 'download');
+        $r = $this->raw($issued['url_token'], substr(ImageFixtures::pdf(), 0, 40))
+            ->withHeader('Content-Length', '2000');
+        $res = $this->c->receive($r);
+        self::assertSame(422, $res->getStatusCode());
+        $body = self::json($res);
+        self::assertSame('empty', $body['reason']);
+        self::assertStringContainsString('did not arrive completely', $body['message']);
+        self::assertSame(0, $this->mediaCount());
+        self::assertSame(['status' => 'rejected', 'reason' => 'empty', 'attempts_left' => 2], $this->tickets->status($issued['upload_id']));
+    }
+
+    public function test_disk_failure_gives_the_attempt_back_as_server_error(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'Report', 'download');
+        $broken = $this->createMock(\Psr\Http\Message\StreamInterface::class);
+        $broken->method('eof')->willReturn(false);
+        $broken->method('read')->willThrowException(new \RuntimeException('disk'));
+        try {
+            $this->c->receive($this->raw($issued['url_token'], '')->withBody($broken));
+            self::fail('expected the error to propagate');
+        } catch (\RuntimeException) {
+        }
+        self::assertSame('server_error', $this->tickets->status($issued['upload_id'])['reason'] ?? null);
     }
 
     public function test_blank_alt_for_an_image_counts_as_a_rejection(): void

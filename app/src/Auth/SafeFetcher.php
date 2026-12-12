@@ -38,8 +38,9 @@ final class SafeFetcher
     /**
      * @param ?\Closure $resolver  (string $host): list<string> IP addresses; default DNS A + AAAA
      * @param ?\Closure $transport (string $url, string $pinnedIp, int $port, array{host: string, max_bytes: int,
-     *                             timeout_ms: int, allow_http: bool} $options): FetchResult, may throw FetchRefused;
-     *                             default curl. A seam for tests.
+     *                             timeout_ms: int, allow_http: bool, sink: ?resource} $options): FetchResult, may
+     *                             throw FetchRefused; default curl. With a sink it writes the final response's body
+     *                             there (never a redirect's) and returns an empty body. A seam for tests.
      */
     public function __construct(?\Closure $resolver = null, ?\Closure $transport = null)
     {
@@ -50,9 +51,11 @@ final class SafeFetcher
     /**
      * @param int $maxRedirects redirects to follow (default 3); a redirect beyond that (with 0: any
      *                          3xx with a Location) is refused with FetchRefused('too many redirects')
+     * @param resource|null $sink a writable stream: the final response's body goes there (counted against $maxBytes)
+     *                            and the result's body is ''
      * @throws FetchRefused
      */
-    public function get(string $url, int $maxBytes, int $timeoutSeconds, bool $allowHttp = false, int $maxRedirects = self::MAX_REDIRECTS): FetchResult
+    public function get(string $url, int $maxBytes, int $timeoutSeconds, bool $allowHttp = false, int $maxRedirects = self::MAX_REDIRECTS, $sink = null): FetchResult
     {
         if ($maxBytes < 1 || $timeoutSeconds < 1 || $maxRedirects < 0) {
             throw new \InvalidArgumentException('maxBytes and timeoutSeconds must be positive, maxRedirects not negative');
@@ -70,19 +73,37 @@ final class SafeFetcher
                 'max_bytes' => $maxBytes,
                 'timeout_ms' => $remainingMs,
                 'allow_http' => $allowHttp,
+                'sink' => $sink,
             ]);
             if (strlen($result->body) > $maxBytes) {
                 throw new FetchRefused(FetchRefused::TOO_LARGE);
             }
             $location = trim($result->headers['location'] ?? '');
-            if (!in_array($result->status, self::REDIRECT_STATUSES, true) || $location === '') {
-                return $result;
+            if (!self::isRedirect($result->status, $location)) {
+                return $sink !== null && $result->body !== '' ? self::toSink($result, $sink) : $result;
             }
             if ($redirects >= $maxRedirects) {
                 throw new FetchRefused('too many redirects');
             }
             $url = self::resolveReference($target['url'], $location);
         }
+    }
+
+    private static function isRedirect(int $status, string $location): bool
+    {
+        return in_array($status, self::REDIRECT_STATUSES, true) && $location !== '';
+    }
+
+    /**
+     * @param resource $sink
+     * @throws FetchRefused
+     */
+    private static function toSink(FetchResult $r, $sink): FetchResult
+    {
+        if (@fwrite($sink, $r->body) !== strlen($r->body)) {
+            throw new \RuntimeException('Could not write the download to disk');
+        }
+        return new FetchResult($r->status, $r->headers, '');
     }
 
     public static function isPublicAddress(string $ip): bool
@@ -342,14 +363,16 @@ final class SafeFetcher
     }
 
     /**
-     * @param array{host: string, max_bytes: int, timeout_ms: int, allow_http: bool} $o
+     * @param array{host: string, max_bytes: int, timeout_ms: int, allow_http: bool, sink: ?resource} $o
      * @throws FetchRefused
      */
     private static function curlTransport(string $url, string $pinnedIp, int $port, array $o): FetchResult
     {
         $headers = [];
         $body = '';
+        $received = 0;
         $tooLarge = false;
+        $sink = $o['sink'];
         $max = $o['max_bytes'];
         $protocols = CURLPROTO_HTTPS | ($o['allow_http'] ? CURLPROTO_HTTP : 0);
 
@@ -363,7 +386,7 @@ final class SafeFetcher
             CURLOPT_CONNECTTIMEOUT_MS => $o['timeout_ms'],
             CURLOPT_TIMEOUT_MS => $o['timeout_ms'],
             CURLOPT_NOSIGNAL => true,
-            CURLOPT_MAXFILESIZE => $max,
+            CURLOPT_MAXFILESIZE_LARGE => $max,
             CURLOPT_PROXY => '',
             CURLOPT_NOPROXY => '*',
             CURLOPT_USERAGENT => 'chat-cms',
@@ -378,13 +401,19 @@ final class SafeFetcher
                 }
                 return strlen($line);
             },
-            CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$body, &$tooLarge, $max): int {
-                if (strlen($body) + strlen($chunk) > $max) {
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$body, &$received, &$tooLarge, &$headers, $sink, $max): int {
+                if ($received + strlen($chunk) > $max) {
                     $tooLarge = true;
                     return 0; // aborts the transfer
                 }
-                $body .= $chunk;
-                return strlen($chunk);
+                $received += strlen($chunk);
+                if ($sink === null) {
+                    $body .= $chunk;
+                    return strlen($chunk);
+                }
+                // A redirect's body is dropped; only the final response reaches the sink.
+                $redirect = self::isRedirect((int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), trim($headers['location'] ?? ''));
+                return $redirect || @fwrite($sink, $chunk) === strlen($chunk) ? strlen($chunk) : 0;
             },
         ];
         $hostIsLiteral = filter_var(trim($o['host'], '[]'), FILTER_VALIDATE_IP) !== false;

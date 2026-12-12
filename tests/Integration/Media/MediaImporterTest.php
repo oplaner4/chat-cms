@@ -71,6 +71,38 @@ final class MediaImporterTest extends TestCase
         self::assertStringNotContainsString('pic.png', json_encode($row));
     }
 
+    public function test_import_streams_to_disk(): void
+    {
+        $path = $this->site->root() . '/big-import.pdf';
+        file_put_contents($path, "%PDF-1.4\n");
+        $h = fopen($path, 'r+');
+        ftruncate($h, 30_000_000);
+        fclose($h);
+        $config = new Config('https://example.com', false, 20, [], [], null, ['max_bytes' => 40_000_000] + Config::MEDIA_DEFAULTS);
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true]);
+        $p = $this->site->paths;
+        $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
+        $lib = new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
+        $transport = static function (string $u, string $ip, int $port, array $o) use ($path): FetchResult {
+            $in = fopen($path, 'rb');
+            stream_copy_to_stream($in, $o['sink']);
+            fclose($in);
+            return new FetchResult(200, ['content-type' => 'application/pdf'], '');
+        };
+        $importer = new MediaImporter(new SafeFetcher(static fn (string $h): array => ['93.184.216.34'], $transport), $lib, $limits, $config);
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $r = $importer->import(Actors::editor(), 'https://example.com/big.pdf', '');
+        self::assertLessThan(16_000_000, memory_get_peak_usage() - $before);
+        self::assertFileExists($this->site->paths->media() . "/{$r->id}/big.pdf");
+    }
+
+    public function test_timeout_scales_with_the_limit(): void
+    {
+        self::assertSame(20, MediaImporter::timeoutFor(10_000_000));
+        self::assertSame(600, MediaImporter::timeoutFor(2_000_000_000));
+    }
+
     public function test_imported_pdf_is_named_from_the_url(): void
     {
         $r = $this->importer(self::ok(ImageFixtures::pdf(), 'application/pdf'))->import(Actors::editor(), 'https://example.com/docs/Price%20List.pdf', '');
