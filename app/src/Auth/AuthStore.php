@@ -49,12 +49,14 @@ final class AuthStore
 
     /**
      * Like update(), but only for a record that exists and has not expired: a missing one is left
-     * missing (never re-created) and null is returned.
+     * missing (never re-created) and null is returned. The lifetime may depend on what is written: pass a closure
+     * that gets the new data and answers the seconds.
      *
      * @param callable(array<mixed>): array<mixed> $fn
+     * @param int|\Closure(array<mixed>): int $ttlSeconds
      * @return array<mixed>|null the data written
      */
-    public function updateExisting(string $kind, string $key, callable $fn, int $ttlSeconds): ?array
+    public function updateExisting(string $kind, string $key, callable $fn, int|\Closure $ttlSeconds): ?array
     {
         $file = $this->file($kind, $key);
         $this->ensureDir($this->dir($kind));
@@ -64,7 +66,7 @@ final class AuthStore
                 return null;
             }
             $new = $fn($old);
-            $this->write($file, $new, $ttlSeconds);
+            $this->write($file, $new, is_int($ttlSeconds) ? $ttlSeconds : $ttlSeconds($new));
             return $new;
         });
     }

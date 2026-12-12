@@ -90,6 +90,17 @@ final class AuthStoreTest extends TestCase
         self::assertNull($this->s->get('flows', 'k'));
     }
 
+    public function test_update_existing_can_take_its_ttl_from_the_record_written(): void
+    {
+        $this->s->put('flows', 'k', ['ttl' => 30], 600);
+        $written = $this->s->updateExisting('flows', 'k', static fn (array $r): array => ['ttl' => 20] + $r, static fn (array $new): int => $new['ttl']);
+        self::assertSame(['ttl' => 20], $written);
+        $this->clock->advance('+19 seconds');
+        self::assertSame(['ttl' => 20], $this->s->get('flows', 'k'));
+        $this->clock->advance('+1 second');
+        self::assertNull($this->s->get('flows', 'k'));
+    }
+
     public function test_take_is_single_use(): void
     {
         $this->s->put('states', 'abc', ['x' => 1], 60);

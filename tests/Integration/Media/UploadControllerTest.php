@@ -554,7 +554,18 @@ final class UploadControllerTest extends TestCase
         // A person gets a plain sentence, not the agents' steps.
         $page = (string) $r->getBody();
         self::assertStringContainsString(htmlspecialchars(UploadController::USE_THE_PAGE, ENT_QUOTES), $page);
+        self::assertStringContainsString('nothing was kept and no attempt was used', UploadController::USE_THE_PAGE);
         self::assertStringNotContainsString('/upload/direct', $page);
+
+        // A missing or unknown ticket is gone, as in every other mode.
+        foreach (['nope', str_repeat('a', 32)] as $bad) {
+            $r = $c->receive($this->raw($bad, ImageFixtures::jpeg(40, 20)));
+            self::assertSame(410, $r->getStatusCode(), $bad);
+            self::assertSame('expired', self::json($r)['status']);
+            $r = $c->receive($this->multipart($bad, new UploadedFile($this->f->createStream($png), strlen($png), UPLOAD_ERR_OK, 'a.png', 'image/png')));
+            self::assertSame(410, $r->getStatusCode(), $bad);
+            self::assertStringStartsWith('text/html', $r->getHeaderLine('Content-Type'));
+        }
 
         self::assertSame(0, $this->mediaCount());
         self::assertSame(['status' => 'waiting', 'attempts_left' => 3], $this->tickets->status($issued['upload_id']));

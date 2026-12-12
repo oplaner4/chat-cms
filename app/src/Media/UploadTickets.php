@@ -21,8 +21,8 @@ use ChatCms\Clock;
  * connection must not lose the outcome: status() answers for the ticket's upload (uploadIdOf).
  *
  * A direct upload (S3 `direct` mode) is announced first: pend() records it as the ticket's one pending upload and
- * extends the link to the signed PUT's end; claim() hands it out, and every outcome (giveBack, refuse, complete)
- * clears it.
+ * extends the link to the signed PUT's end, never past TTL + MAX_PUT_TTL after the issue (max_until), and at most
+ * MAX_PENDS times per ticket; claim() hands it out, and every outcome (giveBack, refuse, complete) clears it.
  */
 final class UploadTickets
 {
@@ -30,6 +30,12 @@ final class UploadTickets
     public const int ATTEMPTS = 3;
     /** Seconds without a sign of life after which a claimed upload counts as a failed attempt. */
     public const int PROCESSING_TIMEOUT = 900;
+    /** The longest a signed PUT link lives; a ticket's link never ends later than TTL + MAX_PUT_TTL after its issue. */
+    public const int MAX_PUT_TTL = 43200;
+    /** How many upload addresses one ticket may ask for. */
+    public const int MAX_PENDS = 10;
+    /** pend()'s answer once the ticket has asked for MAX_PENDS addresses. */
+    public const string TOO_MANY = 'too_many';
     private const int STATUS_TTL = 86400;
     private const string TICKETS = 'upload_tickets';
     private const string UPLOADS = 'uploads';
@@ -61,6 +67,7 @@ final class UploadTickets
             'purpose' => $purpose,
             'attempts_left' => self::ATTEMPTS,
             'expires_at' => $expiresAt,
+            'max_until' => $this->now() + self::TTL + self::MAX_PUT_TTL,
         ], self::TTL);
         return ['upload_id' => $uploadId, 'url_token' => $ticket, 'expires_at' => $expiresAt];
     }
@@ -94,16 +101,16 @@ final class UploadTickets
 
     /**
      * Records the ticket's one pending direct upload, replacing any earlier one, and moves the link's end to $until
-     * when that is later. Uses no attempt. A stale claim counts as a failed attempt first, as in claim().
+     * when that is later, but never past the ticket's max_until. Uses no attempt. A stale claim counts as a failed
+     * attempt first, as in claim(). A refused pend leaves the link's end and the record's lifetime as they were.
      * @param array{key:string, name:?string, size:int} $pending
-     * @return array{key:string, name:?string, size:int}|null|false the pending upload it replaced (its object is the
-     *     caller's to delete), null when there was none, false when the ticket cannot take one (unknown, over, out
-     *     of attempts, or being processed)
+     * @return array{key:string, name:?string, size:int}|null|false|self::TOO_MANY the pending upload it replaced
+     *     (its object is the caller's to delete), null when there was none, false when the ticket cannot take one
+     *     (unknown, over, out of attempts, or being processed), TOO_MANY after MAX_PENDS pends on the ticket
      */
-    public function pend(string $ticket, array $pending, int $until): array|null|false
+    public function pend(string $ticket, array $pending, int $until): array|null|false|string
     {
-        $rec = $this->s->get(self::TICKETS, $ticket);
-        if ($rec === null || $this->peek($ticket) === null) {
+        if ($this->peek($ticket) === null) {
             return false;
         }
         $result = false;
@@ -111,13 +118,13 @@ final class UploadTickets
         $saved = $this->s->updateExisting(self::TICKETS, $ticket, function (array $rec) use ($pending, $until, &$result, &$failedLeft): array {
             [$next, $result, $failedLeft] = $this->pendRecord($rec, $pending, $until);
             return $next;
-        }, max($until - $this->now(), $this->lifetime($rec, $this->now())));
+        }, fn (array $rec): int => $this->lifetime($rec, $this->isFresh($rec) ? (int) $rec['processing_at'] : $this->now()));
         $uploadId = (string) ($saved['upload_id'] ?? '');
         if ($failedLeft !== null) {
             $this->recordStaleFailure($uploadId, $failedLeft);
         }
-        if ($result !== false) {
-            $this->extendUpload($uploadId, $until);
+        if ($result === null || is_array($result)) {
+            $this->extendUpload($uploadId, self::unix((string) ($saved['expires_at'] ?? '')));
         }
         return $result;
     }
@@ -125,7 +132,7 @@ final class UploadTickets
     /**
      * @param array<mixed> $rec
      * @param array{key:string, name:?string, size:int} $pending
-     * @return array{array<mixed>, array<mixed>|null|false, ?int} the record to write, pend()'s answer, the attempts left when a stale claim was failed
+     * @return array{array<mixed>, array<mixed>|null|false|string, ?int} the record to write, pend()'s answer, the attempts left when a stale claim was failed
      */
     private function pendRecord(array $rec, array $pending, int $until): array
     {
@@ -136,9 +143,17 @@ final class UploadTickets
         if ($this->linkOver($rec) || self::valid($rec) === null) {
             return [$rec, false, $failedLeft];
         }
+        $pends = is_int($rec['pends'] ?? null) ? $rec['pends'] : 0;
+        if ($pends >= self::MAX_PENDS) {
+            return [$rec, self::TOO_MANY, $failedLeft];
+        }
+        $end = self::unix((string) ($rec['expires_at'] ?? ''));
+        // A ticket issued before the cap existed gets one from its end, kept from then on.
+        $rec['max_until'] = is_int($rec['max_until'] ?? null) ? $rec['max_until'] : $end + self::MAX_PUT_TTL;
         $replaced = self::pendingOf($rec);
         $rec['pending'] = $pending;
-        $rec['expires_at'] = self::iso(max(self::unix((string) ($rec['expires_at'] ?? '')), $until));
+        $rec['pends'] = $pends + 1;
+        $rec['expires_at'] = self::iso(max($end, min($until, $rec['max_until'])));
         return [$rec, $replaced, $failedLeft];
     }
 
@@ -245,16 +260,23 @@ final class UploadTickets
         return max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), $at + self::PROCESSING_TIMEOUT - $this->now());
     }
 
-    /** The ticket stays as a used-up one (no attempts, not processing, no pending upload), so the status route can still find the upload behind it. */
-    private function retire(string $ticket): void
+    /**
+     * The ticket stays as a used-up one (no attempts, not processing, no pending upload), so the status route can still find the upload behind it.
+     * @return ?array{key:string, name:?string, size:int} the pending upload it dropped
+     */
+    private function retire(string $ticket): ?array
     {
         $rec = $this->s->get(self::TICKETS, $ticket);
-        if ($rec !== null) {
-            $this->s->updateExisting(self::TICKETS, $ticket, static function (array $rec): array {
-                unset($rec['processing_at'], $rec['pending']);
-                return ['attempts_left' => 0] + $rec;
-            }, max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), self::PROCESSING_TIMEOUT));
+        if ($rec === null) {
+            return null;
         }
+        $dropped = null;
+        $this->s->updateExisting(self::TICKETS, $ticket, static function (array $rec) use (&$dropped): array {
+            $dropped = self::pendingOf($rec);
+            unset($rec['processing_at'], $rec['pending']);
+            return ['attempts_left' => 0] + $rec;
+        }, max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), self::PROCESSING_TIMEOUT));
+        return $dropped;
     }
 
     private function recordStaleFailure(string $uploadId, int $left): void
@@ -312,7 +334,9 @@ final class UploadTickets
         $left = max(0, (int) ($data['attempts_left'] ?? 0) - 1);
         $remaining = self::unix((string) ($data['expires_at'] ?? '')) - $this->now();
         if ($left > 0 && $remaining > 0) {
-            $this->s->put(self::TICKETS, $ticket, ['attempts_left' => $left] + $data, $remaining);
+            // The cap on the link's end and the count of pends outlast a rejection.
+            $kept = array_intersect_key($this->s->get(self::TICKETS, $ticket) ?? [], ['max_until' => true, 'pends' => true]);
+            $this->s->put(self::TICKETS, $ticket, ['attempts_left' => $left] + $data + $kept, $remaining);
         } else {
             $this->retire($ticket);
         }
@@ -328,11 +352,12 @@ final class UploadTickets
     /**
      * The ticket is not put back: the requesting user may no longer upload. The status becomes `rejected`
      * with no attempts left.
-     * @param array<mixed> $data what claim() returned
+     * @param array<mixed> $data what claim() or peek() returned
+     * @return ?array{key:string, name:?string, size:int} the pending upload the ticket had (its object is the caller's to delete)
      */
-    public function refuse(array $data, string $reason, string $ticket): void
+    public function refuse(array $data, string $reason, string $ticket): ?array
     {
-        $this->retire($ticket);
+        $dropped = $this->retire($ticket);
         $this->s->updateExisting(self::UPLOADS, (string) ($data['upload_id'] ?? ''), static function (array $rec) use ($reason): array {
             if (($rec['status'] ?? null) === 'done') {
                 return $rec;
@@ -340,6 +365,7 @@ final class UploadTickets
             unset($rec['processing_at']);
             return ['status' => 'rejected', 'reason' => $reason, 'attempts_left' => 0] + $rec;
         }, self::STATUS_TTL);
+        return $dropped;
     }
 
     /** @param list<string> $warnings */
