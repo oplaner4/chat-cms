@@ -352,7 +352,11 @@ final class DirectModeTest extends TestCase
 
         $health = $this->health($app);
         self::assertSame(['ok', 'Public media are served from the public media address'], [$health['s3_public']->status, $health['s3_public']->message]);
-        self::assertSame(['ok', 'Uploads not checked yet and listed downloads are not publicly readable'], [$health['s3_private']->status, $health['s3_private']->message]);
+        // With a private bucket the check trusts it (a probe there, fetched at public_url, would prove nothing).
+        $private = $this->storage()->privateBucket === null
+            ? 'Uploads not checked yet and listed downloads are not publicly readable'
+            : 'Uploads not checked yet and listed downloads are kept in the private bucket, not at public_url.';
+        self::assertSame(['ok', $private], [$health['s3_private']->status, $health['s3_private']->message]);
     }
 
     public function test_a_download_goes_through_a_signed_link(): void

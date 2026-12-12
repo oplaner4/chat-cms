@@ -214,18 +214,23 @@ final class HttpProbes
 
     /**
      * Access 'direct': an upload not checked yet (a probe under incoming/) must not be readable at the public address,
-     * and a listed download (under files/) should not be.
+     * and a listed download (under files/) should not be. With a private bucket neither is in the public one, and a
+     * probe there, fetched at public_url, would prove nothing. A public address that does not answer proves nothing
+     * either.
      */
     private function s3Private(): CheckResult
     {
+        if ($this->c->storage?->privateBucket !== null) {
+            return new CheckResult('s3_private', 'ok', 'Uploads not checked yet and listed downloads are kept in the private bucket, not at public_url.');
+        }
         $base = $this->c->mediaBase();
         try {
             $status = $this->incomingProbe === null ? 'error' : ($this->incomingProbe)(fn (string $path): ?int => $this->fetchUrl('GET', "$base/$path")['status'] ?? null);
         } catch (\Throwable) {
             $status = 'error';
         }
-        if (is_string($status)) {
-            return new CheckResult('s3_private', 'warn', "Not checked ($status)");
+        if (is_string($status) || $status === null) {
+            return new CheckResult('s3_private', 'warn', 'Not checked (' . ($status ?? 'the public address did not answer') . ')');
         }
         if ($status === 200) {
             return new CheckResult('s3_private', 'fail', 'Uploads that are not checked yet are publicly readable; set media.storage.private_bucket or limit the public policy to media/*');
