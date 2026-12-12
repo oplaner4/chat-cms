@@ -1,0 +1,236 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Media\S3;
+
+use AsyncAws\Core\Exception\Http\HttpException;
+use AsyncAws\S3\Exception\NoSuchKeyException;
+use AsyncAws\S3\S3Client;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Symfony\Contracts\HttpClient\ResponseInterface;
+
+/**
+ * `Bucket` on AsyncAws S3 and Symfony HttpClient: the only class that names either library. Requests fail after 60
+ * seconds without any byte (no limit on the whole transfer); a put's progress hook is paced by `$clock`. Errors
+ * become `StorageError` with the S3 code only: the library's own message, and anything chained to it, is dropped.
+ */
+final class AsyncAwsBucket implements Bucket
+{
+    private const int PROGRESS_EVERY = 30;
+
+    private readonly HttpClientInterface $http;
+    private readonly S3Client $s3;
+    private readonly string $bucket;
+    private readonly \Closure $clock;
+    private ?\Closure $onProgress = null;
+    private int $lastProgress = 0;
+
+    public function __construct(StorageConfig $c, ?HttpClientInterface $http = null, ?\Closure $clock = null)
+    {
+        $this->clock = $clock ?? time(...);
+        $this->bucket = $c->bucket;
+        $this->http = ($http ?? HttpClient::create())->withOptions([
+            'timeout' => 60,
+            'on_progress' => $this->progress(...),
+        ]);
+        $this->s3 = new S3Client([
+            'endpoint' => $c->endpoint,
+            'region' => $c->region,
+            'accessKeyId' => $c->accessKey,
+            'accessKeySecret' => $c->secretKey,
+            'pathStyleEndpoint' => $c->pathStyle,
+        ], null, $this->http);
+    }
+
+    public function put(string $key, mixed $body, string $contentType, ?string $disposition = null, ?\Closure $onProgress = null): void
+    {
+        $input = [
+            'Bucket' => $this->bucket,
+            'Key' => $key,
+            'Body' => $body,
+            'ContentType' => $contentType,
+            'CacheControl' => self::CACHE_CONTROL,
+        ];
+        if ($disposition !== null) {
+            $input['ContentDisposition'] = $disposition;
+        }
+        $this->onProgress = $onProgress;
+        $this->lastProgress = ($this->clock)();
+        try {
+            self::guard(fn () => $this->s3->putObject($input)->resolve());
+        } finally {
+            $this->onProgress = null;
+        }
+    }
+
+    public function head(string $key): ?ObjectInfo
+    {
+        return self::guard(function () use ($key): ?ObjectInfo {
+            try {
+                $out = $this->s3->headObject(['Bucket' => $this->bucket, 'Key' => $key]);
+                $out->resolve();
+            } catch (NoSuchKeyException) {
+                return null;
+            }
+            return new ObjectInfo(
+                $key,
+                (int) $out->getContentLength(),
+                (int) $out->getLastModified()?->getTimestamp(),
+                (string) $out->getEtag(),
+            );
+        });
+    }
+
+    public function get(string $key, ?string $range = null, ?string $ifNoneMatch = null, ?int $ifModifiedSince = null, ?string $ifMatch = null): Fetched
+    {
+        $input = array_filter([
+            'Bucket' => $this->bucket,
+            'Key' => $key,
+            'Range' => $range,
+            'IfNoneMatch' => $ifNoneMatch,
+            'IfMatch' => $ifMatch,
+            'IfModifiedSince' => $ifModifiedSince === null ? null : (new \DateTimeImmutable())->setTimestamp($ifModifiedSince),
+        ], static fn ($v) => $v !== null);
+        return self::guard(function () use ($input): Fetched {
+            try {
+                $out = $this->s3->getObject($input);
+                $out->resolve();
+            } catch (NoSuchKeyException) {
+                return new Fetched(404);
+            } catch (HttpException $e) {
+                return self::notFetched($e);
+            }
+            // The body is streamed from the HTTP response itself: the library's own stream copies every byte into a
+            // temporary file as well.
+            $response = $out->info()['response'];
+            $headers = $response->getHeaders(false);
+            return new Fetched(
+                $response->getStatusCode(),
+                isset($headers['content-length'][0]) ? (int) $headers['content-length'][0] : null,
+                $headers['content-range'][0] ?? null,
+                $headers['etag'][0] ?? null,
+                self::time($headers['last-modified'][0] ?? null),
+                $this->chunks($response, $out),
+            );
+        });
+    }
+
+    public function list(string $prefix): iterable
+    {
+        try {
+            foreach ($this->s3->listObjectsV2(['Bucket' => $this->bucket, 'Prefix' => $prefix])->getContents() as $o) {
+                yield new ObjectInfo(
+                    (string) $o->getKey(),
+                    (int) $o->getSize(),
+                    (int) $o->getLastModified()?->getTimestamp(),
+                    (string) $o->getEtag(),
+                );
+            }
+        } catch (HttpException | TransportExceptionInterface $e) {
+            throw self::storageError($e);
+        }
+    }
+
+    public function delete(array $keys): void
+    {
+        foreach (array_chunk($keys, 1000) as $batch) {
+            $objects = array_map(static fn (string $key): array => ['Key' => $key], $batch);
+            $errors = self::guard(fn () => $this->s3->deleteObjects([
+                'Bucket' => $this->bucket,
+                'Delete' => ['Objects' => $objects, 'Quiet' => true],
+            ])->getErrors());
+            foreach ($errors as $error) {
+                if ($error->getCode() !== 'NoSuchKey') {
+                    throw new StorageError(self::code($error->getCode(), 200));
+                }
+            }
+        }
+    }
+
+    /** The `on_progress` hook of every request: calls the running put's callback, at most once per PROGRESS_EVERY. */
+    private function progress(): void
+    {
+        if ($this->onProgress === null) {
+            return;
+        }
+        $now = ($this->clock)();
+        if ($now - $this->lastProgress >= self::PROGRESS_EVERY) {
+            $this->lastProgress = $now;
+            ($this->onProgress)();
+        }
+    }
+
+    /**
+     * @param object $owner the library's result, kept alive while the body is read
+     * @return \Generator<string>
+     */
+    private function chunks(ResponseInterface $response, object $owner): \Generator
+    {
+        try {
+            foreach ($this->http->stream($response) as $chunk) {
+                $content = $chunk->getContent();
+                if ($content !== '') {
+                    yield $content;
+                }
+            }
+        } catch (TransportExceptionInterface) {
+            throw new StorageError('network');
+        } finally {
+            unset($owner);
+        }
+    }
+
+    /** A get answered with 304, 412 or 416 is an answer, not an error. */
+    private static function notFetched(HttpException $e): Fetched
+    {
+        $status = $e->getResponse()->getStatusCode();
+        if ($status === 304) {
+            $headers = $e->getResponse()->getHeaders(false);
+            return new Fetched(304, etag: $headers['etag'][0] ?? null, modified: self::time($headers['last-modified'][0] ?? null));
+        }
+        if ($status === 412 || $status === 416) {
+            return new Fetched($status);
+        }
+        throw self::storageError($e);
+    }
+
+    /**
+     * @template T
+     * @param \Closure(): T $call
+     * @return T
+     */
+    private static function guard(\Closure $call): mixed
+    {
+        try {
+            return $call();
+        } catch (HttpException | TransportExceptionInterface $e) {
+            throw self::storageError($e);
+        }
+    }
+
+    private static function storageError(HttpException|TransportExceptionInterface $e): StorageError
+    {
+        if (!$e instanceof HttpException) {
+            return new StorageError('network');
+        }
+        return new StorageError(self::code($e->getAwsCode(), $e->getResponse()->getStatusCode()));
+    }
+
+    /** The S3 code when it is a plain word, otherwise `http_<status>`: nothing else of the answer reaches a message. */
+    private static function code(?string $awsCode, int $status): string
+    {
+        return $awsCode !== null && preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $awsCode) === 1 ? $awsCode : "http_$status";
+    }
+
+    private static function time(?string $httpDate): ?int
+    {
+        if ($httpDate === null) {
+            return null;
+        }
+        $t = strtotime($httpDate);
+        return $t === false ? null : $t;
+    }
+}

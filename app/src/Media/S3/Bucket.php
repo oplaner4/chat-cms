@@ -1,0 +1,33 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ChatCms\Media\S3;
+
+/**
+ * The S3 operations chat-cms uses, on whole keys of one bucket. Every method throws `StorageError` for anything but
+ * the answers it describes (auth, a missing bucket, the network, a server error); `list()` throws while it is iterated.
+ */
+interface Bucket
+{
+    /** The cache header every object is written with: its key never changes content. */
+    public const string CACHE_CONTROL = 'public, max-age=31536000, immutable';
+
+    /**
+     * Writes an object with `Cache-Control: CACHE_CONTROL`. `$body` is a string or a readable, seekable stream
+     * resource. `$onProgress` is called with no arguments at most once every 30 seconds while bytes go out.
+     */
+    public function put(string $key, mixed $body, string $contentType, ?string $disposition = null, ?\Closure $onProgress = null): void;
+
+    /** The object's size, time and ETag, or null when it does not exist. */
+    public function head(string $key): ?ObjectInfo;
+
+    /** Reads an object, or the `bytes=` range of it, under the given conditions (`$ifModifiedSince` unix time). */
+    public function get(string $key, ?string $range = null, ?string $ifNoneMatch = null, ?int $ifModifiedSince = null, ?string $ifMatch = null): Fetched;
+
+    /** @return iterable<ObjectInfo> every object whose key starts with `$prefix`, over all pages */
+    public function list(string $prefix): iterable;
+
+    /** @param list<string> $keys removed in calls of at most 1000; missing keys are fine */
+    public function delete(array $keys): void;
+}

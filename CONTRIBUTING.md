@@ -32,6 +32,7 @@ endings need no setup: `.gitattributes` checks every file out with LF.
 scripts/test              # the test suite (PHPUnit; local PHP or the dev container)
 scripts/test --group site # only the tests of the site in app/ (the Shipped* tests), in seconds
 scripts/test-http         # the .htaccess set and the end-to-end chat flow on real Apache (mod_php and PHP-FPM)
+scripts/test-s3           # the S3 client against a throw-away RustFS (or the service CHATCMS_S3_ENDPOINT names)
 scripts/css               # build the stylesheet (see Styling; after a tailwind.lock change: docker compose build dev)
 scripts/js                # build the islands bundle (see Interactive islands; local pnpm or Docker)
 scripts/lint              # complexity check (phpcs.xml): fails at cyclomatic complexity 20, warns from 15
@@ -57,10 +58,15 @@ demo in `app/` leaves the fixture as it is, unless a core test needs the change.
 `CHATCMS_HTTP_PORT_FPM`) with a copy of the code and the demo site. It never touches your `data/`, `app/config.php`
 or the `web` container. Its end-to-end test signs in with the dev provider, on those throw-away hosts only.
 
+`scripts/test-s3` starts a throw-away RustFS on port 19000 (`CHATCMS_S3_PORT`) with random keys and removes it at the
+end. With `CHATCMS_S3_ENDPOINT` set (and `CHATCMS_S3_REGION`, `CHATCMS_S3_BUCKET`, `CHATCMS_S3_ACCESS_KEY`,
+`CHATCMS_S3_SECRET_KEY`, `CHATCMS_S3_PATH_STYLE`), it runs the same tests against that service instead, for example
+a Cloudflare R2 bucket; the test objects go under a random `t-<hex>/` prefix and are removed.
+
 ## Continuous integration
 
 Every push to `main` and every pull request runs `.github/workflows/ci.yml`: lint and the test suite on PHP 8.3 (the
-oldest supported) and 8.6 (the newest release), `scripts/test-http` in Docker, and on a pull request the commit
+oldest supported) and 8.6 (the newest release), `scripts/test-http` and `scripts/test-s3` in Docker, and on a pull request the commit
 message check (see Commit messages). A change to Markdown files alone (`*.md`) skips lint and the tests; their checks
 still report, so such a pull request can merge.
 

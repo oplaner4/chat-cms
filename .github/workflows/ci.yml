@@ -1,7 +1,7 @@
 # Lint and tests on every push to main and every pull request (a pushed branch is tested through its pull request,
 # so each push runs once): on the oldest supported PHP (8.3) and the newest release (8.6),
 # with a local PHP from setup-php, so scripts/test and scripts/lint take their local path; and the .htaccess and
-# end-to-end tests on real Apache (mod_php and PHP-FPM) in Docker.
+# end-to-end tests on real Apache (mod_php and PHP-FPM) and the S3 tests on RustFS, in Docker.
 name: CI
 
 on:
@@ -146,3 +146,19 @@ jobs:
 
       - name: HTTP tests
         run: scripts/test-http
+
+  test-s3:
+    name: S3 tests (RustFS)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The cached dev image (compose finds it as chat-cms-dev) and the Composer dependencies.
+      - uses: ./.github/actions/dev-image
+
+      # In the dev image (PHP 8.3), whatever PHP the runner has.
+      - name: S3 tests
+        run: scripts/test-s3 --docker
