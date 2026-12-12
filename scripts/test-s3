@@ -7,7 +7,9 @@
 # CHATCMS_S3_PRIVATE_BUCKET to a second existing bucket for the tests that copy between buckets (skipped without it).
 # Otherwise a disposable RustFS (compose project "chatcms-s3", docker/compose.s3.yaml) is started on
 # 127.0.0.1:${CHATCMS_S3_PORT:-19000} with random keys, given two buckets (chatcms-test and chatcms-test-private),
-# and always removed at the end.
+# and always removed at the end. On that RustFS the script also tries a bucket policy making media/* of chatcms-test
+# readable by anyone and a CORS rule on chatcms-test-private for https://site.example, and exports
+# CHATCMS_S3_PUBLIC_MEDIA=1 and CHATCMS_S3_CORS=1 for those it takes (DirectModeTest skips the tests that need them).
 # PHPUnit runs on the local PHP when it can (scripts/lib/dev-php.sh), otherwise in the dev image on the host network.
 # Usage: scripts/test-s3 [--docker] [phpunit arguments]. The keys are never printed.
 set -euo pipefail
@@ -95,6 +97,23 @@ if [ -z "${CHATCMS_S3_ENDPOINT:-}" ]; then
             exit 1
         fi
     done
+    # Two settings DirectModeTest needs, each exported as a flag only when RustFS takes it (the tests that need one
+    # skip without it): media/* of the public bucket readable by anyone, and CORS on the incoming (private) bucket
+    # letting the upload page at https://site.example PUT a file.
+    policy='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":["*"]},"Action":["s3:GetObject"],"Resource":["arn:aws:s3:::'"$CHATCMS_S3_BUCKET"'/*/media/*"]}]}'
+    code="$(s3_curl -X PUT -H 'Content-Type: application/json' --data-binary "$policy" "$CHATCMS_S3_ENDPOINT/$CHATCMS_S3_BUCKET?policy" || true)"
+    case "$code" in
+        2??) export CHATCMS_S3_PUBLIC_MEDIA=1 ;;
+        *) echo "== the bucket policy for public media was refused (HTTP $code): those tests skip" ;;
+    esac
+    cors='<CORSConfiguration><CORSRule><AllowedOrigin>https://site.example</AllowedOrigin><AllowedMethod>PUT</AllowedMethod><AllowedHeader>content-type</AllowedHeader><MaxAgeSeconds>600</MaxAgeSeconds></CORSRule></CORSConfiguration>'
+    md5="$(printf '%s' "$cors" | openssl dgst -md5 -binary | base64)"
+    code="$(s3_curl -X PUT -H 'Content-Type: application/xml' -H "Content-MD5: $md5" --data-binary "$cors" "$CHATCMS_S3_ENDPOINT/$CHATCMS_S3_PRIVATE_BUCKET?cors" || true)"
+    case "$code" in
+        2??) export CHATCMS_S3_CORS=1 ;;
+        *) echo "== the CORS rule for the upload page was refused (HTTP $code): those tests skip" ;;
+    esac
+    echo "== flags: CHATCMS_S3_PUBLIC_MEDIA=${CHATCMS_S3_PUBLIC_MEDIA:-unset} CHATCMS_S3_CORS=${CHATCMS_S3_CORS:-unset}"
 else
     echo "== using the S3 service at $CHATCMS_S3_ENDPOINT (bucket ${CHATCMS_S3_BUCKET:-chatcms-test}${CHATCMS_S3_PRIVATE_BUCKET:+, private bucket $CHATCMS_S3_PRIVATE_BUCKET})"
 fi

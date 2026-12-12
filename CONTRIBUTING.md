@@ -61,7 +61,12 @@ or the `web` container. Its end-to-end test signs in with the dev provider, on t
 `scripts/test-s3` starts a throw-away RustFS on port 19000 (`CHATCMS_S3_PORT`) with random keys and removes it at the
 end. With `CHATCMS_S3_ENDPOINT` set (and `CHATCMS_S3_REGION`, `CHATCMS_S3_BUCKET`, `CHATCMS_S3_ACCESS_KEY`,
 `CHATCMS_S3_SECRET_KEY`, `CHATCMS_S3_PATH_STYLE`), it runs the same tests against that service instead, for example
-a Cloudflare R2 bucket; the test objects go under a random `t-<hex>/` prefix and are removed.
+a Cloudflare R2 bucket; the test objects go under a random `t-<hex>/` prefix and are removed. `CHATCMS_S3_PRIVATE_BUCKET`
+names a second bucket for the listed downloads and `incoming/` of the `direct` mode tests. On its own RustFS the script
+also sets a bucket policy making `media/*` of `chatcms-test` readable by anyone and a CORS rule on
+`chatcms-test-private` for `https://site.example`, and exports `CHATCMS_S3_PUBLIC_MEDIA=1` and `CHATCMS_S3_CORS=1`
+for those RustFS takes; `DirectModeTest` skips the tests that need a flag without it, saying which setting was
+refused. Against another service, set them yourself once the bucket has that policy and that rule.
 
 ## Continuous integration
 
