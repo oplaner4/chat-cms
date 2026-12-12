@@ -261,6 +261,13 @@
     status.appendChild(again);
   };
 
+  // Opened while a file sent with this link is still being checked (the page was closed or the answer lost).
+  if (form.dataset.processing) {
+    busy = true;
+    button.disabled = true;
+    pollOutcome();
+  }
+
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (busy || closed) {
