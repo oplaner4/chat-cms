@@ -7,6 +7,7 @@ namespace ChatCms;
 use ChatCms\Draft\DraftService;
 use ChatCms\Install\Installer;
 use ChatCms\Auth\SafeFetcher;
+use ChatCms\Media\LocalStore;
 use ChatCms\Media\MediaImporter;
 use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
@@ -90,7 +91,7 @@ final class App
         $installer = new Installer($draft, $releases, $manifests, $p, $clock, $validator);
         $limits = new MediaLimits($c);
         $media = new MediaLibrary(
-            $p, new MediaProcessor($limits), $draft, $manifests, $entries,
+            $p, new LocalStore($p), new MediaProcessor($limits), $draft, $manifests, $entries,
             new MediaReferences($p, $entries, $manifests), $writeLock, $audit, $clock,
         );
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,
