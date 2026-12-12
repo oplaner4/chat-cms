@@ -21,6 +21,7 @@ use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\ImageFixtures;
 use ChatCms\Tests\Support\SiteServices;
 use ChatCms\Tests\Support\TempSite;
+use Nyholm\Psr7\Stream;
 use PHPUnit\Framework\TestCase;
 
 final class MediaLibraryTest extends TestCase
@@ -41,12 +42,13 @@ final class MediaLibraryTest extends TestCase
     /**
      * @param list<string> $downloads media.download_extensions of the site
      * @param (\Closure(): string)|null $idSource candidate ids, instead of random ones
+     * @param array<string,mixed> $media further media.* settings
      */
-    private function library(array $downloads = [], ?\Closure $idSource = null): MediaLibrary
+    private function library(array $downloads = [], ?\Closure $idSource = null, array $media = []): MediaLibrary
     {
         $p = $this->site->paths;
         $limits = new MediaLimits(
-            new Config('https://example.com', false, 20, [], [], null, ['download_extensions' => $downloads] + Config::MEDIA_DEFAULTS),
+            new Config('https://example.com', false, 20, [], [], null, ['download_extensions' => $downloads] + $media + Config::MEDIA_DEFAULTS),
             static fn (string $n): string => '-1',
             static fn (): array => ['webp' => true],
         );
@@ -118,6 +120,68 @@ final class MediaLibraryTest extends TestCase
         self::assertSame('media.add', $row['action']);
         self::assertSame("media/{$r->id}", $row['details']['key']);
         self::assertTrue($this->stagingEmpty());
+    }
+
+    public function test_entry_records_md5(): void
+    {
+        $b = ImageFixtures::png(10, 10);
+        $r = $this->lib->add(Actors::editor(), $b, 'x');
+        $d = $this->s->draft->get('media', $r->id)->data;
+        self::assertSame(hash('md5', $b), $d['md5']);
+        self::assertSame(hash('sha256', $b), $d['sha256']);
+    }
+
+    public function test_dedupe_by_md5_when_entry_has_no_sha256(): void
+    {
+        $b = ImageFixtures::png(10, 10);
+        $first = $this->lib->add(Actors::editor(), $b, 'x');
+        $v = $this->s->entries->versions('media', $first->id);
+        $data = $this->s->entries->get('media', $first->id, $v[count($v) - 1])->data;
+        unset($data['sha256']);
+        $this->s->draft->putMedia(Actors::editor(), $first->id, $data, $v[count($v) - 1], 'media.update', true);
+        $again = $this->lib->add(Actors::editor(), $b, 'y');
+        self::assertTrue($again->deduplicated);
+        self::assertSame($first->id, $again->id);
+    }
+
+    public function test_add_stream_large_attachment(): void
+    {
+        $lib = $this->library([], null, ['max_bytes' => 60_000_000]);
+        $path = $this->public . "/../big-upload.pdf";
+        file_put_contents($path, "%PDF-1.4\n");
+        $h = fopen($path, 'ab');
+        ftruncate($h, 50_000_000);
+        fclose($h);
+        $body = Stream::create(fopen($path, 'rb'));
+        gc_collect_cycles();
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $r = $lib->addStream(Actors::editor(), $body, 'big.pdf', 'A big file');
+        $growth = memory_get_peak_usage() - $before;
+        self::assertFalse($r->deduplicated);
+        self::assertSame(50_000_000, $this->s->draft->get('media', $r->id)->data['bytes']);
+        self::assertLessThan(16 * 1048576, $growth);
+        self::assertTrue($this->stagingEmpty());
+    }
+
+    public function test_image_folder_holds_only_its_files(): void
+    {
+        $r = $this->lib->add(Actors::editor(), ImageFixtures::jpeg(1000, 500), 'x');
+        $files = array_values(array_diff(scandir("{$this->public}/media/{$r->id}"), ['.', '..']));
+        self::assertSame(['original.jpg', 'w800.webp'], $files);
+    }
+
+    public function test_a_failing_write_leaves_no_staging_folder_and_propagates(): void
+    {
+        $dir = fopen($this->public, "rb");   // reading a directory fails
+        try {
+            $this->lib->addStream(Actors::editor(), Stream::create($dir), 'a.pdf', 'x');
+            self::fail('expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            self::assertNotInstanceOf(MediaRejected::class, $e);
+        }
+        self::assertTrue($this->stagingEmpty());
+        self::assertSame([], $this->mediaFolders());
     }
 
     public function test_same_bytes_deduplicate(): void

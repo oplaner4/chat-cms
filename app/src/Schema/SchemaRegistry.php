@@ -182,6 +182,7 @@ final class SchemaRegistry
             'height' => ['type' => 'integer'],
             'bytes' => ['type' => 'integer'],
             'sha256' => ['type' => 'string'],
+            'md5' => ['type' => 'string'],
             'alt' => ['type' => 'string'],
             'caption' => ['type' => 'string'],
             'hidden' => ['type' => 'boolean'],
@@ -189,7 +190,9 @@ final class SchemaRegistry
         ], "type 'media'", []);
         // variants carries free-form data
         $f['properties']['variants'] = ['type' => 'object'];
-        $json = ['$schema' => self::DRAFT] + self::object($f['properties'], ['file', 'mime', 'bytes', 'sha256', 'alt'], "type 'media'");
+        $json = ['$schema' => self::DRAFT] + self::object($f['properties'], ['file', 'mime', 'bytes', 'alt'], "type 'media'");
+        // one hash is enough: direct uploads to object storage only know the md5
+        $json['anyOf'] = [['required' => ['sha256']], ['required' => ['md5']]];
         return new TypeDef('media', Kind::Media, Role::Editor, null, $json, [], []);
     }
 

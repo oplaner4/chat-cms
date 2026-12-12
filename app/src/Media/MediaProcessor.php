@@ -130,6 +130,12 @@ final class MediaProcessor
         return [(int) $info[0], (int) $info[1]];
     }
 
+    /** The size limit for any one file. */
+    public function maxBytes(): int
+    {
+        return $this->limits->maxBytes();
+    }
+
     /** Whether the name ends in an extension the site lists in media.download_extensions (no name: never). */
     public function isListedDownload(?string $fileName): bool
     {
