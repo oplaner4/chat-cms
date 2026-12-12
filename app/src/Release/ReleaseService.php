@@ -262,12 +262,13 @@ final class ReleaseService
     /**
      * Before a rollback: renders the target again when its folder is gone (pruned) or it was rendered with another
      * media base, whose links the site no longer uses. Only after that render succeeded does its manifest record
-     * the current base. Caller holds the publish lock.
+     * the current base. The live release's folder is never swapped in place: rerender brings it onto a new base.
+     * Caller holds the publish lock.
      */
     private function prepareFolder(Manifest $target): void
     {
         $dir = $this->p->rendered($target->id);
-        $rebase = $target->mediaBase !== $this->mediaBase;
+        $rebase = $target->mediaBase !== $this->mediaBase && $target->id !== $this->m->currentId();
         if (!$rebase && !is_link($dir) && is_dir($dir)) {
             return;
         }
@@ -298,10 +299,8 @@ final class ReleaseService
             $this->r->render($target, $tmp, RenderMode::Live);
             self::moveAside($dir, $aside);
             if (!@rename($tmp, $dir)) {
-                if (is_dir($aside)) {
-                    @rename($aside, $dir);
-                }
-                throw new \RuntimeException("Cannot move rendered release into $dir");
+                $kept = is_dir($aside) && !@rename($aside, $dir) ? '; its old folder was kept aside as ' . basename($aside) : '';
+                throw new \RuntimeException('Cannot move the rendered release into ' . basename($dir) . $kept);
             }
         } catch (\Throwable $e) {
             self::quietly(static fn () => Fs::removeTree($tmp));
