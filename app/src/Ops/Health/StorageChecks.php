@@ -44,9 +44,10 @@ final class StorageChecks
     {
         try {
             $this->s3->probe();
-        } catch (StorageError $e) {
-            $reason = isset(self::REASONS[$e->s3Code]) ? ': ' . self::REASONS[$e->s3Code] : '';
-            return new CheckResult('s3_bucket', 'fail', "The bucket cannot be used ($e->s3Code)$reason");
+        } catch (\Throwable $e) {
+            $code = self::code($e);
+            $reason = isset(self::REASONS[$code]) ? ': ' . self::REASONS[$code] : '';
+            return new CheckResult('s3_bucket', 'fail', "The bucket cannot be used ($code)$reason");
         }
         return new CheckResult('s3_bucket', 'ok', 'The bucket can be written, read and deleted from');
     }
@@ -60,8 +61,8 @@ final class StorageChecks
         }
         try {
             $there = $this->s3->sizes();
-        } catch (StorageError $e) {
-            return new CheckResult('media_leftover', 'warn', "Not checked: the bucket cannot be listed ($e->s3Code)");
+        } catch (\Throwable $e) {
+            return new CheckResult('media_leftover', 'warn', 'Not checked: the bucket cannot be listed (' . self::code($e) . ')');
         }
         $missing = 0;
         foreach ($local as $key => $path) {
@@ -69,10 +70,21 @@ final class StorageChecks
                 $missing++;
             }
         }
-        $n = count($local);
         return $missing > 0
-            ? new CheckResult('media_leftover', 'warn', "$missing local media files are not in the bucket; run cms media push")
-            : new CheckResult('media_leftover', 'ok', "$n local media files are also in the bucket; run cms media push --remove-local when ready");
+            ? new CheckResult('media_leftover', 'warn', self::files($missing) . ' not in the bucket; run cms media push')
+            : new CheckResult('media_leftover', 'ok', self::files(count($local)) . ' also in the bucket; run cms media push --remove-local when ready');
+    }
+
+    /** "1 local media file is", "<n> local media files are". */
+    private static function files(int $n): string
+    {
+        return $n === 1 ? '1 local media file is' : "$n local media files are";
+    }
+
+    /** The S3 code of a bucket error; "error" for anything else (its message may carry a path, so it is not shown). */
+    private static function code(\Throwable $e): string
+    {
+        return $e instanceof StorageError ? $e->s3Code : 'error';
     }
 
     private function mediaBase(): CheckResult

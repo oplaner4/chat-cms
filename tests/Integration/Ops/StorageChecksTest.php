@@ -147,6 +147,44 @@ final class StorageChecksTest extends TestCase
         self::assertSame('2 local media files are also in the bucket; run cms media push --remove-local when ready', $r->message);
     }
 
+    public function test_media_leftover_counts_one_file_in_the_singular(): void
+    {
+        $app = $this->boot();
+        $this->write('media/m_aaaaaaaaaaaa/original.jpg', 'jpeg-bytes');
+        $r = $this->checks($app)['media_leftover'];
+        self::assertSame('warn', $r->status);
+        self::assertSame('1 local media file is not in the bucket; run cms media push', $r->message);
+
+        $this->bucket->put('media/m_aaaaaaaaaaaa/original.jpg', 'jpeg-bytes', 'image/jpeg');
+        $r = $this->checks($app)['media_leftover'];
+        self::assertSame('ok', $r->status);
+        self::assertSame('1 local media file is also in the bucket; run cms media push --remove-local when ready', $r->message);
+    }
+
+    public function test_media_leftover_not_checked_when_the_bucket_cannot_be_listed(): void
+    {
+        $app = $this->boot();
+        $this->write('media/m_aaaaaaaaaaaa/original.jpg', 'jpeg-bytes');
+        $this->bucket->failOn = static fn (string $method): ?StorageError => $method === 'list' ? new StorageError('AccessDenied') : null;
+        $r = $this->checks($app)['media_leftover'];
+        self::assertSame('warn', $r->status);
+        self::assertSame('Not checked: the bucket cannot be listed (AccessDenied)', $r->message);
+    }
+
+    public function test_any_other_error_is_reported_not_thrown(): void
+    {
+        $app = $this->boot();
+        $this->write('media/m_aaaaaaaaaaaa/original.jpg', 'jpeg-bytes');
+        $root = $this->site->root();
+        $this->bucket->failOn = static fn (): never => throw new \RuntimeException("Cannot read $root/secret.txt");
+        $r = $this->checks($app);
+        self::assertSame('fail', $r['s3_bucket']->status);
+        self::assertSame('The bucket cannot be used (error)', $r['s3_bucket']->message);
+        self::assertSame('warn', $r['media_leftover']->status);
+        self::assertSame('Not checked: the bucket cannot be listed (error)', $r['media_leftover']->message);
+        self::assertSame('ok', $r['media_base']->status);
+    }
+
     public function test_media_leftover_only_with_the_s3_driver(): void
     {
         $app = $this->boot('local');

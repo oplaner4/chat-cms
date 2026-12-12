@@ -165,7 +165,7 @@ final class HttpProbes
         }
         $url = $newest['url'];
         $r = $this->fetchUrl('HEAD', $url);
-        $type = strtolower(trim(explode(';', $r['headers']['content-type'] ?? '')[0]));
+        $type = $r === null ? '' : strtolower(trim(explode(';', $r['headers']['content-type'] ?? '')[0]));
         $wrong = match (true) {
             $r === null => 'did not answer',
             $r['status'] !== 200 => "answered {$r['status']} instead of 200",
