@@ -80,8 +80,8 @@ final class UploadController
         }
 
         try {
-            [$bytes, $name] = $html ? $this->multipartFile($r) : [$this->rawBytes($r), FileNames::fromHeader($r->getHeaderLine('X-File-Name'))];
-            $result = $this->lib->add($actor, $bytes, $data['alt'], null, 'upload', null, $name);
+            [$body, $name, $declared] = $html ? $this->multipartFile($r) : $this->rawBody($r);
+            $result = $this->lib->addStream($actor, $body, $name, $data['alt'], null, 'upload', null, $declared);
         } catch (MediaRejected $e) {
             return $this->rejected($ticket, $data, $e->reason, $e->getMessage(), $html);
         } catch (ValidationFailed) {
@@ -124,8 +124,8 @@ final class UploadController
     }
 
     /**
-     * The file's bytes and the name the browser gave it.
-     * @return array{string, ?string}
+     * The file's stream and the name the browser gave it; PHP's UPLOAD_ERR_PARTIAL tells a short file, so no length.
+     * @return array{StreamInterface, ?string, ?int}
      * @throws MediaRejected
      */
     private function multipartFile(ServerRequestInterface $r): array
@@ -133,14 +133,14 @@ final class UploadController
         $file = $r->getUploadedFiles()['file'] ?? null;
         if (!$file instanceof UploadedFileInterface || $file->getError() === UPLOAD_ERR_NO_FILE) {
             // PHP drops the whole body when it exceeds post_max_size, so no part arrives at all.
-            if ($this->declaredLength($r) > $this->limits->maxBytes()) {
+            if (($this->declaredLength($r) ?? 0) > $this->limits->maxBytes()) {
                 throw $this->tooLarge();
             }
             throw new MediaRejected('empty', 'No file arrived. Please choose a file and try again.');
         }
         switch ($file->getError()) {
             case UPLOAD_ERR_OK:
-                return [$this->readLimited($file->getStream()), $file->getClientFilename()];
+                return [$file->getStream(), $file->getClientFilename(), null];
             case UPLOAD_ERR_INI_SIZE:
             case UPLOAD_ERR_FORM_SIZE:
                 throw $this->tooLarge();
@@ -151,34 +151,18 @@ final class UploadController
         }
     }
 
-    /** @throws MediaRejected */
-    private function rawBytes(ServerRequestInterface $r): string
-    {
-        if ($this->declaredLength($r) > $this->limits->maxBytes()) {
-            throw $this->tooLarge();
-        }
-        return $this->readLimited($r->getBody());
-    }
-
     /**
-     * Reads at most maxBytes + 1 bytes; more than maxBytes means too large.
+     * The raw body and the length the sender announced (none for a chunked body: the bytes counted decide).
+     * @return array{StreamInterface, ?string, ?int}
      * @throws MediaRejected
      */
-    private function readLimited(StreamInterface $s): string
+    private function rawBody(ServerRequestInterface $r): array
     {
-        $max = $this->limits->maxBytes();
-        $bytes = '';
-        while (!$s->eof() && strlen($bytes) <= $max) {
-            $chunk = $s->read(min(1048576, $max + 1 - strlen($bytes)));
-            if ($chunk === '') {
-                break;
-            }
-            $bytes .= $chunk;
-        }
-        if (strlen($bytes) > $max) {
+        $declared = $this->declaredLength($r);
+        if ($declared !== null && $declared > $this->limits->maxBytes()) {
             throw $this->tooLarge();
         }
-        return $bytes;
+        return [$r->getBody(), FileNames::fromHeader($r->getHeaderLine('X-File-Name')), $declared];
     }
 
     private function tooLarge(): MediaRejected
@@ -186,10 +170,10 @@ final class UploadController
         return new MediaRejected('too_large', sprintf('This file is too large; the limit is %s. Please upload a smaller file.', MediaProcessor::humanBytes($this->limits->maxBytes())));
     }
 
-    private function declaredLength(ServerRequestInterface $r): int
+    private function declaredLength(ServerRequestInterface $r): ?int
     {
         $v = trim($r->getHeaderLine('Content-Length'));
-        return ctype_digit($v) ? (int) $v : 0;
+        return ctype_digit($v) ? (int) $v : null;
     }
 
     private static function isMultipart(ServerRequestInterface $r): bool

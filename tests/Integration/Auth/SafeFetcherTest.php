@@ -188,6 +188,33 @@ final class SafeFetcherTest extends TestCase
         self::assertSame(1000, strlen($r->body));
     }
 
+    public function test_sink_receives_the_body_and_counts_the_limit(): void
+    {
+        $sink = fopen('php://temp', 'w+');
+        $r = $this->fetcher(['example.com' => ['93.184.216.34']], [new FetchResult(200, [], str_repeat('a', 1000))])
+            ->get('https://example.com/', 1000, 2, false, 3, $sink);
+        self::assertSame('', $r->body);
+        rewind($sink);
+        self::assertSame(str_repeat('a', 1000), stream_get_contents($sink));
+        self::assertTrue($this->calls[0]['options']['sink'] !== null);
+
+        $sink = fopen('php://temp', 'w+');
+        self::refusedWith('response too large', fn () => $this->fetcher(['example.com' => ['93.184.216.34']], [new FetchResult(200, [], str_repeat('a', 1001))])
+            ->get('https://example.com/', 1000, 2, false, 3, $sink));
+    }
+
+    public function test_redirect_body_is_not_written_to_the_sink(): void
+    {
+        $sink = fopen('php://temp', 'w+');
+        $r = $this->fetcher(['example.com' => ['93.184.216.34']], [
+            new FetchResult(302, ['location' => 'https://example.com/b'], 'redirect body'),
+            new FetchResult(200, [], 'final'),
+        ])->get('https://example.com/', 1000, 2, false, 3, $sink);
+        self::assertSame(200, $r->status);
+        rewind($sink);
+        self::assertSame('final', stream_get_contents($sink));
+    }
+
     public function test_time_budget_spans_all_redirects(): void
     {
         $slowHop = function (): FetchResult {
