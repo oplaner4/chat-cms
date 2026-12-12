@@ -126,7 +126,7 @@ try {
             $built = $exporter->build();
             $file = $exporter->dir() . '/' . $built['file'];
             if ($built['media_store'] === 's3') {
-                echo "Backup: $file ({$built['bytes']} bytes)\n" . OpsTools::MEDIA_IN_BUCKET . "\n";
+                echo "Backup: $file ({$built['bytes']} bytes)\n" . OpsTools::BACKUP_MEDIA_IN_BUCKET . "\n";
                 break;
             }
             echo "Backup: $file ({$built['bytes']} bytes, "
@@ -144,7 +144,7 @@ try {
             echo "Restored. Live release: {$release->id}\n";
             echo ($restored->usersKept ? "Kept the site's list of people (data/users.json)" : 'Took the list of people from the backup') . "\n";
             if ($restored->mediaInBucket && $app->config->storage?->isS3() !== true) {
-                echo SiteRestorer::MEDIA_IN_BUCKET . "\n";
+                echo SiteRestorer::RESTORE_MEDIA_IN_BUCKET . "\n";
             }
             break;
         case 'revoke-user':

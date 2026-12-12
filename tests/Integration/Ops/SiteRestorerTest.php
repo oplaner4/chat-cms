@@ -439,12 +439,11 @@ final class SiteRestorerTest extends TestCase
         ], '{"created_at":"2026-12-03T10:00:00Z","release":"r_0001","media_included":true,"media_store":"local"}');
     }
 
-    /** No file left under data/files/ (its .staging/ may stay, empty) and no public_html/media/. */
+    /** No public_html/media/ and no data/files/ (the restore removes the .staging/ it made, and files/ with it). */
     private static function assertNothingLocal(TempSite $site): void
     {
         self::assertDirectoryDoesNotExist($site->paths->media());
-        $left = is_dir($site->paths->files()) ? self::listing($site->paths->files()) : [];
-        self::assertSame([], array_values(array_diff($left, ['/.staging'])), implode(', ', $left));
+        self::assertDirectoryDoesNotExist($site->paths->files());
     }
 
     public function test_restore_into_s3_uploads_media_and_files(): void
@@ -501,10 +500,49 @@ final class SiteRestorerTest extends TestCase
         }
 
         self::assertNothingLocal($site);
-        // data/ is as it was: the media go to the bucket before the swap (data/files/.staging/ is left, empty).
-        self::assertSame($before, array_diff_key(self::snapshot($site->paths->data), ['/files' => 1, '/files/.staging' => 1]));
+        // data/ is as it was: the media go to the bucket before the locks and the swap.
+        self::assertSame($before, self::snapshot($site->paths->data));
         self::assertFileDoesNotExist($site->paths->data . '/installed');
         self::assertSame([], glob($site->paths->data . '/*.tmp.*') ?: []);
+    }
+
+    public function test_restore_into_s3_uploads_without_the_locks(): void
+    {
+        $bucket = new FakeBucket();
+        [$site, $restorer] = $this->s3Site($bucket);
+        $locks = $site->paths->locks();
+        if (!is_dir($locks)) {
+            mkdir($locks, 0777, true);
+        }
+        $probes = [];
+        $bucket->failOn = static function (string $method) use ($locks, &$probes): ?StorageError {
+            if ($method === 'put') {
+                foreach (['write.lock', 'publish.lock'] as $lock) {
+                    // A separate open file description: flock conflicts with a lock this process holds through another.
+                    $h = fopen("$locks/$lock", 'c');
+                    $probes[$lock][] = flock($h, LOCK_EX | LOCK_NB);
+                    flock($h, LOCK_UN);
+                    fclose($h);
+                }
+            }
+            return null;
+        };
+
+        $restorer->restore($this->localBackup());
+
+        self::assertSame([true, true, true], $probes['write.lock'] ?? null, 'the write lock is free during a put');
+        self::assertSame([true, true, true], $probes['publish.lock'] ?? null, 'the publish lock is free during a put');
+        self::assertFileExists($site->paths->data . '/installed');
+    }
+
+    public function test_restore_into_s3_keeps_a_staging_folder_it_did_not_make(): void
+    {
+        $bucket = new FakeBucket();
+        [$site, $restorer] = $this->s3Site($bucket);
+        mkdir($site->paths->filesStaging() . '/u1', 0777, true);   // an upload in progress
+        $restorer->restore($this->localBackup());
+        self::assertSame(['/.staging', '/.staging/u1'], self::listing($site->paths->files()));
+        self::assertCount(3, $bucket->objects);
     }
 
     public function test_restore_into_s3_refuses_a_media_path_before_anything_is_written(): void

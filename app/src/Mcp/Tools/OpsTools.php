@@ -18,7 +18,7 @@ final class OpsTools
 {
     public const string NO_ZIP = 'The zip extension is not installed; copy data/ (with data/files/) and public_html/media/ by FTP instead.';
     /** export_site and cms backup, when the media are in the bucket (media.storage.driver 's3'). */
-    public const string MEDIA_IN_BUCKET = 'The uploaded media and listed downloads are in the S3 bucket and are not part of this backup. Turn on versioning for the bucket to protect them.';
+    public const string BACKUP_MEDIA_IN_BUCKET = 'The uploaded media and listed downloads are in the S3 bucket and are not part of this backup. Turn on versioning for the bucket to protect them.';
 
     public function __construct(private readonly Config $config, private readonly Clock $clock, private readonly HealthCheck $health, private readonly SiteExporter $exporter)
     {
@@ -46,7 +46,7 @@ final class OpsTools
         $built = $this->exporter->build();
         $mb = static fn (int $bytes): string => number_format($bytes / 1_000_000, 1) . ' MB';
         $media = match (true) {
-            $built['media_store'] === 's3' => self::MEDIA_IN_BUCKET,
+            $built['media_store'] === 's3' => self::BACKUP_MEDIA_IN_BUCKET,
             $built['media_included'] => 'The uploaded media and listed downloads are included.',
             default => 'The uploaded media and listed downloads (' . $mb($built['media_bytes']) . ') are above the ' . $mb($this->config->exportMaxMediaBytes) . ' limit and were left out: copy public_html/media/ and data/files/ by FTP as well.',
         };
