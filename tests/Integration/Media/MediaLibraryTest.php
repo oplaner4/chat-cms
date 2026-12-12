@@ -144,6 +144,20 @@ final class MediaLibraryTest extends TestCase
         self::assertSame($first->id, $again->id);
     }
 
+    public function test_sha256_decides_when_the_entry_has_one(): void
+    {
+        $b = ImageFixtures::png(10, 10);
+        $first = $this->lib->add(Actors::editor(), $b, 'x');
+        $v = $this->s->entries->versions('media', $first->id);
+        $data = $this->s->entries->get('media', $first->id, $v[count($v) - 1])->data;
+        $data['sha256'] = hash('sha256', 'something else');
+        $this->s->draft->putMedia(Actors::editor(), $first->id, $data, $v[count($v) - 1], 'media.update', true);
+        self::assertSame(hash('md5', $b), $data['md5']);
+        $again = $this->lib->add(Actors::editor(), $b, 'y');
+        self::assertFalse($again->deduplicated);
+        self::assertNotSame($first->id, $again->id);
+    }
+
     public function test_add_stream_large_attachment(): void
     {
         $lib = $this->library([], null, ['max_bytes' => 60_000_000]);

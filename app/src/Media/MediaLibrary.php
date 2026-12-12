@@ -130,7 +130,7 @@ final class MediaLibrary
             if (!$this->draft->mediaExists($id)) {
                 try {
                     $this->store->remove($id);
-                } catch (\RuntimeException) {
+                } catch (\Throwable) {
                     // the original failure is the one to report
                 }
             }
@@ -337,13 +337,14 @@ final class MediaLibrary
         $dir = $this->p->entries() . '/' . self::TYPE;
         $found = null;
         foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $id) {
-            if (!Ids::isMediaId($id) || $this->store->tierOf($id) === null) {
+            if (!Ids::isMediaId($id)) {
                 continue;
             }
             $versions = $this->e->versions(self::TYPE, $id);
             $latest = $versions === [] ? null : $this->e->get(self::TYPE, $id, $versions[count($versions) - 1]);
             if ($latest === null || !self::matches($latest->data, $sha256, $md5)
-                || (($latest->data['store'] ?? null) === 'private') !== $private) {
+                || (($latest->data['store'] ?? null) === 'private') !== $private
+                || $this->store->tierOf($id) === null) {
                 continue;
             }
             if ($this->draft->mediaExists($id)) {

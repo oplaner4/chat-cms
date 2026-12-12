@@ -155,6 +155,7 @@
     too_many_pixels: 'The image has too many pixels.',
     corrupt: 'The file is damaged or could not be read.',
     empty: 'The file did not arrive completely.',
+    too_many_entries: 'This archive lists too many files to check.',
     server_error: 'The server could not process the file.',
     invalid_alt: 'The description for this file does not fit.',
     not_allowed: 'Your account is no longer allowed to upload to this site.',
