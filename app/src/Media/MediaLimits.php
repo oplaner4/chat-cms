@@ -18,6 +18,12 @@ final class MediaLimits
      */
     public const int BYTES_PER_PIXEL = 12;
 
+    /**
+     * Bytes of file the headroom already covers: it was measured with files of up to 10 MB (the default max_bytes),
+     * held as a string plus the decoder's copy, so only bytes beyond that are added.
+     */
+    public const int FILE_ALLOWANCE = 20_000_000;
+
     private \Closure $ini;
     private \Closure $setIni;
     private \Closure $caps;
@@ -57,15 +63,50 @@ final class MediaLimits
     public function maxPixels(): int
     {
         $max = $this->config->media['max_pixels'];
-        $mem = self::iniBytes(($this->ini)('memory_limit'));
-        $needed = self::MEMORY_HEADROOM + $max * self::BYTES_PER_PIXEL;
-        if ($mem > 0 && $mem < $needed && ($this->setIni)('memory_limit', (string) $needed)) {
-            $mem = self::iniBytes(($this->ini)('memory_limit'));
-        }
+        $mem = $this->ensureMemory(self::MEMORY_HEADROOM + $max * self::BYTES_PER_PIXEL);
         if ($mem > 0) {
             $max = min($max, max(0, intdiv($mem - self::MEMORY_HEADROOM, self::BYTES_PER_PIXEL)));
         }
         return $max;
+    }
+
+    /** The most bytes an image file may have: media.max_pixels at 4 bytes per pixel. */
+    public function imageByteCap(): int
+    {
+        return $this->config->media['max_pixels'] * 4;
+    }
+
+    /** Whether an image of this file size and pixel count can be read and processed whole within memory_limit. */
+    public function imageFits(int $fileBytes, int $pixels): bool
+    {
+        $mem = $this->ensureMemory(self::imageMemory($fileBytes, $pixels));
+        return $mem <= 0 || $mem >= self::imageMemory($fileBytes, $pixels);
+    }
+
+    /** The largest file size that still fits for this pixel count (for the message). */
+    public function largestImageFile(int $pixels): int
+    {
+        $base = self::imageMemory(0, $pixels);
+        $mem = $this->ensureMemory($base);
+        if ($mem <= 0) {
+            return PHP_INT_MAX;
+        }
+        return max(0, intdiv($mem - $base + self::FILE_ALLOWANCE, 2));
+    }
+
+    private static function imageMemory(int $fileBytes, int $pixels): int
+    {
+        return self::MEMORY_HEADROOM + $pixels * self::BYTES_PER_PIXEL + max(0, 2 * $fileBytes - self::FILE_ALLOWANCE);
+    }
+
+    /** memory_limit in bytes (0 or -1: none), raised to $needed for this request first when it is lower and allowed. */
+    private function ensureMemory(int $needed): int
+    {
+        $mem = self::iniBytes(($this->ini)('memory_limit'));
+        if ($mem > 0 && $mem < $needed && ($this->setIni)('memory_limit', (string) $needed)) {
+            $mem = self::iniBytes(($this->ini)('memory_limit'));
+        }
+        return $mem;
     }
 
     /** @return list<int> */
