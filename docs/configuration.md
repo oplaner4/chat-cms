@@ -153,7 +153,7 @@ is in [Storing media in an S3 bucket](media.md#storing-media-in-an-s3-bucket); t
     'storage' => [
         'driver' => 's3',
         'endpoint' => 'https://s3.example.com',
-        'region' => 'auto',
+        'region' => 'us-east-1',
         'bucket' => 'my-site-media',
         'access_key' => getenv('CHATCMS_S3_ACCESS_KEY'),
         'secret_key' => getenv('CHATCMS_S3_SECRET_KEY'),

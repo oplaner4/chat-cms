@@ -60,7 +60,7 @@ return [
     //     //     'driver' => 's3',                  // 's3', or 'local' = configured, not switched (for cms media push)
     //     //     'access' => 'server',              // the only mode so far: only the web server reaches the bucket
     //     //     'endpoint' => 'https://s3.example.com',  // https://host[:port], no path
-    //     //     'region' => 'auto',
+    //     //     'region' => 'us-east-1',
     //     //     'bucket' => 'my-site-media',       // must exist
     //     //     'access_key' => getenv('CHATCMS_S3_ACCESS_KEY'),
     //     //     'secret_key' => getenv('CHATCMS_S3_SECRET_KEY'),
