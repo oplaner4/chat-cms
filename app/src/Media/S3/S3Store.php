@@ -141,14 +141,44 @@ final class S3Store implements MediaStore
     /**
      * In each bucket (the private one too), writes, reads back the size of and deletes a probe object,
      * `<prefix>media/.probe-<16 hex>`, which is never taken for media; the bucket's error is passed on, after an
-     * attempt to delete the probe.
+     * attempt to delete the probe. With `$tier`, only the bucket of that tier (Private: the private bucket when there
+     * is one, else the bucket).
      * @throws StorageError
      */
-    public function probe(): void
+    public function probe(?MediaTier $tier = null): void
     {
+        if ($tier !== null) {
+            self::probeBucket($this->bucketOf($tier), $this->prefix);
+            return;
+        }
         self::probeBucket($this->bucket, $this->prefix);
         if ($this->private !== null && $this->private !== $this->bucket) {
             self::probeBucket($this->private, $this->prefix);
+        }
+    }
+
+    /**
+     * Writes `<prefix>incoming/.probe-<16 hex>` (text/plain) in the incoming bucket, calls `$check` with its key
+     * without the prefix and returns what it returns. The probe is deleted in every case; a delete that fails is left
+     * to the incoming sweep. Like every `incoming/` object it is never listed as media.
+     * @template T
+     * @param \Closure(string): T $check
+     * @return T
+     * @throws StorageError when the probe cannot be written
+     */
+    public function withIncomingProbe(\Closure $check): mixed
+    {
+        $path = 'incoming/.probe-' . bin2hex(random_bytes(8));
+        $bucket = $this->incomingBucket();
+        try {
+            $bucket->put($this->prefix . $path, 'probe', 'text/plain');
+            return $check($path);
+        } finally {
+            try {
+                $bucket->delete([$this->prefix . $path]);
+            } catch (\Throwable) {
+                // the first error is the one to report; the sweep removes what is left
+            }
         }
     }
 

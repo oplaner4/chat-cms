@@ -48,12 +48,12 @@ final class HttpProbesTest extends TestCase
     }
 
     /** @return array<string,array{status:string,message:string}> by id */
-    private function probe(array $override = [], array $config = [], ?string $probeBase = null, ?string $liveId = 'r_0001', ?\Closure $privateFile = null, ?\Closure $publicMedia = null): array
+    private function probe(array $override = [], array $config = [], ?string $probeBase = null, ?string $liveId = 'r_0001', ?\Closure $privateFile = null, ?\Closure $publicMedia = null, ?\Closure $incomingProbe = null, ?\Closure $listedDownload = null): array
     {
         $c = new Config(...($config + ['baseUrl' => self::BASE, 'allowSetup' => false, 'retention' => 5, 'users' => []]));
         // Always an explicit probe base: the environment's CHATCMS_PROBE_BASE must not leak into a test.
         $out = [];
-        foreach ((new HttpProbes($c, $this->http($override), $probeBase ?? $c->baseUrl, static fn (): ?string => $liveId, $privateFile, $publicMedia))->run() as $r) {
+        foreach ((new HttpProbes($c, $this->http($override), $probeBase ?? $c->baseUrl, static fn (): ?string => $liveId, $privateFile, $publicMedia, $incomingProbe, $listedDownload))->run() as $r) {
             $out[$r->id] = ['status' => $r->status, 'message' => $r->message];
         }
         return $out;
@@ -375,5 +375,143 @@ final class HttpProbesTest extends TestCase
             @unlink("$dir/router.php");
             @rmdir($dir);
         }
+    }
+    private const string PROBE = 'incoming/.probe-0123456789abcdef';
+    private const string CORS = '/site-a/incoming/.cors-probe';
+    private const string DOWNLOAD = 'files/m_dddddddddddd/model.ifc';
+    private const array DIRECT_IDS = ['reachable', 'live_page', 'https', 'private_dirs', 'media_route', 's3_public', 's3_private', 's3_cors', 'live_headers', 'authorization_header', 'upstream'];
+
+    /** @var list<string> what the incoming probe did: "put", "delete" */
+    private array $probeLog = [];
+
+    /** @return array<string,mixed> the S3 driver in direct mode, the bucket public at the CDN address */
+    private static function direct(): array
+    {
+        return ['storage' => new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret', 'https://cdn.example.net/site-a', 'site-a/', access: 'direct')];
+    }
+
+    /** A healthy direct site: public media served, incoming/ and files/ not public, CORS allowing PUT from the site. */
+    private function directSite(array $override = []): array
+    {
+        return $this->s3Site($override + [
+            (string) parse_url(self::CDN_FILE, PHP_URL_PATH) => $this->r(200, ['Content-Type' => 'image/jpeg']),
+            '/site-a/' . self::PROBE => $this->r(403, ['Content-Type' => 'application/xml']),
+            '/site-a/' . self::DOWNLOAD => $this->r(403),
+            self::CORS => $this->r(200, ['Access-Control-Allow-Origin' => self::BASE, 'Access-Control-Allow-Methods' => 'GET, PUT']),
+        ]);
+    }
+
+    /** Like App's: writes the probe (or answers the error code), runs the check, deletes the probe in every case. */
+    private function incomingProbe(?string $error = null): \Closure
+    {
+        return function (\Closure $check) use ($error): mixed {
+            if ($error !== null) {
+                return $error;
+            }
+            $this->probeLog[] = 'put';
+            try {
+                return $check(self::PROBE);
+            } finally {
+                $this->probeLog[] = 'delete';
+            }
+        };
+    }
+
+    /** @return array<string,array{status:string,message:string}> */
+    private function directProbe(array $override = [], ?string $error = null, ?string $download = null): array
+    {
+        return $this->probe($this->directSite($override), self::direct(), publicMedia: self::newest(), incomingProbe: $this->incomingProbe($error), listedDownload: static fn (): ?string => $download);
+    }
+
+    public function test_s3_private_ok(): void
+    {
+        $r = $this->directProbe(download: self::DOWNLOAD);
+        self::assertSame(self::DIRECT_IDS, array_keys($r));
+        foreach ($r as $id => $x) {
+            self::assertSame('ok', $x['status'], "$id: {$x['message']}");
+        }
+        self::assertSame(['put', 'delete'], $this->probeLog);
+        $urls = array_column($this->calls, 1);
+        self::assertContains('https://cdn.example.net/site-a/' . self::PROBE, $urls);
+        self::assertContains('https://cdn.example.net/site-a/' . self::DOWNLOAD, $urls);
+    }
+
+    public function test_s3_private_fails_on_a_public_incoming(): void
+    {
+        $r = $this->directProbe(['/site-a/' . self::PROBE => $this->r(200, ['Content-Type' => 'text/plain'], 'probe')]);
+        self::assertSame('fail', $r['s3_private']['status']);
+        self::assertSame('Uploads that are not checked yet are publicly readable; set media.storage.private_bucket or limit the public policy to media/*', $r['s3_private']['message']);
+        self::assertSame(['put', 'delete'], $this->probeLog);
+    }
+
+    public function test_s3_private_warns_on_a_public_download(): void
+    {
+        $r = $this->directProbe(['/site-a/' . self::DOWNLOAD => $this->r(200)], download: self::DOWNLOAD);
+        self::assertSame('warn', $r['s3_private']['status']);
+        self::assertStringStartsWith('Listed downloads are publicly readable in the bucket; ', $r['s3_private']['message']);
+        self::assertSame(['put', 'delete'], $this->probeLog);
+        // Without a stored download only incoming/ is checked.
+        self::assertSame('ok', $this->directProbe(['/site-a/' . self::DOWNLOAD => $this->r(200)])['s3_private']['status']);
+    }
+
+    public function test_s3_private_warns_when_the_probe_cannot_be_written(): void
+    {
+        $r = $this->directProbe(error: 'AccessDenied');
+        self::assertSame('warn', $r['s3_private']['status']);
+        self::assertSame('Not checked (AccessDenied)', $r['s3_private']['message']);
+        self::assertSame([], $this->probeLog);
+        // A probe URL that does not answer is no public read: the probe is still deleted.
+        $this->probeLog = [];
+        $down = $this->directProbe(['/site-a/' . self::PROBE => new \RuntimeException('dns')]);
+        self::assertSame('ok', $down['s3_private']['status']);
+        self::assertSame(['put', 'delete'], $this->probeLog);
+    }
+
+    public function test_s3_cors(): void
+    {
+        $r = $this->directProbe();
+        self::assertSame('ok', $r['s3_cors']['status'], $r['s3_cors']['message']);
+        $preflight = array_values(array_filter($this->calls, static fn (array $c): bool => $c[0] === 'OPTIONS'));
+        self::assertCount(1, $preflight);
+        self::assertSame('https://media-bucket.s3.example.com/site-a/incoming/.cors-probe', $preflight[0][1]);
+        self::assertSame(['Origin' => self::BASE, 'Access-Control-Request-Method' => 'PUT', 'Access-Control-Request-Headers' => 'content-type'], $preflight[0][2]);
+
+        $any = $this->directProbe([self::CORS => $this->r(204, ['access-control-allow-origin' => '*', 'access-control-allow-methods' => 'PUT'])]);
+        self::assertSame('ok', $any['s3_cors']['status']);
+
+        $fail = 'The upload page cannot send files to the bucket: its CORS rules do not allow PUT from https://cms.example; see "CORS" in docs/media.md';
+        foreach ([
+            'no header' => $this->r(200, ['Access-Control-Allow-Methods' => 'PUT']),
+            'other origin' => $this->r(200, ['Access-Control-Allow-Origin' => 'https://other.example', 'Access-Control-Allow-Methods' => 'PUT']),
+            'no PUT' => $this->r(200, ['Access-Control-Allow-Origin' => self::BASE, 'Access-Control-Allow-Methods' => 'GET, HEAD']),
+            'answered 403' => $this->r(403, ['Content-Type' => 'application/xml']),
+            'down' => new \RuntimeException('dns'),
+        ] as $case => $answer) {
+            $r = $this->directProbe([self::CORS => $answer]);
+            self::assertSame('fail', $r['s3_cors']['status'], $case);
+            self::assertSame($fail, $r['s3_cors']['message'], $case);
+        }
+    }
+
+    public function test_s3_public_in_direct_mode(): void
+    {
+        $r = $this->directProbe();
+        self::assertSame('ok', $r['s3_public']['status'], 'no nosniff needed: S3 cannot set it');
+        $wrong = $this->directProbe([(string) parse_url(self::CDN_FILE, PHP_URL_PATH) => $this->r(403)]);
+        self::assertSame('fail', $wrong['s3_public']['status']);
+        self::assertSame('The public media file ' . self::CDN_FILE . " answered 403 instead of 200; check that media.storage.public_url is the bucket's public address, including the prefix, and that media/* is publicly readable", $wrong['s3_public']['message']);
+    }
+
+    public function test_no_direct_checks_in_server_mode(): void
+    {
+        $file = (string) parse_url(self::CDN_FILE, PHP_URL_PATH);
+        $r = $this->probe($this->s3Site([$file => $this->r(200, ['Content-Type' => 'image/jpeg', 'X-Content-Type-Options' => 'nosniff'])]), self::s3(true), publicMedia: self::newest(), incomingProbe: $this->incomingProbe(), listedDownload: static fn (): ?string => self::DOWNLOAD);
+        self::assertSame(['reachable', 'live_page', 'https', 'private_dirs', 'media_route', 's3_public', 'live_headers', 'authorization_header', 'upstream'], array_keys($r));
+        self::assertSame([], $this->probeLog);
+        self::assertSame([], array_filter($this->calls, static fn (array $c): bool => $c[0] === 'OPTIONS'));
+        // Unreachable: the direct checks are skipped like the rest.
+        $down = $this->probe(['/.well-known/oauth-protected-resource' => new \RuntimeException('refused')], self::direct(), incomingProbe: $this->incomingProbe());
+        self::assertSame(self::DIRECT_IDS, array_keys($down));
+        self::assertSame([], $this->probeLog);
     }
 }

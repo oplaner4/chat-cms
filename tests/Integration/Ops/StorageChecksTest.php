@@ -229,4 +229,70 @@ final class StorageChecksTest extends TestCase
         $add('m_cccccccccccc', ['file' => 'm_cccccccccccc/model.ifc', 'store' => 'private', 'mime' => 'application/octet-stream'], 3);
         self::assertSame(['url' => self::CDN . '/media/m_bbbbbbbbbbbb/new.png', 'mime' => 'image/png'], ($app->publicMediaProbe())());
     }
+    public function test_s3_bucket_covers_the_private_bucket(): void
+    {
+        $private = new FakeBucket('private-bucket');
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', self::ACCESS, self::SECRET, self::CDN, access: 'direct', privateBucket: 'private-bucket');
+        $app = $this->site->boot(new Config('https://example.com', false, 20, [], storage: $storage), $this->bucket, $private);
+        $r = $this->checks($app)['s3_bucket'];
+        self::assertSame('ok', $r->status, $r->message);
+        self::assertSame([], $private->objects, 'the probe object is gone from the private bucket too');
+
+        $private->failOn = static fn (string $method): ?StorageError => $method === 'put' ? new StorageError('AccessDenied') : null;
+        $r = $this->checks($app)['s3_bucket'];
+        self::assertSame('fail', $r->status);
+        self::assertSame('The private bucket cannot be used (AccessDenied): the keys may not write to this bucket', $r->message);
+        self::assertSame([], $private->objects);
+        self::assertSame([], $this->bucket->objects);
+
+        // The main bucket keeps its own wording.
+        $private->failOn = null;
+        $this->bucket->failOn = static fn (string $method): ?StorageError => $method === 'put' ? new StorageError('NoSuchBucket') : null;
+        $r = $this->checks($app)['s3_bucket'];
+        self::assertSame('The bucket cannot be used (NoSuchBucket): the bucket does not exist: check bucket, endpoint and region', $r->message);
+    }
+    public function test_incoming_probe_is_written_and_always_deleted(): void
+    {
+        $private = new FakeBucket('private-bucket');
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', self::ACCESS, self::SECRET, self::CDN, 'site-a/', access: 'direct', privateBucket: 'private-bucket');
+        $app = $this->site->boot(new Config('https://example.com', false, 20, [], storage: $storage), $this->bucket, $private);
+        $seen = null;
+        $result = ($app->incomingProbe())(function (string $path) use ($private, &$seen): int {
+            $seen = $path;
+            self::assertSame(['site-a/' . $path], array_keys($private->objects), 'in the incoming bucket, under the prefix');
+            self::assertSame('text/plain', $private->objects['site-a/' . $path]['contentType']);
+            return 403;
+        });
+        self::assertSame(403, $result);
+        self::assertMatchesRegularExpression('#^incoming/\.probe-[0-9a-f]{16}$#D', (string) $seen);
+        self::assertSame([], $private->objects);
+        self::assertSame([], $this->bucket->objects);
+        self::assertSame([], $app->media->list(10, 0), 'never media');
+
+        // A check that throws still deletes the probe.
+        try {
+            ($app->incomingProbe())(static fn (): never => throw new \RuntimeException('boom'));
+            self::fail('the error is passed on');
+        } catch (\RuntimeException) {
+        }
+        self::assertSame([], $private->objects);
+
+        // Not writable: the code, and the attempted object is deleted too.
+        $private->failOn = static fn (string $method): ?StorageError => $method === 'put' ? new StorageError('AccessDenied') : null;
+        self::assertSame('AccessDenied', ($app->incomingProbe())(static fn (): int => 200));
+        $private->failOn = static fn (string $method): ?StorageError => $method === 'put' ? new StorageError('network') : null;
+        self::assertSame('network', ($app->incomingProbe())(static fn (): int => 200));
+        self::assertSame([], $private->objects);
+    }
+
+    public function test_listed_download_probe(): void
+    {
+        $app = $this->boot('s3', self::CDN);
+        self::assertNull(($app->listedDownloadProbe())());
+        $v = (new EntryStore($this->site->paths))->append('media', 'm_cccccccccccc', ['file' => 'm_cccccccccccc/model.ifc', 'store' => 'private', 'mime' => 'application/octet-stream', 'bytes' => 1, 'alt' => ''], new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
+        $d = $app->manifests->draft();
+        $d->entries['media/m_cccccccccccc'] = $v;
+        $app->manifests->saveDraft($d);
+        self::assertSame('files/m_cccccccccccc/model.ifc', ($app->listedDownloadProbe())());
+    }
 }
