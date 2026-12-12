@@ -7,6 +7,7 @@ namespace ChatCms;
 use ChatCms\Error\SchemaError;
 use ChatCms\Media\DownloadExtensions;
 use ChatCms\Media\MediaTypes;
+use ChatCms\Media\S3\StorageConfig;
 
 final readonly class Config
 {
@@ -33,7 +34,25 @@ final readonly class Config
         public array $cspOrigins = [],
         public array $trustedProxies = [],
         public int $exportMaxMediaBytes = self::EXPORT_MAX_MEDIA_BYTES,
+        public ?StorageConfig $storage = null,
     ) {
+    }
+
+    /** @return string public base URL media is served from when it lives in S3 with a public URL, else '' */
+    public function mediaBase(): string
+    {
+        return $this->storage !== null && $this->storage->isS3() ? ($this->storage->publicUrl ?? '') : '';
+    }
+
+    /** @return list<string> cspOrigins plus the origin of mediaBase(), without duplicates */
+    public function siteCspOrigins(): array
+    {
+        $origins = $this->cspOrigins;
+        $base = $this->mediaBase();
+        if ($base !== '' && preg_match('#^https://[^/]+#', $base, $m) === 1 && !in_array($m[0], $origins, true)) {
+            $origins[] = $m[0];
+        }
+        return $origins;
     }
 
     /** @return list<string> lower-case domains whose e-mail addresses may be let in on first sign-in; none without sign-in */
@@ -68,7 +87,13 @@ final readonly class Config
         if (!is_array($users)) {
             throw new SchemaError('Config: users must be a list');
         }
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), self::media($raw['media'] ?? []), self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES));
+        $media = $raw['media'] ?? [];
+        $storage = null;
+        if (is_array($media) && array_key_exists('storage', $media)) {
+            $storage = self::storage($media['storage'], $base);
+            unset($media['storage']);
+        }
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), self::media($media), self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES), $storage);
     }
 
     /**
@@ -181,6 +206,14 @@ final readonly class Config
             throw new SchemaError('Config: export_max_media_bytes must be a positive integer');
         }
         return $raw;
+    }
+
+    private static function storage(mixed $raw, string $baseUrl): StorageConfig
+    {
+        if (!is_array($raw)) {
+            throw new SchemaError('Config: media.storage must be an array');
+        }
+        return StorageConfig::fromArray($raw, $baseUrl);
     }
 
     /** @return array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>, download_extensions:list<string>} */

@@ -309,4 +309,140 @@ final class ConfigTest extends TestCase
             }
         }
     }
+
+    /** @return array<string, string> */
+    private static function validStorage(): array
+    {
+        return ['endpoint' => 'https://s3.example.org', 'region' => 'eu-central-1', 'bucket' => 'my-bucket', 'access_key' => 'AKIAEXAMPLE', 'secret_key' => 'sEcReT-value'];
+    }
+
+    private function storageCfg(array $storage, array $extra = []): string
+    {
+        return $this->cfg(['base_url' => 'https://example.com', 'media' => ['storage' => $storage]] + $extra);
+    }
+
+    public function test_no_storage_section(): void
+    {
+        $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'csp_origins' => ['https://a.example.org']]));
+        self::assertNull($c->storage);
+        self::assertSame('', $c->mediaBase());
+        self::assertSame(['https://a.example.org'], $c->siteCspOrigins());
+        self::assertSame(Config::MEDIA_DEFAULTS, $c->media);
+    }
+
+    public function test_full_storage_section(): void
+    {
+        $c = Config::fromFile($this->storageCfg(self::validStorage()));
+        $s = $c->storage;
+        self::assertNotNull($s);
+        self::assertSame('s3', $s->driver);
+        self::assertTrue($s->isS3());
+        self::assertSame('https://s3.example.org', $s->endpoint);
+        self::assertSame('eu-central-1', $s->region);
+        self::assertSame('my-bucket', $s->bucket);
+        self::assertSame('AKIAEXAMPLE', $s->accessKey);
+        self::assertSame('sEcReT-value', $s->secretKey);
+        self::assertNull($s->publicUrl);
+        self::assertSame('', $s->prefix);
+        self::assertFalse($s->pathStyle);
+        self::assertSame(Config::MEDIA_DEFAULTS, $c->media);
+
+        $c = Config::fromFile($this->storageCfg(self::validStorage() + ['public_url' => 'https://cdn.example.net/a', 'prefix' => 'site-a/x/', 'path_style' => true, 'access' => 'server']));
+        self::assertSame('https://cdn.example.net/a', $c->storage?->publicUrl);
+        self::assertSame('site-a/x/', $c->storage?->prefix);
+        self::assertTrue($c->storage?->pathStyle);
+    }
+
+    public function test_driver_local_with_settings_is_allowed(): void
+    {
+        $c = Config::fromFile($this->storageCfg(['driver' => 'local', 'public_url' => 'https://cdn.example.net'] + self::validStorage()));
+        self::assertFalse($c->storage?->isS3());
+        self::assertSame('', $c->mediaBase());
+    }
+
+    public function test_media_base_and_csp_origin(): void
+    {
+        $c = Config::fromFile($this->storageCfg(self::validStorage() + ['public_url' => 'https://cdn.example.net/site-a']));
+        self::assertSame('https://cdn.example.net/site-a', $c->mediaBase());
+        self::assertSame(['https://cdn.example.net'], $c->siteCspOrigins());
+
+        $c = Config::fromFile($this->storageCfg(self::validStorage() + ['public_url' => 'https://cdn.example.net:8443/site-a'], ['csp_origins' => ['https://x.example.org', 'https://cdn.example.net:8443']]));
+        self::assertSame(['https://x.example.org', 'https://cdn.example.net:8443'], $c->siteCspOrigins());
+
+        $c = Config::fromFile($this->storageCfg(self::validStorage() + ['public_url' => 'https://cdn.example.net'], ['csp_origins' => ['https://x.example.org']]));
+        self::assertSame(['https://x.example.org', 'https://cdn.example.net'], $c->siteCspOrigins());
+    }
+
+    #[DataProvider('invalidStorage')]
+    public function test_invalid_storage(mixed $storage, string $message): void
+    {
+        try {
+            Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['storage' => $storage]]));
+            self::fail('accepted');
+        } catch (SchemaError $e) {
+            self::assertStringStartsWith('Config: media.storage', $e->getMessage());
+            self::assertStringContainsString($message, $e->getMessage());
+        }
+    }
+
+    /** @return iterable<string, array{mixed, string}> */
+    public static function invalidStorage(): iterable
+    {
+        $v = self::validStorage();
+        yield 'not an array' => ['s3', 'media.storage must be an array'];
+        yield 'unknown key' => [$v + ['bukcet' => 'x'], 'media.storage.bukcet'];
+        yield 'private_bucket' => [$v + ['private_bucket' => true], 'comes with direct access, which is not available yet'];
+        yield 'driver' => [['driver' => 'ftp'] + $v, 'media.storage.driver'];
+        yield 'access direct' => [['access' => 'direct'] + $v, "is not available yet; use 'server'"];
+        yield 'access other' => [['access' => 'x'] + $v, 'media.storage.access'];
+        yield 'endpoint missing' => [array_diff_key($v, ['endpoint' => 1]), 'media.storage.endpoint'];
+        yield 'endpoint path' => [['endpoint' => 'https://s3.example.org/x'] + $v, 'media.storage.endpoint'];
+        yield 'endpoint query' => [['endpoint' => 'https://s3.example.org?a=1'] + $v, 'media.storage.endpoint'];
+        yield 'endpoint user' => [['endpoint' => 'https://u@s3.example.org'] + $v, 'media.storage.endpoint'];
+        yield 'endpoint http public' => [['endpoint' => 'http://s3.example.org'] + $v, 'media.storage.endpoint'];
+        yield 'region' => [['region' => 'EU_1'] + $v, 'media.storage.region'];
+        yield 'bucket short' => [['bucket' => 'ab'] + $v, 'media.storage.bucket'];
+        yield 'bucket upper' => [['bucket' => 'My-Bucket'] + $v, 'media.storage.bucket'];
+        yield 'bucket edge' => [['bucket' => '-bucket'] + $v, 'media.storage.bucket'];
+        yield 'bucket long' => [['bucket' => str_repeat('a', 64)] + $v, 'media.storage.bucket'];
+        yield 'access_key missing' => [array_diff_key($v, ['access_key' => 1]), 'media.storage.access_key'];
+        yield 'secret_key empty' => [['secret_key' => ''] + $v, 'media.storage.secret_key'];
+        yield 'public_url host' => [$v + ['public_url' => 'https://example.com/m'], 'media.storage.public_url'];
+        yield 'public_url slash' => [$v + ['public_url' => 'https://cdn.example.net/'], 'media.storage.public_url'];
+        yield 'public_url query' => [$v + ['public_url' => 'https://cdn.example.net/a?x=1'], 'media.storage.public_url'];
+        yield 'public_url upper' => [$v + ['public_url' => 'https://CDN.example.net'], 'media.storage.public_url'];
+        yield 'public_url http' => [$v + ['public_url' => 'http://cdn.example.net'], 'media.storage.public_url'];
+        yield 'prefix no slash' => [$v + ['prefix' => 'a'], 'media.storage.prefix'];
+        yield 'prefix upper' => [$v + ['prefix' => 'A/'], 'media.storage.prefix'];
+        yield 'path_style' => [$v + ['path_style' => 'yes'], 'media.storage.path_style'];
+    }
+
+    public function test_http_endpoint_allowed_for_localhost(): void
+    {
+        foreach (['http://localhost:9000', 'http://127.0.0.1:9000', 'http://localhost'] as $e) {
+            self::assertSame($e, Config::fromFile($this->storageCfg(['endpoint' => $e] + self::validStorage()))->storage?->endpoint);
+        }
+    }
+
+    public function test_keys_never_in_messages(): void
+    {
+        $v = self::validStorage();
+        $cases = [
+            ['secret_key' => ''] + $v,
+            ['access_key' => 123] + $v,
+            ['bucket' => 'X'] + $v,
+            ['access' => 'direct'] + $v,
+            $v + ['bukcet' => 'x'],
+        ];
+        foreach ($cases as $storage) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['storage' => $storage]]));
+                self::fail('accepted');
+            } catch (SchemaError $e) {
+                self::assertStringNotContainsString('123', $e->getMessage());
+                self::assertStringNotContainsString('AKIAEXAMPLE', $e->getMessage());
+                self::assertStringNotContainsString('sEcReT-value', $e->getMessage());
+            }
+        }
+    }
 }
