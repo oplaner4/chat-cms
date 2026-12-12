@@ -145,6 +145,16 @@ final class MediaLibraryTest extends TestCase
         self::assertSame($first->id, $again->id);
     }
 
+    public function test_duplicates_by_md5_when_a_sha256_is_missing(): void
+    {
+        $both = ['sha256' => 'aaa', 'md5' => 'mmm'];
+        self::assertTrue(MediaLibrary::matches($both, null, 'mmm'), 'entry with both, upload with md5 only');
+        self::assertFalse(MediaLibrary::matches(['sha256' => 'aaa'], null, 'mmm'), 'entry with sha256 only, upload with md5 only');
+        self::assertTrue(MediaLibrary::matches(['md5' => 'mmm'], 'aaa', 'mmm'), 'entry with md5 only, upload with both');
+        self::assertFalse(MediaLibrary::matches($both, 'bbb', 'mmm'), 'both have a sha256 and they differ');
+        self::assertTrue(MediaLibrary::matches($both, 'aaa', 'other'), 'both have a sha256 and they match');
+    }
+
     public function test_sha256_decides_when_the_entry_has_one(): void
     {
         $b = ImageFixtures::png(10, 10);
