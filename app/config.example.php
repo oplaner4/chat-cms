@@ -58,13 +58,16 @@ return [
     //     // Keep the media in an S3 bucket instead of on the disk; see docs/media.md and docs/configuration.md.
     //     // 'storage' => [
     //     //     'driver' => 's3',                  // 's3', or 'local' = configured, not switched (for cms media push)
-    //     //     'access' => 'server',              // the only mode so far: only the web server reaches the bucket
+    //     //     'access' => 'server',              // 'server': only the web server reaches the bucket
+    //     //                                        // 'direct': browsers send files into the bucket (needs public_url)
     //     //     'endpoint' => 'https://s3.example.com',  // https://host[:port], no path
     //     //     'region' => 'us-east-1',
     //     //     'bucket' => 'my-site-media',       // must exist
     //     //     'access_key' => getenv('CHATCMS_S3_ACCESS_KEY'),
     //     //     'secret_key' => getenv('CHATCMS_S3_SECRET_KEY'),
-    //     //     'public_url' => 'https://cdn.example.com',  // optional CDN in front of the site, on another host
+    //     //     'public_url' => 'https://cdn.example.com',  // server: optional CDN in front of the site
+    //     //                                        // direct: required, the bucket's public address with the prefix
+    //     //     'private_bucket' => 'my-site-private',  // direct only: holds incoming/ and files/ (must stay private)
     //     //     'prefix' => '',                    // optional, e.g. 'sites/blog/'
     //     //     'path_style' => false,             // true for services that want the bucket in the path
     //     // ],

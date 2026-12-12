@@ -34,11 +34,13 @@ With [S3 media storage](media.md#storing-media-in-an-s3-bucket) configured, thes
 
 | Check | What it says |
 |---|---|
-| `s3_bucket` | Writes, reads and deletes a probe object. Fails as "The bucket cannot be used (`<S3 code>`)", with the likely reason for `AccessDenied` (the keys may not write to this bucket), `NoSuchBucket` (check `bucket`, `endpoint` and `region`), `SignatureDoesNotMatch` and `InvalidAccessKeyId` (the access key or the secret key is wrong) and `network` (the endpoint does not answer). |
+| `s3_bucket` | Writes, reads and deletes a probe object (in both buckets when `private_bucket` is set; the message then says which one). Fails as "The bucket cannot be used (`<S3 code>`)", with the likely reason for `AccessDenied` (the keys may not write to this bucket), `NoSuchBucket` (check `bucket`, `endpoint` and `region`), `SignatureDoesNotMatch` and `InvalidAccessKeyId` (the access key or the secret key is wrong) and `network` (the endpoint does not answer). |
 | `media_leftover` | Only with driver `s3`. Warns when local media files are not in the bucket ("<n> local media files are not in the bucket; run `cms media push`"), or says they are all there and `cms media push --remove-local` can run. It warns "Not checked" when the bucket cannot be listed. |
 | `media_base` | Warns "The live pages were rendered for another media address; run `cms render`" when the live release was rendered with another `public_url`. See [Moving the media to a bucket](#moving-the-media-to-a-bucket). |
 | `media_route` | Over HTTP, with driver `s3`: the `/media/` route reaches PHP. It fails when the media rule of the shipped `public_html/.htaccess` is missing. |
-| `s3_public` | Over HTTP, with a `public_url`: a public media file is fetched from that address and must answer 200 with the right `Content-Type` and `X-Content-Type-Options: nosniff`. A failure means the CDN or its origin is set up wrong; check `public_url` and that the CDN passes the headers on. |
+| `s3_public` | Over HTTP, with a `public_url`: a public media file is fetched from that address and must answer 200 with the right `Content-Type` and `X-Content-Type-Options: nosniff`. In `server` mode a failure means the CDN or its origin is set up wrong; check `public_url` and that the CDN passes the headers on. In `direct` mode `nosniff` is not required, and the failure says to check that `public_url` is the bucket's public address, including the prefix, and that `media/*` is publicly readable. |
+| `s3_private` | Only with `access` `'direct'`, over HTTP. Writes a probe under `incoming/`, tries to read it at the public address and deletes it. Fails as "Uploads that are not checked yet are publicly readable; set media.storage.private_bucket or limit the public policy to media/\*": anyone could read an upload before it is checked. Warns "Listed downloads are publicly readable in the bucket; set media.storage.private_bucket or limit the public policy to media/\*" when a listed download (under `files/`) can be read without a signed link. Warns "Not checked (`<S3 code>`)" when the probe could not be written. |
+| `s3_cors` | Only with `access` `'direct'`, over HTTP. Sends the browser's preflight request for a `PUT` with the header `content-type` from the site's origin. Fails as "The upload page cannot send files to the bucket: its CORS rules do not allow PUT from <origin>; see "CORS" in docs/media.md": every upload from the page would fail. Add the rule in [CORS](media.md#cors). |
 
 `s3_bucket`, `media_leftover` and `media_base` also run in `cms check` (they talk to the bucket, not to the site).
 
@@ -124,6 +126,16 @@ shell; the settings are in [Configuration](configuration.md#media-in-an-s3-bucke
    uses, it also deletes a file the bucket does not hold when it is older than 7 days. Every other local file is kept
    and listed with the reason. Then `media_leftover` is `ok`.
 
+For `access` `'direct'` use the same order, with `'access' => 'direct'` and its `public_url` already in step 1. Step 2
+matters more here: pages link to the bucket from the moment `driver` is `'s3'` (step 3), so push **before** that
+switch, and again right after it (step 4). Until `cms render` (step 5) the live pages keep their old `/media/…`
+links, which the site redirects to the bucket. See [Direct access](media.md#direct-access).
+
+Links the site signs for `direct` mode last: a download from `/_files/…` 5 minutes, and the upload link between
+15 minutes and 12 hours, depending on the file's size. The redirect from `/media/…` to the bucket may be cached by
+browsers and proxies for an hour (`Cache-Control: public, max-age=3600`), so after changing `public_url` an old
+address can keep redirecting for up to an hour.
+
 Changing `public_url` later does not change the pages that are already rendered: run `cms render`, and `media_base`
 warns until you do. Rolling back to the release that is live does not re-render it for a new `public_url` either; only
 `cms render` does. A rollback to another release re-renders it when its address differs.
@@ -133,7 +145,8 @@ warns until you do. Rolling back to the release that is live does not re-render 
 Clean-up runs by itself at most once an hour, at the end of a normal request. It removes expired sign-in records,
 release folders beyond `retention`, uploads that no page has ever used after 7 days, and exports older than 24 hours.
 No cron is needed. With the media in S3, the sweep of unused uploads needs a listing of the bucket, so it runs at most
-once a day; if the bucket cannot be listed it is tried again in the next hourly run. With driver `s3` it sweeps the
+once a day, and the same sweep deletes `incoming/` objects older than 1 day (direct uploads that were never
+completed); if the bucket cannot be listed it is tried again in the next hourly run. With driver `s3` it sweeps the
 bucket only: unused uploads still only on the local disk wait until `cms media push` has moved them. Failures go to
 `data/logs/cleanup.log`. `php app/bin/cms gc` runs it now.
 

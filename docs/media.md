@@ -136,10 +136,18 @@ By default the media live on the web server's disk. A site with many or large fi
 can keep them in an S3 bucket instead. It speaks the S3 protocol and is tested against RustFS only; other services,
 Cloudflare R2 among them, are not verified yet (see Testing below).
 
-- **Only the web server reaches the bucket, and the bucket stays private.** Browsers never talk to it. chat-cms
-  uploads with the keys in `app/config.php` and reads the objects back to answer requests. Do not make the bucket
-  public. This is `access: 'server'`, the only mode so far; a second mode, where browsers reach the bucket directly,
-  comes later and is refused with a message until then.
+- **Two access modes** (`access` in `media.storage`). Pick one:
+
+  | | `server` (default) | `direct` |
+  |---|---|---|
+  | Who talks to the bucket | Only the web server, with the keys in `app/config.php`. The bucket stays private. | The web server, and the browser (or agent) that sends a file, with a short-lived signed link. Part of the bucket is public. |
+  | Size limit | `max_bytes`, capped by PHP's upload settings and the request's time limit | `max_bytes`, at most 5 GB (one `PUT`); PHP's upload settings do not apply |
+  | What the upload page needs | Nothing special | JavaScript, and a CORS rule on the bucket (see [CORS](#cors)) |
+  | What serves a file | PHP, from the bucket (or a CDN whose origin is the site) | The bucket itself, at `public_url`; PHP only redirects |
+
+  Choose `server` for a small site, or when the bucket must stay private. Choose `direct` for large files, or when
+  the web server should not carry every file. The rest of this section describes `server`; `direct` is described in
+  [Direct access](#direct-access).
 - **Addresses do not change.** Pages still link `/media/<id>/<name>`, and downloads are still served from
   `/_files/<id>/<name>`. PHP answers both from the bucket, with the same headers as for a local file (type,
   `nosniff`, the sandbox policy, a one-year cache, `attachment` for everything but images). A file that is still on
@@ -158,7 +166,7 @@ Cloudflare R2 among them, are not verified yet (see Testing below).
   Content-Security-Policy of the live pages and of the preview. Downloads from `/_files/` always stay on the site.
   Pages already rendered keep their old address when `public_url` changes: run `cms render` (see
   [Operating](operating.md#moving-the-media-to-a-bucket)).
-- **Size limit.** Uploads still go through PHP in this mode, so `max_bytes` is capped by PHP's `upload_max_filesize`
+- **Size limit.** Uploads still go through PHP in `server` mode, so `max_bytes` is capped by PHP's `upload_max_filesize`
   and `post_max_size` (often 2 MB on shared hosting), and by the request's time limit. Images are also bounded by
   `max_pixels` and `memory_limit`, as before.
 - **When the bucket fails**, an upload or import is refused with the reason `storage_error` and the S3 code, for
@@ -170,6 +178,87 @@ Cloudflare R2 among them, are not verified yet (see Testing below).
   can stay in a CDN's cache until its cache time (one year) runs out; purge it in the CDN as well if it must go now.
 - **Backups do not hold the media** that are in the bucket; turn on versioning for the bucket. See
   [Operating](operating.md#backup).
+
+### Direct access
+
+With `'access' => 'direct'` (and driver `s3`) the browser sends a file straight into the bucket, and pages link to
+the bucket's public address. PHP does not carry the file, so large files and slow connections do not tie up the web
+server. Set it up in this order.
+
+- **`public_url` is the bucket's public address**, including the prefix, and it is required. It is where pages link
+  `<public_url>/media/<id>/<file>`: for `https://s3.example.com` and a bucket `my-site-media` it may be
+  `https://my-site-media.s3.example.com` or `https://s3.example.com/my-site-media`, and with
+  `'prefix' => 'sites/blog/'` it ends in `/sites/blog`. Its host must differ from the site's (as with a CDN), and it
+  is added to the pages' Content-Security-Policy.
+- **What must be public, and what must not.** Only the objects under `media/` (images and checked files, with their
+  variants) may be public. `files/*` (listed downloads) and `incoming/*` (uploads that are not checked yet) must
+  never be: a download is served through a signed link that lives 5 minutes, and an unchecked upload could be
+  anything. An example policy for a bucket `my-site-media` and no prefix (the exact syntax depends on the service):
+
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [{
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::my-site-media/media/*"]
+    }]
+  }
+  ```
+
+  With a prefix the resource is `arn:aws:s3:::my-site-media/sites/blog/media/*`. The `s3_private` health check
+  fetches a probe under `incoming/` and a listed download, and fails or warns when either is readable.
+- **`private_bucket`.** Some services can only make a whole bucket public. Then create a second bucket, name it in
+  `private_bucket` (it must differ from `bucket` and must stay private), and chat-cms keeps `incoming/*` and `files/*`
+  there while `media/*` stays in the public one. Both buckets use the same endpoint, keys and prefix, and the keys
+  must be allowed to write in both.
+- **CORS.** The browser sends the file with a `PUT` from the site's page, so the bucket (the private one, when there
+  is one) must answer the browser's preflight request. Add a rule that allows the site's origin (not `*` if you can
+  avoid it), the method `PUT` and the header `content-type`:
+
+  ```json
+  [{
+    "AllowedOrigins": ["https://example.com"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["content-type"],
+    "MaxAgeSeconds": 3600
+  }]
+  ```
+
+  Use the site's `base_url` origin. A mistake here blocks every upload from the page; `site_health` reports it as
+  `s3_cors`.
+- **Abandoned uploads.** A file that was sent but never completed stays under `incoming/`. The site deletes
+  such objects older than 1 day in its daily sweep, but add a lifecycle rule to the bucket that expires `incoming/`
+  after 1 day as well (the private bucket, when there is one), so it does not depend on the site being visited.
+- **The three steps of an upload.** The upload page does them by itself, and an agent that can read the file does
+  them with `curl` (`request_upload` says how, in `upload_hint`):
+
+  1. `POST {base_url}/upload/direct?t=…` with the header `X-File-Size` (bytes) and, if known, `X-File-Name`. It
+     answers a signed link, `put_url`, for exactly that size.
+  2. `PUT` the file to `put_url` with `Content-Type: application/octet-stream`.
+  3. `POST {base_url}/upload/complete?t=…`. The site checks the file as it checks any upload and answers
+     `{"status":"done","media_id":"m_…"}` or a refusal.
+
+  The file is checked only in step 3, so a wrong file costs an attempt then, not before. A plain `POST /upload` with a
+  file is refused in this mode (see [the reference](reference.md#direct-upload-endpoints)). If the answer to step 3 is
+  lost, call `check_upload` or ask `/upload/status`.
+- **Size.** `max_bytes` is the one limit, at most 5 GB (5000000000) in `direct` mode, because the file is one `PUT`.
+  PHP's `upload_max_filesize` and `post_max_size` do not apply. The link lives one second per MB of the file, at
+  least 15 minutes and at most 12 hours. Images are still bounded by `max_pixels` and `memory_limit`, because an
+  image is read into memory to be re-encoded.
+- **Identical files.** The duplicate check of a direct upload uses the MD5 that the bucket reports as the object's
+  ETag, so it costs no extra read. Where the ETag is not an MD5 (a bucket with SSE-KMS or SSE-C encryption), chat-cms
+  reads the object once through the hash functions instead, which takes longer for a large file and still finds the
+  duplicate. An old library entry without an `md5` cannot be matched by a direct upload, so the same file sent
+  directly is stored again, which is harmless.
+- **Addresses.** Pages link to `public_url`. An old `/media/<id>/<name>` link is answered by a redirect to
+  `<public_url>/media/<id>/<name>`, which browsers may keep for an hour. A download from `/_files/…` is
+  redirected to a signed link that works for 5 minutes.
+- **Moving a site to `direct`.** Pages link to the bucket from the moment `driver` is `s3`, so the files must be there
+  first. Add the storage with `'driver' => 'local'` and `'access' => 'direct'` (configured, not switched: uploads still
+  go through PHP to the disk), run `cms media push`, and only then set `'driver' => 's3'` and run `cms render`.
+  The full order is in [Moving the media to a bucket](operating.md#moving-the-media-to-a-bucket).
 
 Settings are in [Configuration](configuration.md#media-in-an-s3-bucket). To move a site that already has media, see
 [Moving the media to a bucket](operating.md#moving-the-media-to-a-bucket).

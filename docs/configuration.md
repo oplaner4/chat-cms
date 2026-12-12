@@ -164,18 +164,22 @@ is in [Storing media in an S3 bucket](media.md#storing-media-in-an-s3-bucket); t
 | Key | Default | Meaning |
 |---|---|---|
 | `driver` | `'s3'` | `'s3'` serves and stores the media in the bucket. `'local'` means configured, not switched: the media stay on the disk while the other keys are checked and `cms media push` can copy to the bucket (see [Moving the media to a bucket](operating.md#moving-the-media-to-a-bucket)). |
-| `access` | `'server'` | Only `'server'`: the web server alone reaches the bucket. `'direct'` and `private_bucket` come with a later access mode and are refused with a message until then. |
+| `access` | `'server'` | `'server'`: only the web server reaches the bucket. `'direct'`: browsers and agents send files straight into the bucket and pages link to it; needs `public_url`. See [Direct access](media.md#direct-access). `'direct'` takes effect only with driver `s3`. |
+| `private_bucket` | none | Only with `access` `'direct'`: a second bucket (3 to 63 characters, as `bucket`, and different from it) that holds `incoming/` and the listed downloads, for services where the public bucket cannot keep part of itself private. It must exist and stay private. |
 | `endpoint` | (required) | `https://host[:port]` with no path, query or user. Plain `http://` only for `localhost` and `127.0.0.1`. |
 | `region` | (required) | Lower-case letters, digits and hyphens, for example `us-east-1`; `auto` for services that ask for it. |
 | `bucket` | (required) | 3 to 63 characters of `a-z`, `0-9`, dot and hyphen, starting and ending with a letter or digit. It must exist; chat-cms does not create it. |
 | `access_key`, `secret_key` | (required) | The keys of an account that may list, read, write and delete in the bucket. Read them with `getenv(…)` from the environment instead of writing them into the file, and keep `app/config.php` out of version control. |
-| `public_url` | none | `https://host[:port][/path]` of a CDN in front of the site, in lower case, with no trailing slash, query or fragment. Its host must differ from `base_url`'s. Pages then link `<public_url>/media/…`. Only used with driver `s3`. |
+| `public_url` | none | `https://host[:port][/path]` of a CDN in front of the site, in lower case, with no trailing slash, query or fragment. Its host must differ from `base_url`'s. Only used with driver `s3`. With `access` `'server'` it is optional and is a CDN in front of the site; pages link `<public_url>/media/…` and the CDN's origin is the site. With `'direct'` it is required and is the bucket's own public address including the prefix; pages link `<public_url>/media/…` and the bucket answers. |
 | `prefix` | `''` | Empty, or one or more `segment/` parts of `a-z`, `0-9` and hyphen, such as `sites/blog/`, put before every key so a bucket can be shared. |
 | `path_style` | `false` | `true` for services that want the bucket in the path (`endpoint/bucket/key`) rather than in the host name; RustFS does. |
 
 An unknown key, or a value that breaks its rule, stops chat-cms from starting and names the key. When `media.storage` is
-set, `site_health` checks the bucket, the `/media/` route and, with a `public_url`, the address itself; see
-[Health check](operating.md#health-check). `max_bytes` stays capped by PHP's upload settings in this mode.
+set, `site_health` checks the bucket, the `/media/` route and, with a `public_url`, the address itself, and in
+`direct` mode the bucket's privacy and CORS rules; see
+[Health check](operating.md#health-check). With `access` `'server'`, `max_bytes` stays capped by PHP's upload
+settings. With `'direct'` it is capped at 5 GB (`5000000000`, one `PUT`) instead, and a larger value stops chat-cms
+from starting, whatever the driver.
 
 ## Connect an AI client
 

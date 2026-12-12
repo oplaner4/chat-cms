@@ -40,11 +40,15 @@
   CDN; see [Storing media in an S3 bucket](media.md#storing-media-in-an-s3-bucket).
 - **A purged file can stay in a CDN's cache.** `purge_media` deletes the objects in the bucket, not the CDN's copies,
   which stay until their cache time (one year) runs out. Purge it in the CDN as well when it must go now.
-- **File size with S3 media is still bounded by PHP.** Uploads go through PHP in this mode, so `max_bytes` is capped by
-  `upload_max_filesize` and `post_max_size` (often 2 MB on shared hosting) and by the request's time limit.
+- **File size with S3 media in `server` mode is still bounded by PHP.** Uploads go through PHP in this mode, so
+  `max_bytes` is capped by `upload_max_filesize` and `post_max_size` (often 2 MB on shared hosting) and by the
+  request's time limit.
+- **Direct mode (`access: 'direct'`):** one `PUT` per file, so at most 5 GB, and an interrupted upload starts again from
+  the beginning. The upload page needs JavaScript. An agent needs three calls per file. A CORS mistake on the bucket
+  blocks every upload from the page (`s3_cors` reports it). An old library entry without an `md5` is not matched
+  by a direct upload, so the same file sent directly is stored again. See
+  [Direct access](media.md#direct-access).
 - **S3 services:** the S3 client is tested against RustFS. Other services, such as Cloudflare R2, are not verified yet.
-  Only the mode where the web server alone reaches the bucket exists; direct browser access to the bucket is not
-  available.
 - **Your own files in the web root are not served.** Only the live release, `public_html/media/` and certificate
   challenge files in `public_html/.well-known/acme-challenge/` and `.well-known/pki-validation/` are. Other files
   uploaded there (for example a search-console verification file) answer 404.
@@ -63,6 +67,42 @@ link. An unknown ticket gets 410 with `{"status":"expired","message":…}`. The 
 | `expired` | The link has run out; the answer may hold the `reason` of the last refusal |
 
 The `check_upload` tool reports the same statuses; for `processing` it says the upload cannot be retried yet.
+
+## Direct upload endpoints
+
+Only with `media.storage` driver `s3` and `access` `'direct'` (see [Direct access](media.md#direct-access)). In every
+other mode both routes answer `404` with `{"status":"refused","reason":"not_direct"}`. The ticket is the `t` of the
+upload link, as for `POST /upload`; an unknown or used ticket gets `410` with `{"status":"expired",…}`.
+
+`POST /upload/direct?t=<ticket>` asks for a signed link. It uses no attempt. A new request replaces the ticket's earlier
+one and deletes its file.
+
+| Header | |
+|---|---|
+| `X-File-Size` | The file's size in bytes. Required. |
+| `X-File-Name` | The file's name, percent-encoded. As for `POST /upload`. |
+
+| Answer | Body |
+|---|---|
+| `200` | `{"status":"ready","put_url":…,"headers":{"Content-Type":"application/octet-stream"},"expires_at":…}`. `PUT` exactly that many bytes to `put_url` with that header. The link lives one second per MB of the file, at least 15 minutes, at most 12 hours. |
+| `400` | `{"status":"refused","reason":"bad_request",…}`: no usable `X-File-Size`. |
+| `422` | `{"status":"refused","reason":"empty"}` for a size of 0, or `"too_large"` above `max_bytes`. |
+| `409` | `{"status":"processing",…}`: the ticket's file is being checked already. |
+
+`POST /upload/complete?t=<ticket>` checks and stores the file that was `PUT`. It uses one attempt. The answers are
+those of `POST /upload`: `201` with `{"status":"done","media_id":"m_…"}`, or `422` with
+`{"status":"rejected","reason":…,"message":…,"attempts_left":…}`, and `409` with `processing` while it runs.
+It keeps running if the client disconnects, and `GET /upload/status` then has the outcome. Reasons specific to direct
+mode:
+
+| `reason` | Meaning |
+|---|---|
+| `use_direct_upload` | `POST /upload` with a file on a `direct` site (`400`, no attempt used). The answer lists the three `steps`. |
+| `not_uploaded` | `complete` before any `PUT` arrived: "No file has arrived for this upload link yet. Upload the file first, then complete the upload." |
+| `storage_error` | The bucket failed (`502`); the message names the S3 code, such as `AccessDenied`. |
+
+The other reasons (`too_large`, `empty` for a file that arrived with another size, a file type that is refused, and
+so on) are the ones of `POST /upload`. The `PUT` object is deleted in every outcome.
 
 ## People tools (admin only)
 
