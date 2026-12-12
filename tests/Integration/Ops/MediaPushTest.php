@@ -9,6 +9,7 @@ use ChatCms\Config;
 use ChatCms\Error\SchemaError;
 use ChatCms\Media\S3\StorageConfig;
 use ChatCms\Media\S3\StorageError;
+use ChatCms\Ops\MediaPush;
 use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
@@ -152,6 +153,24 @@ final class MediaPushTest extends TestCase
         self::assertContains('Failed media/m_bbbbbbbbbbbb/report.pdf: AccessDenied', $lines);
     }
 
+    public function test_push_goes_on_after_an_unexpected_error(): void
+    {
+        $this->bucket->failOn = static function (string $method, string $key): ?StorageError {
+            if ($method === 'put' && $key === 'files/m_dddddddddddd/model.ifc') {
+                throw new \LogicException('boom');
+            }
+            return null;
+        };
+        $lines = [];
+        $result = $this->app->mediaPush()->push(static function (string $l) use (&$lines): void {
+            $lines[] = $l;
+        });
+
+        self::assertSame(['uploaded' => 4, 'skipped' => 0, 'failed' => ['files/m_dddddddddddd/model.ifc: error']], $result);
+        self::assertCount(4, $this->keys());
+        self::assertContains('Failed files/m_dddddddddddd/model.ifc: error', $lines);
+    }
+
     public function test_push_ignores_staging_and_links(): void
     {
         $outside = $this->site->root() . '/outside';
@@ -233,17 +252,78 @@ final class MediaPushTest extends TestCase
     {
         $push = $this->app->mediaPush();
         $push->push();
-        // Never uploaded, and no entry uses it: a leftover of a failed upload.
-        $this->write('media/m_eeeeeeeeeeee/orphan.jpg', 'o');
-        $this->write('media/m_eeeeeeeeeeee/orphan-480.webp', 'o');
-        $this->write('files/m_eeeeeeeeeeee/orphan.ifc', 'o');
+        // Never uploaded, no entry uses them, older than the sweep's 7 days: leftovers of a failed upload.
+        $old = time() - 8 * 86400;
+        touch($this->write('media/m_eeeeeeeeeeee/orphan.jpg', 'o'), $old);
+        touch($this->write('media/m_eeeeeeeeeeee/orphan-480.webp', 'o'), $old);
+        touch($this->write('files/m_eeeeeeeeeeee/orphan.ifc', 'o'), $old);
+        $lines = [];
 
-        $result = $push->removeLocal();
+        $result = $push->removeLocal(static function (string $l) use (&$lines): void {
+            $lines[] = $l;
+        });
 
         self::assertSame(['removed' => 8, 'kept' => 0, 'folders' => 6], $result);
         self::assertDirectoryDoesNotExist($this->local('media/m_eeeeeeeeeeee'));
         self::assertDirectoryDoesNotExist($this->local('files/m_eeeeeeeeeeee'));
         self::assertSame(self::ALL, $this->keys());
+        self::assertContains('Removed media/m_eeeeeeeeeeee/orphan.jpg (no media entry uses it)', $lines);
+    }
+
+    public function test_remove_local_keeps_a_new_file_without_an_entry_unless_the_bucket_holds_it(): void
+    {
+        // A folder no entry uses yet, written just now (an upload could be on its way to its entry).
+        $this->write('media/m_eeeeeeeeeeee/new.jpg', 'new');
+        $this->write('media/m_eeeeeeeeeeee/pushed.jpg', 'pushed');
+        $push = $this->app->mediaPush();
+        $push->push();
+        unset($this->bucket->objects['media/m_eeeeeeeeeeee/new.jpg']);
+        touch($this->write('media/m_eeeeeeeeeeee/other-size.jpg', 'local'), time() - 86400);
+        $this->bucket->objects['media/m_eeeeeeeeeeee/other-size.jpg'] = $this->bucket->objects['media/m_eeeeeeeeeeee/pushed.jpg'];
+        $lines = [];
+
+        $result = $push->removeLocal(static function (string $l) use (&$lines): void {
+            $lines[] = $l;
+        });
+
+        self::assertSame(['removed' => 6, 'kept' => 2, 'folders' => 4], $result);
+        self::assertFileExists($this->local('media/m_eeeeeeeeeeee/new.jpg'));
+        self::assertFileExists($this->local('media/m_eeeeeeeeeeee/other-size.jpg'));
+        self::assertFileDoesNotExist($this->local('media/m_eeeeeeeeeeee/pushed.jpg'));
+        self::assertContains('Kept media/m_eeeeeeeeeeee/new.jpg: not in the bucket; no media entry uses it, but it is newer than 7 days', $lines);
+        self::assertContains('Kept media/m_eeeeeeeeeeee/other-size.jpg: another size in the bucket; no media entry uses it, but it is newer than 7 days', $lines);
+        self::assertContains('Removed media/m_eeeeeeeeeeee/pushed.jpg (no media entry uses it)', $lines);
+    }
+
+    public function test_remove_local_says_when_kept_media_is_no_longer_in_the_draft(): void
+    {
+        $push = $this->app->mediaPush();
+        $push->push();
+        unset($this->bucket->objects['media/m_bbbbbbbbbbbb/report.pdf']);
+        $draft = $this->app->manifests->draft();
+        unset($draft->entries['media/' . self::B]);
+        $this->app->manifests->saveDraft($draft);
+        $lines = [];
+
+        self::assertSame(['removed' => 4, 'kept' => 1, 'folders' => 3], $push->removeLocal(static function (string $l) use (&$lines): void {
+            $lines[] = $l;
+        }));
+        self::assertContains('Kept media/m_bbbbbbbbbbbb/report.pdf: not in the bucket (media removed from the draft)', $lines);
+    }
+
+    public function test_remove_local_refuses_with_driver_local(): void
+    {
+        $push = $this->boot('local')->mediaPush();
+        $push->push();
+        $requests = $this->bucket->requests;
+        try {
+            $push->removeLocal();
+            self::fail('removeLocal ran with driver local');
+        } catch (\RuntimeException $e) {
+            self::assertSame(MediaPush::REMOVE_NEEDS_S3, $e->getMessage());
+        }
+        self::assertSame($requests, $this->bucket->requests);
+        self::assertFileExists($this->local('media/m_aaaaaaaaaaaa/original.jpg'));
     }
 
     public function test_remove_local_never_touches_staging_links_or_other_folders(): void

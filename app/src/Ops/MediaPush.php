@@ -10,6 +10,7 @@ use ChatCms\Media\S3\S3Store;
 use ChatCms\Media\S3\StorageError;
 use ChatCms\Paths;
 use ChatCms\Store\EntryStore;
+use ChatCms\Store\ManifestStore;
 
 /**
  * cms media push: copies the local media (public_html/media/<id>/ and data/files/<id>/) into the bucket, and with
@@ -19,8 +20,18 @@ use ChatCms\Store\EntryStore;
  */
 final class MediaPush
 {
-    public function __construct(private readonly Paths $p, private readonly S3Store $s3, private readonly EntryStore $entries)
-    {
+    public const string REMOVE_NEEDS_S3 = "--remove-local deletes the files the site serves while media.storage.driver is 'local'; set media.storage.driver to 's3' first";
+    /** A file of a folder no media entry uses goes without a bucket copy only when older than this (the sweep's 7 days). */
+    private const int ORPHAN_AGE = 7 * 86400;
+
+    /** @param bool $s3Driver whether media.storage.driver is 's3' (the site serves media from the bucket) */
+    public function __construct(
+        private readonly Paths $p,
+        private readonly S3Store $s3,
+        private readonly EntryStore $entries,
+        private readonly ManifestStore $manifests,
+        private readonly bool $s3Driver,
+    ) {
     }
 
     /** @throws \RuntimeException "the bucket cannot be used (<S3 code>)" when the probe object cannot be written, read and deleted */
@@ -58,8 +69,8 @@ final class MediaPush
                     $this->s3->putFile($tier, $id, $name, "$folder/$name");
                     $out['uploaded']++;
                     $report("Uploaded $key");
-                } catch (\RuntimeException $e) {
-                    $code = $e instanceof StorageError ? $e->s3Code : 'unreadable';
+                } catch (\Throwable $e) {
+                    $code = $e instanceof StorageError ? $e->s3Code : 'error';
                     $out['failed'][] = "$key: $code";
                     $report("Failed $key: $code");
                 }
@@ -69,27 +80,32 @@ final class MediaPush
     }
 
     /**
-     * Deletes each local media file whose object exists with the same size (one listing of the bucket up front), and
-     * every file of a folder whose id has no media entry at all (no entry uses them); then removes the media folders
-     * left empty. A file whose object is missing or has another size stays and is counted as kept.
+     * Deletes each local media file whose object exists with the same size (one listing of the bucket up front); in a
+     * folder whose id has no media entry at all, also a file older than 7 days (no entry uses it); then removes the
+     * media folders left empty. Every other file stays and is counted as kept.
      *
      * @param ?\Closure(string): void $report
      * @return array{removed: int, kept: int, folders: int}
+     * @throws \RuntimeException with driver 'local' (the site still serves the local files)
      */
     public function removeLocal(?\Closure $report = null): array
     {
+        if (!$this->s3Driver) {
+            throw new \RuntimeException(self::REMOVE_NEEDS_S3);
+        }
         $report ??= static function (string $line): void {
         };
         $there = $this->s3->sizes();
         $out = ['removed' => 0, 'kept' => 0, 'folders' => 0];
         foreach ($this->localFolders() as [$tier, $id, $folder]) {
             $unused = !$this->hasEntry($id);
+            $note = $unused ? ' (no media entry uses it)' : '';
             foreach (self::filesOf($folder) as $name) {
                 $key = self::key($tier, $id, $name);
-                $why = $unused ? null : self::missing($there[$key] ?? null, "$folder/$name");
+                $why = $this->whyKeep($there[$key] ?? null, "$folder/$name", $id, $unused);
                 if ($why === null && @unlink("$folder/$name")) {
                     $out['removed']++;
-                    $report($unused ? "Removed $key (no media entry uses it)" : "Removed $key");
+                    $report("Removed $key$note");
                     continue;
                 }
                 $out['kept']++;
@@ -103,13 +119,22 @@ final class MediaPush
         return $out;
     }
 
-    /** Why the local file may not go: null when its object is there with the same size. */
-    private static function missing(?int $objectSize, string $path): ?string
+    /**
+     * Why the local file must stay: null when its object is there with the same size, or when no media entry uses it
+     * and it is older than 7 days (by the file system's own time, as the sweep judges an orphan folder).
+     */
+    private function whyKeep(?int $objectSize, string $path, string $id, bool $unused): ?string
     {
-        if ($objectSize === null) {
-            return 'not in the bucket';
+        if ($objectSize !== null && $objectSize === @filesize($path)) {
+            return null;
         }
-        return $objectSize === @filesize($path) ? null : 'another size in the bucket';
+        $why = $objectSize === null ? 'not in the bucket' : 'another size in the bucket';
+        if ($unused) {
+            $mtime = @filemtime($path);
+            return $mtime !== false && $mtime < time() - self::ORPHAN_AGE ? null : "$why; no media entry uses it, but it is newer than 7 days";
+        }
+        // Deleted or purged media: the user may remove it by hand once no release needs it.
+        return $this->manifests->draft()->version('media', $id) === null ? "$why (media removed from the draft)" : $why;
     }
 
     /** Whether any version of a media entry exists under this id (as MediaLibrary sees an id as taken). */
