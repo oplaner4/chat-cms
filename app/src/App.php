@@ -82,8 +82,11 @@ final class App
     ) {
     }
 
-    /** @param ?Bucket $bucket the bucket of media.storage (tests); by default the S3 client, built only when the section is set */
-    public static function boot(Paths $p, Config $c, ?Clock $clock = null, ?SafeFetcher $fetcher = null, ?Bucket $bucket = null): self
+    /**
+     * @param ?Bucket $bucket the bucket of media.storage (tests); by default the S3 client, built only when the section is set
+     * @param ?Bucket $privateBucket its private_bucket (tests); by default the S3 client, built only when that is set
+     */
+    public static function boot(Paths $p, Config $c, ?Clock $clock = null, ?SafeFetcher $fetcher = null, ?Bucket $bucket = null, ?Bucket $privateBucket = null): self
     {
         $clock ??= new SystemClock();
         $schema = SchemaRegistry::fromFile($p->schemaFile());
@@ -106,7 +109,8 @@ final class App
         $s3 = null;
         $store = new LocalStore($p);
         if ($c->storage !== null) {
-            $s3 = new S3Store($bucket ?? new AsyncAwsBucket($c->storage), $c->storage->prefix);
+            $private = $c->storage->privateBucket === null ? null : $privateBucket ?? new AsyncAwsBucket($c->storage, bucket: $c->storage->privateBucket);
+            $s3 = new S3Store($bucket ?? new AsyncAwsBucket($c->storage), $c->storage->prefix, $private);
             $store = $c->storage->isS3() ? new BothStores($s3, $store, true) : new BothStores($store, $s3, false);
         }
         $media = new MediaLibrary(

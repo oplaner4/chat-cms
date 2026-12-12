@@ -87,11 +87,11 @@ final class TempSite
 
     /**
      * The app on this site, with the clock fixed at 2026-12-03T10:00:00Z: by default for https://example.com, with no
-     * users; `$bucket` stands in for the bucket of `$config`'s media.storage.
+     * users; `$bucket` stands in for the bucket of `$config`'s media.storage, `$privateBucket` for its private_bucket.
      */
-    public function boot(?Config $config = null, ?Bucket $bucket = null): App
+    public function boot(?Config $config = null, ?Bucket $bucket = null, ?Bucket $privateBucket = null): App
     {
-        return App::boot($this->paths, $config ?? new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'), null, $bucket);
+        return App::boot($this->paths, $config ?? new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'), null, $bucket, $privateBucket);
     }
 
     /**
