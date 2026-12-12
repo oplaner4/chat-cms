@@ -208,11 +208,20 @@ server. Set it up in this order.
   ```
 
   With a prefix the resource is `arn:aws:s3:::my-site-media/sites/blog/media/*`. The `s3_private` health check
-  fetches a probe under `incoming/` and a listed download, and fails or warns when either is readable.
+  fetches a probe under `incoming/` and a listed download at `public_url`, and fails or warns when either is readable.
+  With a `private_bucket` it does not fetch them: they are not in the public bucket then, and a probe in the private
+  bucket fetched at `public_url` would prove nothing, so keep the private bucket private yourself.
+- **The upload link does not pin every header.** The signed `PUT` link signs the size, the content type and the
+  host, but not `x-amz-*` headers such as `x-amz-acl`, and some S3-compatible services may honour such a header even
+  though it is not signed. So `incoming/` must stay private by the bucket's own policy (or the private bucket), not
+  by the upload; the site deletes the object of every upload once it is checked, and the daily sweep removes
+  leftovers.
 - **`private_bucket`.** Some services can only make a whole bucket public. Then create a second bucket, name it in
   `private_bucket` (it must differ from `bucket` and must stay private), and chat-cms keeps `incoming/*` and `files/*`
   there while `media/*` stays in the public one. Both buckets use the same endpoint, keys and prefix, and the keys
   must be allowed to write in both.
+- **Bucket names with dots.** With `https`, a bucket name that contains dots (`media.example.com`) does not match the
+  service's TLS certificate when it is put in the host name. Set `'path_style' => true` for such a bucket.
 - **CORS.** The browser sends the file with a `PUT` from the site's page, so the bucket (the private one, when there
   is one) must answer the browser's preflight request. Add a rule that allows the site's origin (not `*` if you can
   avoid it), the method `PUT` and the header `content-type`:
@@ -244,8 +253,8 @@ server. Set it up in this order.
   file is refused in this mode (see [the reference](reference.md#direct-upload-endpoints)). If the answer to step 3 is
   lost, call `check_upload` or ask `/upload/status`.
 - **Size.** `max_bytes` is the one limit, at most 5 GB (5000000000) in `direct` mode, because the file is one `PUT`.
-  PHP's `upload_max_filesize` and `post_max_size` do not apply. The link lives one second per MB of the file, at
-  least 15 minutes and at most 12 hours. Images are still bounded by `max_pixels` and `memory_limit`, because an
+  PHP's `upload_max_filesize` and `post_max_size` do not apply. The link lives one second per MB of the file: at
+  least 15 minutes, about 83 minutes for a 5 GB file. Images are still bounded by `max_pixels` and `memory_limit`, because an
   image is read into memory to be re-encoded.
 - **Identical files.** The duplicate check of a direct upload uses the MD5 that the bucket reports as the object's
   ETag, so it costs no extra read. Where the ETag is not an MD5 (a bucket with SSE-KMS or SSE-C encryption), chat-cms
