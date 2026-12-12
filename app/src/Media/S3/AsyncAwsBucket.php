@@ -7,6 +7,7 @@ namespace ChatCms\Media\S3;
 use AsyncAws\Core\Exception\Exception as AwsException;
 use AsyncAws\Core\Exception\Http\HttpException;
 use AsyncAws\S3\Exception\NoSuchKeyException;
+use AsyncAws\S3\Input\GetObjectRequest;
 use AsyncAws\S3\S3Client;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
@@ -18,6 +19,7 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * seconds without any byte (no limit on the whole transfer); a put's progress hook is paced by `$clock`. Errors
  * become `StorageError` with the S3 code only: the library's own message, and anything chained to it, is dropped.
  * An answer the library cannot read (not S3's XML, such as a proxy's HTML page) is `invalid_response`.
+ * The signed GET link is the library's; the signed PUT link is `SignedUrl`'s, which also pins the size and the type.
  */
 final class AsyncAwsBucket implements Bucket
 {
@@ -25,6 +27,7 @@ final class AsyncAwsBucket implements Bucket
 
     private readonly HttpClientInterface $http;
     private readonly S3Client $s3;
+    private readonly StorageConfig $config;
     private readonly string $bucket;
     private readonly \Closure $clock;
     private ?\Closure $onProgress = null;
@@ -32,21 +35,22 @@ final class AsyncAwsBucket implements Bucket
     private int $uploadedAtProgress = 0;
     private ?\Throwable $progressError = null;
 
-    public function __construct(StorageConfig $c, ?HttpClientInterface $http = null, ?\Closure $clock = null)
+    /** @param ?string $bucket the bucket to use in place of `$c->bucket` (the private bucket) */
+    public function __construct(StorageConfig $c, ?HttpClientInterface $http = null, ?\Closure $clock = null, ?string $bucket = null)
     {
         $this->clock = $clock ?? time(...);
-        $this->bucket = $c->bucket;
+        $this->config = $c;
+        $this->bucket = $bucket ?? $c->bucket;
         $this->http = ($http ?? HttpClient::create())->withOptions([
             'timeout' => 60,
             'on_progress' => $this->progress(...),
         ]);
-        $this->s3 = new S3Client([
-            'endpoint' => $c->endpoint,
-            'region' => $c->region,
-            'accessKeyId' => $c->accessKey,
-            'accessKeySecret' => $c->secretKey,
-            'pathStyleEndpoint' => $c->pathStyle,
-        ], null, $this->http);
+        $this->s3 = $this->client($this->http);
+    }
+
+    public function name(): string
+    {
+        return $this->bucket;
     }
 
     public function put(string $key, mixed $body, string $contentType, ?string $disposition = null, ?\Closure $onProgress = null): void
@@ -166,6 +170,64 @@ final class AsyncAwsBucket implements Bucket
                 }
             }
         }
+    }
+
+    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+    {
+        $input = [
+            'Bucket' => $this->bucket,
+            'Key' => $key,
+            // The library sends the source as it is given: the key is encoded here, its slashes kept.
+            'CopySource' => '/' . $fromBucket . '/' . str_replace('%2F', '/', rawurlencode($fromKey)),
+            'MetadataDirective' => 'REPLACE',
+            'ContentType' => $contentType,
+            'CacheControl' => self::CACHE_CONTROL,
+        ];
+        if ($disposition !== null) {
+            $input['ContentDisposition'] = $disposition;
+        }
+        // S3 sends nothing until the copy is done: a large one needs a longer wait for its first byte.
+        $s3 = $this->client($this->http->withOptions(['timeout' => 60 + intdiv($size, 8_000_000)]));
+        self::guard(static fn () => $s3->copyObject($input)->resolve());
+        // CopyObject can answer 200 with an error in its body: only the copy itself tells.
+        if ($this->head($key)?->size !== $size) {
+            throw new StorageError('copy_failed');
+        }
+    }
+
+    public function signedGet(string $key, int $ttl): string
+    {
+        return self::guard(fn (): string => $this->s3->presign(
+            new GetObjectRequest(['Bucket' => $this->bucket, 'Key' => $key]),
+            new \DateTimeImmutable("+$ttl seconds"),
+        ));
+    }
+
+    public function signedPut(string $key, int $size, int $ttl): string
+    {
+        $c = $this->config;
+        return SignedUrl::presign(
+            'PUT',
+            $c->objectUrl($this->bucket, $key),
+            ['content-length' => (string) $size, 'content-type' => 'application/octet-stream'],
+            $c->region,
+            $c->accessKey,
+            $c->secretKey,
+            $ttl,
+            time(),
+        );
+    }
+
+    private function client(HttpClientInterface $http): S3Client
+    {
+        $c = $this->config;
+        return new S3Client([
+            'endpoint' => $c->endpoint,
+            'region' => $c->region,
+            'accessKeyId' => $c->accessKey,
+            'accessKeySecret' => $c->secretKey,
+            'pathStyleEndpoint' => $c->pathStyle,
+        ], null, $http);
     }
 
     /**

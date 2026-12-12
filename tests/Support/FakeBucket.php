@@ -13,7 +13,9 @@ use ChatCms\Media\S3\StorageError;
  * A bucket in memory, answering as S3 does (tests/Support/BucketContract.php holds it to the same behaviour as the
  * real client). `$objects` shows what was written, `$requests` counts the calls (delete: one per 1000 keys), and
  * `$failOn` (called with the method name and the key, or the prefix for list) makes a call fail by returning a
- * StorageError. A put calls its `$onProgress` once.
+ * StorageError. A put calls its `$onProgress` once. `copy` reads from this bucket and from `$peers`; signing a link is
+ * no request, only recorded in `$signed` (a GET with size 0). The ETag is the quoted MD5 of the body unless
+ * `$etagOverride` is set.
  */
 final class FakeBucket implements Bucket
 {
@@ -21,6 +23,59 @@ final class FakeBucket implements Bucket
     public array $objects = [];
     public int $requests = 0;
     public ?\Closure $failOn = null;
+    /** @var array<string, FakeBucket> name => the other buckets `copy` may read from */
+    public array $peers = [];
+    /** @var list<array{method: string, key: string, size: int, ttl: int}> */
+    public array $signed = [];
+    public ?string $etagOverride = null;
+
+    public function __construct(private readonly string $name = 'fake')
+    {
+    }
+
+    public function name(): string
+    {
+        return $this->name;
+    }
+
+    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+    {
+        $this->request('copy', $key);
+        $from = $fromBucket === $this->name ? $this : ($this->peers[$fromBucket] ?? null);
+        if ($from === null) {
+            throw new StorageError('NoSuchBucket');
+        }
+        if (!isset($from->objects[$fromKey])) {
+            throw new StorageError('NoSuchKey');
+        }
+        $body = $from->objects[$fromKey]['body'];
+        $this->objects[$key] = [
+            'body' => $body,
+            'contentType' => $contentType,
+            'disposition' => $disposition,
+            'cacheControl' => self::CACHE_CONTROL,
+            'modified' => time(),
+        ];
+        if (strlen($body) !== $size) {
+            throw new StorageError('copy_failed');
+        }
+    }
+
+    public function signedGet(string $key, int $ttl): string
+    {
+        return $this->sign('GET', $key, 0, $ttl);
+    }
+
+    public function signedPut(string $key, int $size, int $ttl): string
+    {
+        return $this->sign('PUT', $key, $size, $ttl);
+    }
+
+    private function sign(string $method, string $key, int $size, int $ttl): string
+    {
+        $this->signed[] = ['method' => $method, 'key' => $key, 'size' => $size, 'ttl' => $ttl];
+        return "https://fake.invalid/{$this->name}/$key?method=$method&size=$size&ttl=$ttl";
+    }
 
     public function put(string $key, mixed $body, string $contentType, ?string $disposition = null, ?\Closure $onProgress = null): void
     {
@@ -124,7 +179,7 @@ final class FakeBucket implements Bucket
     private function info(string $key): ObjectInfo
     {
         $o = $this->objects[$key];
-        return new ObjectInfo($key, strlen($o['body']), $o['modified'], '"' . md5($o['body']) . '"');
+        return new ObjectInfo($key, strlen($o['body']), $o['modified'], $this->etagOverride ?? '"' . md5($o['body']) . '"');
     }
 
     private static function matches(string $condition, string $etag): bool

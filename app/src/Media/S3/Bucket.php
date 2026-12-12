@@ -37,4 +37,23 @@ interface Bucket
 
     /** @param list<string> $keys removed in calls of at most 1000; missing keys are fine */
     public function delete(array $keys): void;
+
+    /** The bucket's name, as a copy into another bucket names its source. */
+    public function name(): string;
+
+    /**
+     * Copies an object of `$fromBucket` (this one or another the keys may read) to `$key` in this bucket, inside S3,
+     * with the given type and disposition and `CACHE_CONTROL` in place of the source's headers. The copy must then
+     * have `$size` bytes, else `StorageError('copy_failed')`; a missing source is `StorageError('NoSuchKey')`.
+     */
+    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void;
+
+    /** A link that reads the object for `$ttl` seconds, with the headers it was stored with. No request is sent. */
+    public function signedGet(string $key, int $ttl): string;
+
+    /**
+     * A link that writes the object for `$ttl` seconds, only with exactly `$size` bytes and
+     * `Content-Type: application/octet-stream` (both are signed). No request is sent.
+     */
+    public function signedPut(string $key, int $size, int $ttl): string;
 }

@@ -288,6 +288,25 @@ final class MediaControllerTest extends TestCase
             public function delete(array $keys): void
             {
             }
+
+            public function name(): string
+            {
+                return 'stub';
+            }
+
+            public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+            {
+            }
+
+            public function signedGet(string $key, int $ttl): string
+            {
+                return '';
+            }
+
+            public function signedPut(string $key, int $size, int $ttl): string
+            {
+                return '';
+            }
         };
         $router = new Router();
         (new MediaController(new S3Store($bucket), true, new Psr17Factory()))->routes($router);
@@ -338,6 +357,25 @@ final class MediaControllerTest extends TestCase
 
             public function delete(array $keys): void
             {
+            }
+
+            public function name(): string
+            {
+                return 'stub';
+            }
+
+            public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+            {
+            }
+
+            public function signedGet(string $key, int $ttl): string
+            {
+                return '';
+            }
+
+            public function signedPut(string $key, int $size, int $ttl): string
+            {
+                return '';
             }
         };
     }

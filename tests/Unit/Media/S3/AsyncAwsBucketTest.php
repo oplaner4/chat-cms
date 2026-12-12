@@ -255,4 +255,93 @@ final class AsyncAwsBucketTest extends TestCase
             self::assertSame($stop, $e);
         }
     }
+
+    public function test_copy_replaces_the_headers_and_checks_the_size(): void
+    {
+        $sent = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$sent): MockResponse {
+            $sent[] = ['request' => "$method $url", 'headers' => implode("\n", $options['headers']), 'timeout' => $options['timeout'] ?? null];
+            return $method === 'HEAD'
+                ? self::headResponse()
+                : new MockResponse('<?xml version="1.0" encoding="UTF-8"?><CopyObjectResult><ETag>"e"</ETag></CopyObjectResult>', ['http_code' => 200]);
+        });
+        $b = new AsyncAwsBucket(self::config(), $http, null, 'site-private');
+
+        self::assertSame('site-private', $b->name());
+        $b->copy('site-incoming', 'incoming/a b+č', 'files/m_1/a.pdf', 3, 'application/pdf', 'attachment');
+
+        self::assertSame('PUT http://127.0.0.1:9000/site-private/files/m_1/a.pdf', $sent[0]['request']);
+        self::assertStringContainsStringIgnoringCase('x-amz-copy-source: /site-incoming/incoming/a%20b%2B%C4%8D', $sent[0]['headers']);
+        self::assertStringContainsStringIgnoringCase('x-amz-metadata-directive: REPLACE', $sent[0]['headers']);
+        self::assertStringContainsStringIgnoringCase('content-type: application/pdf', $sent[0]['headers']);
+        self::assertStringContainsStringIgnoringCase('content-disposition: attachment', $sent[0]['headers']);
+        self::assertStringContainsStringIgnoringCase('cache-control: public, max-age=31536000, immutable', $sent[0]['headers']);
+        self::assertEquals(60, $sent[0]['timeout']);
+        self::assertSame('HEAD http://127.0.0.1:9000/site-private/files/m_1/a.pdf', $sent[1]['request']);
+        self::assertCount(2, $sent);
+    }
+
+    public function test_the_idle_timeout_of_a_copy_grows_with_the_size(): void
+    {
+        $timeouts = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$timeouts): MockResponse {
+            $timeouts[] = $options['timeout'] ?? null;
+            return $method === 'HEAD'
+                ? new MockResponse('', ['http_code' => 200, 'response_headers' => ['content-length' => '4000000000', 'etag' => '"e"']])
+                : new MockResponse('<CopyObjectResult><ETag>"e"</ETag></CopyObjectResult>', ['http_code' => 200]);
+        });
+
+        (new AsyncAwsBucket(self::config(), $http))->copy('site-media', 'incoming/a', 'files/b', 4_000_000_000, 'application/zip');
+
+        self::assertEquals(60 + 500, $timeouts[0]);
+        self::assertEquals(60, $timeouts[1], 'the HEAD afterwards keeps the usual timeout');
+    }
+
+    public function test_a_copy_that_answers_200_with_an_error_is_copy_failed(): void
+    {
+        $http = new MockHttpClient([
+            new MockResponse(self::xmlError('InternalError'), ['http_code' => 200]),
+            new MockResponse('', ['http_code' => 404]),
+        ]);
+        try {
+            (new AsyncAwsBucket(self::config(), $http))->copy('site-media', 'incoming/a', 'files/b', 3, 'text/plain');
+            self::fail('the copy should have failed');
+        } catch (StorageError $e) {
+            self::assertSame('copy_failed', $e->s3Code);
+        }
+    }
+
+    public function test_a_copy_of_a_missing_source_is_no_such_key(): void
+    {
+        $http = new MockHttpClient(new MockResponse(self::xmlError('NoSuchKey'), ['http_code' => 404]));
+        try {
+            (new AsyncAwsBucket(self::config(), $http))->copy('site-media', 'incoming/a', 'files/b', 3, 'text/plain');
+            self::fail('the copy should have failed');
+        } catch (StorageError $e) {
+            self::assertSame('NoSuchKey', $e->s3Code);
+            self::assertStringNotContainsString(self::SECRET, (string) $e);
+        }
+    }
+
+    public function test_signed_links(): void
+    {
+        $http = new MockHttpClient(static function (): MockResponse {
+            self::fail('signing a link sends no request');
+        });
+        $b = new AsyncAwsBucket(self::config(), $http, null, 'site-private');
+
+        $get = $b->signedGet('files/m_1/a.pdf', 300);
+        $put = $b->signedPut('incoming/aa/bb', 1234, 900);
+
+        self::assertStringStartsWith('http://127.0.0.1:9000/site-private/files/m_1/a.pdf?', $get);
+        self::assertMatchesRegularExpression('/[?&]X-Amz-Expires=(299|300)(&|$)/', $get);
+        self::assertStringNotContainsString('response-', $get);
+        self::assertStringStartsWith('http://127.0.0.1:9000/site-private/incoming/aa/bb?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=' . self::ACCESS . '%2F', $put);
+        self::assertStringContainsString('&X-Amz-Expires=900&X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost&X-Amz-Signature=', $put);
+        foreach ([$get, $put] as $url) {
+            self::assertStringNotContainsString(self::SECRET, $url);
+            self::assertStringNotContainsString(rawurlencode(self::SECRET), $url);
+        }
+        self::assertStringStartsWith('https://site-media.s3.example.com/incoming/k?', (new AsyncAwsBucket(self::config(false, 'https://s3.example.com'), $http))->signedPut('incoming/k', 1, 900));
+    }
 }
