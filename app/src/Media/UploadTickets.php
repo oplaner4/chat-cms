@@ -19,6 +19,10 @@ use ChatCms\Clock;
  * until complete(), giveBack() or refuse(); a second claim meanwhile is told so, and a claimed upload that shows no
  * progress for PROCESSING_TIMEOUT counts as a failed attempt. Large files take minutes to check, and a dropped
  * connection must not lose the outcome: status() answers for the ticket's upload (uploadIdOf).
+ *
+ * A direct upload (S3 `direct` mode) is announced first: pend() records it as the ticket's one pending upload and
+ * extends the link to the signed PUT's end; claim() hands it out, and every outcome (giveBack, refuse, complete)
+ * clears it.
  */
 final class UploadTickets
 {
@@ -89,9 +93,67 @@ final class UploadTickets
     }
 
     /**
+     * Records the ticket's one pending direct upload, replacing any earlier one, and moves the link's end to $until
+     * when that is later. Uses no attempt. A stale claim counts as a failed attempt first, as in claim().
+     * @param array{key:string, name:?string, size:int} $pending
+     * @return array{key:string, name:?string, size:int}|null|false the pending upload it replaced (its object is the
+     *     caller's to delete), null when there was none, false when the ticket cannot take one (unknown, over, out
+     *     of attempts, or being processed)
+     */
+    public function pend(string $ticket, array $pending, int $until): array|null|false
+    {
+        $rec = $this->s->get(self::TICKETS, $ticket);
+        if ($rec === null || $this->peek($ticket) === null) {
+            return false;
+        }
+        $result = false;
+        $failedLeft = null;
+        $saved = $this->s->updateExisting(self::TICKETS, $ticket, function (array $rec) use ($pending, $until, &$result, &$failedLeft): array {
+            [$next, $result, $failedLeft] = $this->pendRecord($rec, $pending, $until);
+            return $next;
+        }, max($until - $this->now(), $this->lifetime($rec, $this->now())));
+        $uploadId = (string) ($saved['upload_id'] ?? '');
+        if ($failedLeft !== null) {
+            $this->recordStaleFailure($uploadId, $failedLeft);
+        }
+        if ($result !== false) {
+            $this->extendUpload($uploadId, $until);
+        }
+        return $result;
+    }
+
+    /**
+     * @param array<mixed> $rec
+     * @param array{key:string, name:?string, size:int} $pending
+     * @return array{array<mixed>, array<mixed>|null|false, ?int} the record to write, pend()'s answer, the attempts left when a stale claim was failed
+     */
+    private function pendRecord(array $rec, array $pending, int $until): array
+    {
+        if ($this->isFresh($rec)) {
+            return [$rec, false, null];
+        }
+        [$rec, $failedLeft] = $this->dropStaleClaim($rec);
+        if ($this->linkOver($rec) || self::valid($rec) === null) {
+            return [$rec, false, $failedLeft];
+        }
+        $replaced = self::pendingOf($rec);
+        $rec['pending'] = $pending;
+        $rec['expires_at'] = self::iso(max(self::unix((string) ($rec['expires_at'] ?? '')), $until));
+        return [$rec, $replaced, $failedLeft];
+    }
+
+    private function extendUpload(string $uploadId, int $until): void
+    {
+        $this->s->updateExisting(self::UPLOADS, $uploadId, static function (array $rec) use ($until): array {
+            $rec['expires_at'] = self::iso(max(self::unix((string) ($rec['expires_at'] ?? '')), $until));
+            return $rec;
+        }, self::STATUS_TTL);
+    }
+
+    /**
      * Claims the ticket atomically: of two concurrent claims only one gets the data, the other is told `processing`
      * (no attempt used). The ticket stays, marked, so a dropped connection loses nothing.
-     * @return array{upload_id:string, claims:array{provider:string, uid:string, client:string}, alt:string, purpose:string, attempts_left:int, expires_at:string}|'processing'|null
+     * @return array{upload_id:string, claims:array{provider:string, uid:string, client:string}, alt:string, purpose:string, attempts_left:int, expires_at:string, pending:?array{key:string, name:?string, size:int}}|'processing'|null
      */
     public function claim(string $ticket): array|string|null
     {
@@ -124,23 +186,45 @@ final class UploadTickets
      */
     private function claimRecord(array $rec): array
     {
-        $failedLeft = null;
-        $at = $rec['processing_at'] ?? null;
-        if (is_int($at)) {
-            if ($this->isFresh($rec)) {
-                return [$rec, 'processing', null];
-            }
-            unset($rec['processing_at']);
-            $failedLeft = max(0, (int) ($rec['attempts_left'] ?? 0) - 1);
-            $rec['attempts_left'] = $failedLeft;
+        if ($this->isFresh($rec)) {
+            return [$rec, 'processing', null];
         }
+        [$rec, $failedLeft] = $this->dropStaleClaim($rec);
         $data = $this->linkOver($rec) ? null : self::valid($rec);
         if ($data === null) {
             $rec['attempts_left'] = $this->linkOver($rec) ? 0 : $rec['attempts_left'] ?? 0;
             return [$rec, null, $failedLeft];
         }
         $rec['processing_at'] = $this->now();
-        return [$rec, $data, $failedLeft];
+        return [$rec, $data + ['pending' => self::pendingOf($rec)], $failedLeft];
+    }
+
+    /**
+     * A claim that stalled for PROCESSING_TIMEOUT is over and counts as a failed attempt.
+     * @param array<mixed> $rec
+     * @return array{array<mixed>, ?int} the record, the attempts left when a stale claim was failed
+     */
+    private function dropStaleClaim(array $rec): array
+    {
+        if (!is_int($rec['processing_at'] ?? null) || $this->isFresh($rec)) {
+            return [$rec, null];
+        }
+        unset($rec['processing_at']);
+        $rec['attempts_left'] = max(0, (int) ($rec['attempts_left'] ?? 0) - 1);
+        return [$rec, $rec['attempts_left']];
+    }
+
+    /**
+     * @param array<mixed> $rec
+     * @return ?array{key:string, name:?string, size:int}
+     */
+    private static function pendingOf(array $rec): ?array
+    {
+        $p = $rec['pending'] ?? null;
+        if (!is_array($p) || !is_string($p['key'] ?? null) || !is_int($p['size'] ?? null)) {
+            return null;
+        }
+        return ['key' => $p['key'], 'name' => is_string($p['name'] ?? null) ? $p['name'] : null, 'size' => $p['size']];
     }
 
     /** @param array<mixed> $rec */
@@ -161,13 +245,13 @@ final class UploadTickets
         return max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), $at + self::PROCESSING_TIMEOUT - $this->now());
     }
 
-    /** The ticket stays as a used-up one (no attempts, not processing), so the status route can still find the upload behind it. */
+    /** The ticket stays as a used-up one (no attempts, not processing, no pending upload), so the status route can still find the upload behind it. */
     private function retire(string $ticket): void
     {
         $rec = $this->s->get(self::TICKETS, $ticket);
         if ($rec !== null) {
             $this->s->updateExisting(self::TICKETS, $ticket, static function (array $rec): array {
-                unset($rec['processing_at']);
+                unset($rec['processing_at'], $rec['pending']);
                 return ['attempts_left' => 0] + $rec;
             }, max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), self::PROCESSING_TIMEOUT));
         }
@@ -218,12 +302,13 @@ final class UploadTickets
     }
 
     /**
-     * After a rejected upload: one attempt fewer; the ticket is put back for the time it had left, unless
-     * that or the attempts ran out. The rejection is recorded on the upload status.
+     * After a rejected upload: one attempt fewer; the ticket is put back for the time it had left (without a
+     * pending upload), unless that or the attempts ran out. The rejection is recorded on the upload status.
      * @param array<mixed> $data what claim() returned
      */
     public function giveBack(string $ticket, array $data, string $reason): void
     {
+        unset($data['pending']);
         $left = max(0, (int) ($data['attempts_left'] ?? 0) - 1);
         $remaining = self::unix((string) ($data['expires_at'] ?? '')) - $this->now();
         if ($left > 0 && $remaining > 0) {

@@ -52,7 +52,7 @@ final class UploadTicketsTest extends TestCase
 
         // claim is single use
         $data = $this->t->claim($ticket);
-        self::assertSame($peek, $data);
+        self::assertSame($peek + ['pending' => null], $data);
         self::assertSame('processing', $this->t->claim($ticket));
         self::assertNull($this->t->peek($ticket));
 
@@ -277,5 +277,128 @@ final class UploadTicketsTest extends TestCase
         $this->t->refuse($d, 'not_allowed', $j['url_token']);
         self::assertSame($j['upload_id'], $this->t->uploadIdOf($j['url_token']));
         self::assertSame('not_allowed', $this->t->status($j['upload_id'])['reason'] ?? null);
+    }
+
+    private const PENDING = ['key' => 'incoming/u1/aaa', 'name' => 'model.ifc', 'size' => 812345678];
+
+    private function at(int $seconds): int
+    {
+        return $this->clock->now()->getTimestamp() + $seconds;
+    }
+
+    public function test_pend_records_one_upload_and_returns_the_replaced_one(): void
+    {
+        $i = $this->issued();
+        self::assertNull($this->t->pend($i['url_token'], self::PENDING, $this->at(900)));
+        $next = ['key' => 'incoming/u1/bbb', 'name' => null, 'size' => 12];
+        self::assertSame(self::PENDING, $this->t->pend($i['url_token'], $next, $this->at(900)));
+        self::assertSame($next, $this->t->claim($i['url_token'])['pending'] ?? null);
+        self::assertSame(['status' => 'processing', 'attempts_left' => 3], $this->t->status($i['upload_id']));
+    }
+
+    public function test_pend_extends_the_link(): void
+    {
+        $i = $this->issued();
+        $this->clock->advance('+300 seconds');   // 10 minutes left
+        self::assertNull($this->t->pend($i['url_token'], self::PENDING, $this->at(3000)));
+        $until = gmdate('Y-m-d\TH:i:s\Z', $this->at(3000));
+        self::assertSame($until, $this->t->peek($i['url_token'])['expires_at'] ?? null);
+        // an earlier end shortens nothing
+        self::assertSame(self::PENDING, $this->t->pend($i['url_token'], self::PENDING, $this->at(60)));
+        $this->clock->advance('+2400 seconds');
+        self::assertSame($until, $this->t->peek($i['url_token'])['expires_at'] ?? null);
+        self::assertSame(['status' => 'waiting', 'attempts_left' => 3], $this->t->status($i['upload_id']));
+        $this->clock->advance('+601 seconds');
+        self::assertNull($this->t->peek($i['url_token']));
+        self::assertSame('expired', $this->t->status($i['upload_id'])['status']);
+    }
+
+    public function test_pend_is_refused_for_a_dead_or_busy_ticket(): void
+    {
+        self::assertFalse($this->t->pend(str_repeat('a', 32), self::PENDING, $this->at(900)));
+
+        $claimed = $this->issued();
+        $this->t->claim($claimed['url_token']);
+        self::assertFalse($this->t->pend($claimed['url_token'], self::PENDING, $this->at(900)));
+
+        $spent = $this->longLink(1);
+        $this->t->giveBack($spent['url_token'], $this->t->claim($spent['url_token']), 'corrupt');
+        self::assertFalse($this->t->pend($spent['url_token'], self::PENDING, $this->at(900)));
+
+        $done = $this->issued();
+        $this->t->complete($done['url_token'], $done['upload_id'], 'm_0123456789ab', []);
+        self::assertFalse($this->t->pend($done['url_token'], self::PENDING, $this->at(900)));
+
+        $expired = $this->issued();
+        $this->clock->advance('+901 seconds');
+        self::assertFalse($this->t->pend($expired['url_token'], self::PENDING, $this->at(900)));
+        self::assertNull($this->t->peek($expired['url_token']), 'a refused pend does not revive the link');
+        self::assertSame('expired', $this->t->status($expired['upload_id'])['status']);
+    }
+
+    public function test_pend_after_a_stale_claim_counts_that_attempt(): void
+    {
+        $i = $this->longLink();
+        $this->t->claim($i['url_token']);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        self::assertNull($this->t->pend($i['url_token'], self::PENDING, $this->at(900)));
+        self::assertSame(2, $this->t->peek($i['url_token'])['attempts_left'] ?? null);
+        self::assertSame(['status' => 'rejected', 'reason' => 'server_error', 'attempts_left' => 2], $this->t->status($i['upload_id']));
+
+        $j = $this->longLink(1);
+        $this->t->claim($j['url_token']);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        self::assertFalse($this->t->pend($j['url_token'], self::PENDING, $this->at(900)));
+    }
+
+    public function test_claim_hands_out_the_pending_upload(): void
+    {
+        $i = $this->issued();
+        $this->t->pend($i['url_token'], self::PENDING, $this->at(900));
+        $data = $this->t->claim($i['url_token']);
+        self::assertIsArray($data);
+        self::assertSame(self::PENDING, $data['pending']);
+        self::assertSame($i['upload_id'], $data['upload_id']);
+        self::assertArrayNotHasKey('pending', $this->t->peekProcessing($i['url_token']) ?? []);
+    }
+
+    public function test_a_given_back_ticket_has_no_pending_upload(): void
+    {
+        $i = $this->issued();
+        $this->t->pend($i['url_token'], self::PENDING, $this->at(900));
+        $this->t->giveBack($i['url_token'], $this->t->claim($i['url_token']), 'corrupt');
+        self::assertArrayNotHasKey('pending', $this->t->peek($i['url_token']) ?? []);
+        $again = $this->t->claim($i['url_token']);
+        self::assertIsArray($again);
+        self::assertArrayHasKey('pending', $again);
+        self::assertNull($again['pending']);
+
+        $j = $this->longLink(1);
+        $this->t->pend($j['url_token'], self::PENDING, $this->at(900));
+        $this->t->giveBack($j['url_token'], $this->t->claim($j['url_token']), 'corrupt');
+        $store = new AuthStore($this->site->paths, $this->clock);
+        self::assertArrayNotHasKey('pending', $store->get('upload_tickets', $j['url_token']) ?? []);
+
+        foreach (['refuse', 'complete'] as $outcome) {
+            $k = $this->issued();
+            $this->t->pend($k['url_token'], self::PENDING, $this->at(900));
+            $d = $this->t->claim($k['url_token']);
+            self::assertIsArray($d);
+            $outcome === 'refuse'
+                ? $this->t->refuse($d, 'not_allowed', $k['url_token'])
+                : $this->t->complete($k['url_token'], $k['upload_id'], 'm_0123456789ab', []);
+            self::assertArrayNotHasKey('pending', $store->get('upload_tickets', $k['url_token']) ?? [], $outcome);
+        }
+    }
+
+    public function test_pend_uses_no_attempt(): void
+    {
+        $i = $this->issued();
+        foreach ([1, 2, 3, 4] as $n) {
+            $this->t->pend($i['url_token'], ['key' => "incoming/u1/$n", 'name' => null, 'size' => $n], $this->at(900));
+        }
+        self::assertSame(3, $this->t->peek($i['url_token'])['attempts_left'] ?? null);
+        self::assertSame(['status' => 'waiting', 'attempts_left' => 3], $this->t->status($i['upload_id']));
+        self::assertSame(3, $this->t->claim($i['url_token'])['attempts_left'] ?? null);
     }
 }
