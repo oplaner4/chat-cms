@@ -10,7 +10,10 @@ use ChatCms\Media\MediaTier;
 use ChatCms\Tests\Support\TempSite;
 use PHPUnit\Framework\TestCase;
 
-/** The MediaStore contract; a store for another backend can extend this and override store() and the staging helpers. */
+/**
+ * The MediaStore contract; a store for another backend extends this, overrides store(), staged(), storedBody() and
+ * keepsStaging(), and gives the tests about folders (a stray file at an id, links) their form for that backend.
+ */
 class LocalStoreTest extends TestCase
 {
     protected TempSite $site;
@@ -40,6 +43,19 @@ class LocalStoreTest extends TestCase
         return $dir;
     }
 
+    /** The content of a stored file, null when there is none. */
+    protected function storedBody(MediaTier $tier, string $id, string $name): ?string
+    {
+        $path = ($tier === MediaTier::Private ? $this->site->paths->files() : $this->site->paths->media()) . "/$id/$name";
+        return is_file($path) ? (string) file_get_contents($path) : null;
+    }
+
+    /** Whether put() leaves the staging folder to the caller (a copy) rather than moving it into place. */
+    protected function keepsStaging(): bool
+    {
+        return false;
+    }
+
     public function test_put_then_tier(): void
     {
         $store = $this->store();
@@ -47,8 +63,12 @@ class LocalStoreTest extends TestCase
         $store->put('m_aaaaaaaaaaaa', MediaTier::Public, $staging);
         self::assertSame(MediaTier::Public, $store->tierOf('m_aaaaaaaaaaaa'));
         self::assertTrue($store->exists('m_aaaaaaaaaaaa'));
-        self::assertSame('hello', file_get_contents($this->site->paths->media() . '/m_aaaaaaaaaaaa/a.txt'));
-        self::assertDirectoryDoesNotExist($staging);
+        self::assertSame('hello', $this->storedBody(MediaTier::Public, 'm_aaaaaaaaaaaa', 'a.txt'));
+        if ($this->keepsStaging()) {
+            self::assertFileExists("$staging/a.txt");
+        } else {
+            self::assertDirectoryDoesNotExist($staging);
+        }
     }
 
     public function test_put_private(): void
@@ -56,8 +76,18 @@ class LocalStoreTest extends TestCase
         $store = $this->store();
         $store->put('m_bbbbbbbbbbbb', MediaTier::Private, $this->staged(MediaTier::Private));
         self::assertSame(MediaTier::Private, $store->tierOf('m_bbbbbbbbbbbb'));
-        self::assertFileExists($this->site->paths->files() . '/m_bbbbbbbbbbbb/a.txt');
-        self::assertFileDoesNotExist($this->site->paths->media() . '/m_bbbbbbbbbbbb/a.txt');
+        self::assertSame('hello', $this->storedBody(MediaTier::Private, 'm_bbbbbbbbbbbb', 'a.txt'));
+        self::assertNull($this->storedBody(MediaTier::Public, 'm_bbbbbbbbbbbb', 'a.txt'));
+    }
+
+    public function test_put_reports_nothing_for_local_and_sweeps_every_run(): void
+    {
+        $calls = 0;
+        $this->store()->put('m_abababababab', MediaTier::Public, $this->staged(), function () use (&$calls): void {
+            $calls++;
+        });
+        self::assertSame(0, $calls);
+        self::assertSame(0, $this->store()->sweepEvery());
     }
 
     public function test_unknown_id_is_nowhere(): void

@@ -80,4 +80,34 @@ final class MediaTypesTest extends TestCase
         self::assertSame('a PDF', (new MediaTypes(['pdf']))->describe());
         self::assertSame('a PDF', (new MediaTypes(['pdf']))->describe(plural: true));
     }
+
+    /** The type an object is stored with, as public_html/media/.htaccess serves the file. */
+    public function test_content_type_of_a_file(): void
+    {
+        $expected = [
+            'a.jpg' => 'image/jpeg', 'a.png' => 'image/png', 'a.webp' => 'image/webp', 'a.gif' => 'image/gif',
+            'a.pdf' => 'application/pdf', 'a.zip' => 'application/zip',
+            'a.docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'a.xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'a.pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            'a.odt' => 'application/vnd.oasis.opendocument.text', 'a.ods' => 'application/vnd.oasis.opendocument.spreadsheet',
+            'a.csv' => 'text/csv; charset=utf-8', 'a.txt' => 'text/plain; charset=utf-8', 'a.mp4' => 'video/mp4',
+            'x.JPG' => 'image/jpeg', 'x.jpeg' => 'image/jpeg', 'x.m4v' => 'video/mp4',
+            'x.unknown' => 'application/octet-stream', 'noextension' => 'application/octet-stream',
+        ];
+        foreach ($expected as $name => $type) {
+            self::assertSame($type, MediaTypes::contentTypeOfFile($name), $name);
+        }
+        self::assertCount(count(MediaTypes::catalogueNames()) + 5, $expected, 'one file of every catalogue type');
+    }
+
+    public function test_inline_files_are_the_four_image_types(): void
+    {
+        foreach (['a.jpg', 'a.jpeg', 'A.JPG', 'a.png', 'a.webp', 'a.gif', '800.webp'] as $name) {
+            self::assertTrue(MediaTypes::isInlineFile($name), $name);
+        }
+        foreach (['a.pdf', 'a.svg', 'a.mp4', 'a.txt', 'model.ifc', 'jpg'] as $name) {
+            self::assertFalse(MediaTypes::isInlineFile($name), $name);
+        }
+    }
 }

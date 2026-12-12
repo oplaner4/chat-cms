@@ -15,7 +15,7 @@ final class LocalStore implements MediaStore
     {
     }
 
-    public function put(string $id, MediaTier $tier, string $stagingDir): void
+    public function put(string $id, MediaTier $tier, string $stagingDir, ?\Closure $onProgress = null): void
     {
         if (!@rename($stagingDir, $this->root($tier) . "/$id")) {
             throw new \RuntimeException('Cannot move the staged media into place');
@@ -65,6 +65,11 @@ final class LocalStore implements MediaStore
             }
         }
         return $out;
+    }
+
+    public function sweepEvery(): int
+    {
+        return 0;
     }
 
     private function root(MediaTier $tier): string
