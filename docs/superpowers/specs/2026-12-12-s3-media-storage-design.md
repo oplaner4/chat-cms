@@ -13,7 +13,7 @@ That limits how far a site can grow: the host's disk holds every file, the host 
 large files (models, videos, big PDFs) cannot be uploaded at all. The 2026-12-11 design named S3 as the next step and
 built `/_files/<id>/<name>` as the seam for it.
 
-This design adds **optional S3-compatible storage** (AWS S3, Cloudflare R2, MinIO, Wasabi, …) for **all** media, in
+This design adds **optional S3-compatible storage** (AWS S3, Cloudflare R2, Wasabi, self-hosted servers such as RustFS, …) for **all** media, in
 one of two **access modes**, because a bucket may be reachable by visitors' browsers or only by the web server:
 
 - **`direct`**: browsers reach the bucket. Large files upload straight to S3 with a signed link, pages link media to a
@@ -131,7 +131,7 @@ The two access modes were the user's requirement: a bucket may be private or rea
         // optional:
         'public_url'     => 'https://media.example.com', // required for 'direct'; optional CDN for 'server'
         'prefix'         => 'site-a/',      // key prefix, to share a bucket between sites; default ''
-        'path_style'     => false,          // true for MinIO and some others; default false
+        'path_style'     => false,          // true for most self-hosted servers; default false
         'private_bucket' => 'example-files',// 'direct' only: listed downloads in a never-public bucket
     ],
     'max_bytes' => 2_000_000_000,           // existing key: now the one size limit for every file
@@ -141,7 +141,7 @@ The two access modes were the user's requirement: a bucket may be private or rea
 Validated when config loads (`SchemaError`, the site refuses to start, like other `media` keys):
 
 - `driver` is `local` (same as no `storage`) or `s3`; `access` is `server` or `direct`.
-- `endpoint` is `https://host[:port]` with no path; `http://` only for `localhost`/`127.0.0.1` (MinIO in tests).
+- `endpoint` is `https://host[:port]` with no path; `http://` only for `localhost`/`127.0.0.1` (a local S3 server in tests).
 - `bucket` and `private_bucket` follow S3 bucket naming (3–63 chars, `[a-z0-9.-]`).
 - `access_key` and `secret_key` are non-empty strings. Their values never appear in any message.
 - `public_url` is `https://host[/path]`, no trailing slash, no query. It is the address under which `media/` lives,
@@ -326,7 +326,7 @@ claimed. So in every mode:
 
 **Duplicates: one rule on every path.** Today duplicates are found by `sha256`. A direct upload never passes through
 PHP, so its SHA-256 is unknown without reading it back whole; what S3 gives for free is the ETag, which for a single
-`PUT` without SSE-KMS or SSE-C is the content's MD5 (AWS, R2, MinIO). So:
+`PUT` without SSE-KMS or SSE-C is the content's MD5 (AWS, R2, RustFS). So:
 
 - the media entry gains an optional `md5` property (of the uploaded original, like `sha256`); `sha256` becomes
   optional, and an entry must have at least one of the two (schema change in `SchemaRegistry`);
@@ -511,27 +511,38 @@ library directly (and tests can fake that class):
 - operations used: `putObject` (body as a stream resource, with `ContentType`, `CacheControl`,
   `ContentDisposition`), `headObject`, `getObject` (with `Range`, `IfNoneMatch`, `IfModifiedSince`; body read as a
   stream), `copyObject` (`MetadataDirective: REPLACE`), `deleteObject`, `listObjectsV2` (its own paging), and
-  `presign()` for the signed GET and PUT links;
+  `presign()` for the signed GET link (the signed PUT link is our own, see finding 5);
 - errors: the library's typed exceptions (`NoSuchKeyException`, `NoSuchBucketException`, …) and its HTTP exceptions are
   turned into our code-and-message form for uploads and `site_health`; never the keys;
 - timeouts: connect 10 s, request scaled to size (my call), set on the Symfony HTTP client it uses.
 
-**A spike is the first task of part 2**, against MinIO and Cloudflare R2, before anything is built on the library. It
-answers three things its documentation does not, and measures a fourth:
+**Spike findings** (run 2026-12-12 with `async-aws/s3` 3.5.0 against RustFS in a container; MinIO's free edition
+was archived in April 2026 and its images are gone, so RustFS, a single container with an Apache licence, takes its
+place as the local test server):
 
-1. **Region `auto`** with a custom endpoint signs correctly for R2.
-2. **R2 and MinIO in general**: put, head, ranged get, copy with replaced metadata, list, delete and a signed GET
-   work as on AWS.
-3. **A signed PUT link enforces the file size**: with `ContentLength` in the presigned request, a `PUT` of another
-   size is refused by the service. `direct` mode relies on this so a ticket holder cannot upload 5 GB against a 10 MB
-   limit.
-4. The size the new packages add to `app/vendor/`.
+1. **Packages.** 3.4 MB in `app/vendor/`. On the project's PHP 8.3 floor Composer picks `symfony/http-client` 7.4
+   (8.x needs PHP 8.4) and adds `symfony/polyfill-php83`.
+2. **Operations.** Put from a stream with content type, cache control and disposition; head; ranged get; get as a
+   stream; conditional get; copy with replaced metadata; paged listing; delete; signed GET: all work, with region
+   `us-east-1` and with `auto`, path-style, a key holding a space, `+` and a non-ASCII letter. The ETag is the MD5.
+3. **Errors as the library gives them.** A missing key: `NoSuchKeyException`. A missing bucket: `NoSuchBucketException`
+   on a listing, but `NoSuchKeyException` on a head (a head has no body to tell them apart). Wrong keys:
+   `ClientException` 403, with the code `SignatureDoesNotMatch` only when the answer has a body. A conditional get
+   that matches: `RedirectionException` 304, to be caught as "not modified", not as a failure.
+4. **No `headBucket`.** The library has `bucketExists()` and `listObjectsV2`; the `s3_bucket` health check lists with
+   `MaxKeys: 1`, which also proves the keys may list. It has `getBucketCors` (for `s3_cors`) and `deleteObjects`
+   (removing a media id's objects in one call). It has no call to set a bucket policy; tests that need a public
+   prefix (part 3) set it another way.
+5. **A signed PUT link from the library does not pin the size or the type.** Its signed links cover only the `host`
+   header: a body of another size or type is accepted. A link signed by a function of our own (about 20 lines,
+   Signature V4 over `content-length`, `content-type` and `host`, payload unsigned) is enforced: another size or type
+   gets 403. **Decision for part 3:** that one link is signed by our own function, tested with fixed-clock vectors and
+   against the local server; everything else stays with the library.
 
-If point 3 fails, the size check in `complete` still refuses the file afterwards; then either that is accepted (an
-oversized object can sit in `incoming/` until `complete` or the sweep removes it), or only that one link is signed by
-our own code. If point 1 or 2 fails for a service, the spike's result decides between a workaround, dropping that
-service from the supported list, or going back to a client of our own. The spike's findings are written into this
-section before part 2's plan is finished.
+**Not yet verified: Cloudflare R2** (it needs a bucket and keys). Region `auto` and the calls above are expected to
+work there as on RustFS; the script used for the spike takes an endpoint, region and keys, and is run against R2
+before the docs name R2 as supported. If it fails there, the result decides between a workaround and dropping R2 from
+the list.
 
 ### Docs
 
@@ -562,7 +573,7 @@ One design, three plans, each shippable and useful alone:
 1. **Streamed uploads and the storage seam, local only.** `MediaStore` with `LocalStore`; uploads streamed to disk;
    reader-based content checks; the Image memory rule; `md5` in entries; `processing` status and status polling;
    `curl -T` in the hint. No S3. A local site gains large files and nothing else changes.
-2. **S3 in `server` mode.** The AsyncAws spike, then the S3 client wrapper, `S3Store`, config, PHP serving of `/media/…` and `/_files/…` from the
+2. **S3 in `server` mode.** The S3 client wrapper (the AsyncAws spike is done, see S3 client), `S3Store`, config, PHP serving of `/media/…` and `/_files/…` from the
    bucket, optional CDN `public_url` with URL, CSP and rollback handling, `cms media push`, purge and sweep on S3,
    backups, health.
 3. **`direct` mode.** Signed uploads with `incoming/`, in-memory image processing, `adopt`, the upload page's and
@@ -579,7 +590,7 @@ One design, three plans, each shippable and useful alone:
 ## Testing
 
 - S3 client wrapper: config to client options (endpoint, region, path style); each library exception mapped to its
-  code and message with no key in it; signing itself is the library's and is exercised by the MinIO integration run.
+  code and message with no key in it; signing itself is the library's and is exercised by the integration run against a local S3 server.
 - Config: each invalid key refused with its own message; `public_url` on the site's host refused; `private_bucket` in
   `server` mode refused; `max_bytes` above 5 GB in `direct` refused; keys never in messages.
 - Reader-based checks: every catalogue type accepted and rejected as today through a local-file reader and the S3
@@ -615,5 +626,5 @@ One design, three plans, each shippable and useful alone:
   push and the switch is in the bucket after the second push; `media_leftover` warns until then.
 - Export and restore in S3 mode.
 - Health: each new check's ok, fail and warn cases.
-- Integration against MinIO (a container in `./t-http` or a separate script, builder's choice), both modes: upload
+- Integration against RustFS (a container next to `scripts/test-http`'s or a separate script, builder's choice), both modes: upload
   small and large files, render, fetch, download, purge.
