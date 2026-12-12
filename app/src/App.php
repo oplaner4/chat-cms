@@ -116,6 +116,7 @@ final class App
         $media = new MediaLibrary(
             $p, $store, $mediaUrls, new MediaProcessor($limits), $draft, $manifests, $entries,
             new MediaReferences($p, $entries, $manifests), $writeLock, $audit, $clock,
+            direct: $c->storage?->isDirect() === true ? $s3 : null,
         );
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,
             new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c), new UserStore($p, $writeLock), $s3);
