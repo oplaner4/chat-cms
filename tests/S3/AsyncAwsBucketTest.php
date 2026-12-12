@@ -42,7 +42,7 @@ final class AsyncAwsBucketTest extends TestCase
         $b->delete($keys);
     }
 
-    private static function config(): StorageConfig
+    public static function config(): StorageConfig
     {
         return new StorageConfig(
             's3',

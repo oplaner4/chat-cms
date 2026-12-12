@@ -209,10 +209,11 @@ final class MediaLifecycleTest extends TestCase
             public function __construct(private \ChatCms\Media\MediaStore $inner, public ?string &$stuck)
             {
             }
-            public function put(string $id, \ChatCms\Media\MediaTier $tier, string $stagingDir): void { $this->inner->put($id, $tier, $stagingDir); }
+            public function put(string $id, \ChatCms\Media\MediaTier $tier, string $stagingDir, ?\Closure $onProgress = null): void { $this->inner->put($id, $tier, $stagingDir, $onProgress); }
             public function exists(string $id): bool { return $this->inner->exists($id); }
             public function tierOf(string $id): ?\ChatCms\Media\MediaTier { return $this->inner->tierOf($id); }
             public function stored(): array { return $this->inner->stored(); }
+            public function sweepEvery(): int { return $this->inner->sweepEvery(); }
             public function remove(string $id): void
             {
                 if ($id === $this->stuck) {

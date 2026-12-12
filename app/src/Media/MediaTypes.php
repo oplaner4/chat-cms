@@ -66,6 +66,22 @@ final class MediaTypes
         return self::row($mime)[1] ?? null;
     }
 
+    /**
+     * The Content-Type a stored file is served with, by its file name extension, as public_html/media/.htaccess
+     * serves it: text types in UTF-8, anything outside the catalogue as application/octet-stream.
+     */
+    public static function contentTypeOfFile(string $name): string
+    {
+        $mime = self::rowOfFile($name)[0] ?? 'application/octet-stream';
+        return str_starts_with($mime, 'text/') ? "$mime; charset=utf-8" : $mime;
+    }
+
+    /** Whether a stored file is shown in pages (MediaKind::Inline) rather than downloaded. */
+    public static function isInlineFile(string $name): bool
+    {
+        return (self::rowOfFile($name)[1] ?? null) === MediaKind::Inline;
+    }
+
     /** @return list<string> the accepted types' config names, in catalogue order */
     public function names(): array
     {
@@ -143,6 +159,19 @@ final class MediaTypes
     {
         foreach (self::CATALOGUE as $t) {
             if ($t[0] === $mime) {
+                return $t;
+            }
+        }
+        return null;
+    }
+
+    /** @return array{string, MediaKind, string, list<string>, string}|null the catalogue row of the name's extension */
+    private static function rowOfFile(string $name): ?array
+    {
+        $dot = strrpos($name, '.');
+        $ext = $dot === false ? '' : strtolower(substr($name, $dot + 1));
+        foreach (self::CATALOGUE as $t) {
+            if ($ext === $t[2] || in_array($ext, $t[3], true)) {
                 return $t;
             }
         }
