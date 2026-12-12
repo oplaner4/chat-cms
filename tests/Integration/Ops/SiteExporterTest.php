@@ -7,8 +7,10 @@ namespace ChatCms\Tests\Integration\Ops;
 use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Config;
+use ChatCms\Media\S3\StorageConfig;
 use ChatCms\Ops\Export\SiteExporter;
 use ChatCms\Tests\Support\Actors;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\McpHarness;
 use PHPUnit\Framework\TestCase;
@@ -100,7 +102,7 @@ final class SiteExporterTest extends TestCase
         $z->open($zip, \ZipArchive::RDONLY);
         $manifest = json_decode((string) $z->getFromName('manifest.json'), true);
         $z->close();
-        self::assertSame(['created_at' => '2026-12-03T10:00:00Z', 'release' => 'r_0001', 'media_included' => true], $manifest);
+        self::assertSame(['created_at' => '2026-12-03T10:00:00Z', 'release' => 'r_0001', 'media_included' => true, 'media_store' => 'local'], $manifest);
 
         // Above the limit (1 byte): media left out entirely.
         $c = $this->h->app->config;
@@ -215,5 +217,60 @@ final class SiteExporterTest extends TestCase
         }
         $left = array_values(array_diff(scandir("$p->data/exports"), ['.', '..']));
         self::assertSame([...array_slice($files, 1), 'old.zip'], $left);
+    }
+
+    /** The harness's site booted with media.storage set to $driver (an in-memory bucket) and a media limit of $limit bytes. */
+    private function withStorage(string $driver, int $limit = 300_000_000): App
+    {
+        $c = $this->h->app->config;
+        $storage = new StorageConfig($driver, 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789');
+        return App::boot($this->h->app->paths, new Config($c->baseUrl, false, 20, $c->users, exportMaxMediaBytes: $limit, storage: $storage), new FixedClock('2026-12-03T10:00:00Z'), null, new FakeBucket());
+    }
+
+    /** @return array<string, mixed> */
+    private function manifest(string $zip): array
+    {
+        $z = new \ZipArchive();
+        self::assertTrue($z->open($zip, \ZipArchive::RDONLY));
+        $m = json_decode((string) $z->getFromName('manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+        $z->close();
+        return $m;
+    }
+
+    public function test_s3_backup_has_no_media(): void
+    {
+        $p = $this->h->app->paths;
+        self::put($p->media() . '/m_000000000001/original.png', str_repeat('p', 100));
+        self::put($p->files() . '/m_000000000002/model.ifc', str_repeat('i', 50));
+        // A 300 MB limit would take both; with the media in the bucket it is not consulted.
+        $built = $this->exporter($this->withStorage('s3'))->build();
+        $zip = "$p->data/exports/" . $built['file'];
+        $names = $this->entries($zip);
+        self::assertSame([], array_values(preg_grep('#^(media|files)/#', $names)));
+        self::assertSame([], array_values(preg_grep('#^(?!data/|manifest\.json$)#', $names)));
+        self::assertContains('data/installed', $names);
+        self::assertFalse($built['media_included']);
+        self::assertSame('s3', $built['media_store']);
+        $m = $this->manifest($zip);
+        self::assertFalse($m['media_included']);
+        self::assertSame('s3', $m['media_store']);
+    }
+
+    public function test_local_backup_says_local(): void
+    {
+        $p = $this->h->app->paths;
+        self::put($p->media() . '/m_000000000001/original.png', str_repeat('p', 100));
+        foreach ([$this->h->app, $this->withStorage('local')] as $app) {
+            $built = $this->exporter($app)->build();
+            $zip = "$p->data/exports/" . $built['file'];
+            self::assertTrue($built['media_included']);
+            self::assertSame('local', $built['media_store']);
+            self::assertContains('media/m_000000000001/original.png', $this->entries($zip));
+            self::assertSame(['created_at', 'release', 'media_included', 'media_store'], array_keys($this->manifest($zip)));
+            self::assertSame('local', $this->manifest($zip)['media_store']);
+            $this->h->app->clock->advance('+1 second');
+        }
+        // The size limit still applies with driver local.
+        self::assertFalse($this->exporter($this->withStorage('local', 10))->build()['media_included']);
     }
 }

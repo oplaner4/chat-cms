@@ -146,10 +146,10 @@ final class App
         return new MediaPush($this->paths, $this->s3, $this->entries, $this->manifests, $this->config->storage?->isS3() === true);
     }
 
-    /** cms restore. */
+    /** cms restore: with media.storage.driver 's3' the backup's media go to the bucket. */
     public function restorer(): SiteRestorer
     {
-        return new SiteRestorer($this->paths);
+        return new SiteRestorer($this->paths, null, $this->config->storage?->isS3() === true ? $this->s3 : null);
     }
 
     /** The local checks plus the HTTP self-probes (the site requests itself at base_url or CHATCMS_PROBE_BASE). */

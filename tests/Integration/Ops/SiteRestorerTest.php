@@ -8,9 +8,13 @@ use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Config;
 use ChatCms\Install\Installer;
+use ChatCms\Media\S3\StorageConfig;
+use ChatCms\Media\S3\StorageError;
 use ChatCms\Ops\Export\SiteExporter;
+use ChatCms\Ops\Export\RestoreResult;
 use ChatCms\Ops\Export\SiteRestorer;
 use ChatCms\Tests\Support\Actors;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\McpHarness;
 use ChatCms\Tests\Support\TempSite;
@@ -363,7 +367,7 @@ final class SiteRestorerTest extends TestCase
 
         $kept = (new SiteRestorer($h->app->paths))->restore($zip, true);
 
-        self::assertTrue($kept);
+        self::assertEquals(new RestoreResult(true, false), $kept);
         self::assertSame('{"users":[]}', file_get_contents($file));
         self::assertSame([], glob($h->app->paths->data . '/*.tmp.*') ?: []);
     }
@@ -376,7 +380,7 @@ final class SiteRestorerTest extends TestCase
 
         $kept = (new SiteRestorer($site->paths))->restore($zip);
 
-        self::assertFalse($kept);
+        self::assertEquals(new RestoreResult(false, false), $kept);
         self::assertSame('{"users":[]}', file_get_contents($site->paths->data . '/users.json'));
     }
 
@@ -409,5 +413,145 @@ final class SiteRestorerTest extends TestCase
         self::assertSame(1, preg_match('#data/(restore-old\.tmp\.[0-9a-f]+)/#', $e->getMessage(), $m), $e->getMessage());
         // The old entries are still there, nothing deleted.
         self::assertTrue(is_dir("$data/{$m[1]}/entries/page/later"));
+    }
+
+    private const string S3_MANIFEST = '{"created_at":"2026-12-03T10:00:00Z","release":"r_0001","media_included":false,"media_store":"s3"}';
+    private const string A = 'm_aaaaaaaaaaaa';
+    private const string D = 'm_dddddddddddd';
+
+    /** A demo site whose media are in $bucket (driver s3), and its restorer as App::restorer() builds it. */
+    private function s3Site(FakeBucket $bucket): array
+    {
+        $site = $this->demoSite();
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789', prefix: 'site/');
+        $app = $site->boot(new Config('https://example.com', false, 20, [], storage: $storage), $bucket);
+        return [$site, $app->restorer()];
+    }
+
+    /** A backup with one public media file and one listed download, made with the media on the disk. */
+    private function localBackup(): string
+    {
+        return $this->zip([
+            'data/installed' => "x\n",
+            'media/' . self::A . '/original.png' => 'png bytes',
+            'media/' . self::A . '/report.pdf' => 'pdf bytes',
+            'files/' . self::D . '/model.ifc' => 'ifc bytes',
+        ], '{"created_at":"2026-12-03T10:00:00Z","release":"r_0001","media_included":true,"media_store":"local"}');
+    }
+
+    /** No file left under data/files/ (its .staging/ may stay, empty) and no public_html/media/. */
+    private static function assertNothingLocal(TempSite $site): void
+    {
+        self::assertDirectoryDoesNotExist($site->paths->media());
+        $left = is_dir($site->paths->files()) ? self::listing($site->paths->files()) : [];
+        self::assertSame([], array_values(array_diff($left, ['/.staging'])), implode(', ', $left));
+    }
+
+    public function test_restore_into_s3_uploads_media_and_files(): void
+    {
+        $bucket = new FakeBucket();
+        [$site, $restorer] = $this->s3Site($bucket);
+
+        $result = $restorer->restore($this->localBackup());
+
+        self::assertEquals(new RestoreResult(false, false), $result);
+        self::assertSame(['site/files/' . self::D . '/model.ifc', 'site/media/' . self::A . '/original.png', 'site/media/' . self::A . '/report.pdf'], self::keys($bucket));
+        $png = $bucket->objects['site/media/' . self::A . '/original.png'];
+        self::assertSame(['png bytes', 'image/png', null], [$png['body'], $png['contentType'], $png['disposition']]);
+        $pdf = $bucket->objects['site/media/' . self::A . '/report.pdf'];
+        self::assertSame(['application/pdf', 'attachment'], [$pdf['contentType'], $pdf['disposition']]);
+        $ifc = $bucket->objects['site/files/' . self::D . '/model.ifc'];
+        self::assertSame(['ifc bytes', 'application/octet-stream', 'attachment; filename="model.ifc"'], [$ifc['body'], $ifc['contentType'], $ifc['disposition']]);
+        self::assertFileExists($site->paths->data . '/installed');
+        self::assertNothingLocal($site);
+    }
+
+    public function test_restore_into_s3_skips_objects_of_the_same_size(): void
+    {
+        $bucket = new FakeBucket();
+        [, $restorer] = $this->s3Site($bucket);
+        $bucket->put('site/media/' . self::A . '/original.png', 'PNG BYTES', 'image/png');   // same size, kept
+        $bucket->put('site/media/' . self::A . '/report.pdf', 'old', 'application/pdf');      // other size, replaced
+        $puts = 0;
+        $bucket->failOn = static function (string $method) use (&$puts): ?StorageError {
+            $puts += $method === 'put' ? 1 : 0;
+            return null;
+        };
+
+        $restorer->restore($this->localBackup());
+
+        self::assertSame(2, $puts);
+        self::assertSame('PNG BYTES', $bucket->objects['site/media/' . self::A . '/original.png']['body']);
+        self::assertSame('pdf bytes', $bucket->objects['site/media/' . self::A . '/report.pdf']['body']);
+        self::assertSame('ifc bytes', $bucket->objects['site/files/' . self::D . '/model.ifc']['body']);
+    }
+
+    public function test_restore_into_s3_stops_on_a_storage_error(): void
+    {
+        $bucket = new FakeBucket();
+        [$site, $restorer] = $this->s3Site($bucket);
+        $bucket->failOn = static fn (string $method, string $key): ?StorageError => $method === 'put' && str_ends_with($key, '/report.pdf') ? new StorageError('AccessDenied') : null;
+        $before = self::snapshot($site->paths->data);
+
+        try {
+            $restorer->restore($this->localBackup());
+            self::fail('restored');
+        } catch (StorageError $e) {
+            self::assertSame('AccessDenied', $e->s3Code);
+        }
+
+        self::assertNothingLocal($site);
+        // data/ is as it was: the media go to the bucket before the swap (data/files/.staging/ is left, empty).
+        self::assertSame($before, array_diff_key(self::snapshot($site->paths->data), ['/files' => 1, '/files/.staging' => 1]));
+        self::assertFileDoesNotExist($site->paths->data . '/installed');
+        self::assertSame([], glob($site->paths->data . '/*.tmp.*') ?: []);
+    }
+
+    public function test_restore_into_s3_refuses_a_media_path_before_anything_is_written(): void
+    {
+        $bucket = new FakeBucket();
+        [$site, $restorer] = $this->s3Site($bucket);
+        foreach (['not an id' => 'media/logo/original.png', 'too deep' => 'media/' . self::A . '/x/original.png', 'top level' => 'media/original.png'] as $label => $name) {
+            $zip = $this->zip(['data/installed' => "x\n", 'media/' . self::A . '/ok.png' => 'ok', $name => 'x']);
+            self::assertStringContainsString('never holds', self::refusal(static fn () => $restorer->restore($zip), $label)->getMessage(), $label);
+        }
+        self::assertSame([], $bucket->objects);
+        self::assertSame(0, $bucket->requests);
+        self::assertNothingLocal($site);
+        self::assertFileDoesNotExist($site->paths->data . '/installed');
+    }
+
+    public function test_restore_of_an_s3_backup_into_a_local_site(): void
+    {
+        $site = $this->demoSite();
+        $zip = $this->zip(['data/installed' => "x\n", 'data/users.json' => '{"users":[]}'], self::S3_MANIFEST);
+
+        $result = (new SiteRestorer($site->paths))->restore($zip);
+
+        self::assertEquals(new RestoreResult(false, true), $result);
+        self::assertFileExists($site->paths->data . '/installed');
+        self::assertSame('{"users":[]}', file_get_contents($site->paths->data . '/users.json'));
+        self::assertNothingLocal($site);
+    }
+
+    public function test_restore_result_keeps_the_users_flag(): void
+    {
+        $site = $this->demoSite();
+        file_put_contents($site->paths->data . '/users.json', '{"users":[{"now":1}]}');
+        $zip = $this->zip(['data/installed' => "x\n", 'data/users.json' => '{"users":[]}'], self::S3_MANIFEST);
+        self::assertEquals(new RestoreResult(true, true), (new SiteRestorer($site->paths))->restore($zip));
+        self::assertSame('{"users":[{"now":1}]}', file_get_contents($site->paths->data . '/users.json'));
+        // A manifest that is no JSON object reads as media on the disk.
+        foreach (['not json', '[]', '{"media_store":["s3"]}'] as $manifest) {
+            self::assertEquals(new RestoreResult(true, false), (new SiteRestorer($site->paths))->restore($this->zip(['data/installed' => "x\n"], $manifest), true), $manifest);
+        }
+    }
+
+    /** @return list<string> */
+    private static function keys(FakeBucket $bucket): array
+    {
+        $keys = array_keys($bucket->objects);
+        sort($keys);
+        return $keys;
     }
 }

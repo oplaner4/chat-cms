@@ -22,7 +22,10 @@ use ChatCms\Store\WriteLock;
  *   files/<id>/<name>  the listed downloads of data/files/ (private; dotfolders such as .staging are skipped, and
  *                  so is any name the restorer would refuse); with media/ they count toward export_max_media_bytes
  *                  and are left out together
- *   manifest.json  {created_at, release, media_included}
+ *   manifest.json  {created_at, release, media_included, media_store}
+ * With media.storage.driver 's3' the media and listed downloads are in the bucket: the zip holds data/ and the
+ * manifest only (media_included false, media_store 's3'; export_max_media_bytes is not consulted). Otherwise
+ * media_store is 'local' (driver local with media.storage set included).
  * Symlinks are never followed; under data/ only names the site writes are taken (see dataNameAllowed(): no
  * dotfiles such as data/.htaccess, no temp files of interrupted writes, nothing executable). The three newest
  * exports are kept; clean-up deletes any export after 24 hours.
@@ -83,7 +86,8 @@ final class SiteExporter
     /**
      * Builds a zip under the write lock, so no save lands half-way through (a consistent snapshot).
      *
-     * @return array{file:string, bytes:int, media_included:bool, media_bytes:int} file is the name only
+     * @return array{file:string, bytes:int, media_included:bool, media_bytes:int, media_store:'s3'|'local'} file is the name only;
+     *         media_bytes is 0 when media_store is 's3'
      */
     public function build(): array
     {
@@ -97,18 +101,20 @@ final class SiteExporter
                 throw new \RuntimeException('Cannot create the exports folder');
             }
             $data = self::files($p->data, self::EXCLUDED, true);
-            $media = is_dir($p->media()) ? self::files($p->media(), [], false) : [];
-            $private = is_dir($p->files()) ? self::privateFiles(self::files($p->files(), [], false)) : [];
+            $inBucket = $this->config->storage?->isS3() === true;
+            $media = !$inBucket && is_dir($p->media()) ? self::files($p->media(), [], false) : [];
+            $private = !$inBucket && is_dir($p->files()) ? self::privateFiles(self::files($p->files(), [], false)) : [];
             $mediaBytes = self::bytes($media) + self::bytes($private);
-            $withMedia = $mediaBytes <= $this->config->exportMaxMediaBytes;
+            $withMedia = !$inBucket && $mediaBytes <= $this->config->exportMaxMediaBytes;
+            $store = $inBucket ? 's3' : 'local';
 
             $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
             $name = 'export-' . $now->format('Ymd-His') . '-' . bin2hex(random_bytes(4)) . '.zip';
             $folders = ['data' => $data] + ($withMedia ? ['media' => $media, 'files' => $private] : []);
-            $manifest = ['created_at' => $now->format('Y-m-d\TH:i:s\Z'), 'release' => $this->manifests->currentId(), 'media_included' => $withMedia];
+            $manifest = ['created_at' => $now->format('Y-m-d\TH:i:s\Z'), 'release' => $this->manifests->currentId(), 'media_included' => $withMedia, 'media_store' => $store];
             self::writeZip("$dir/$name", $folders, $manifest);
             $this->pruneExports($name);
-            return ['file' => $name, 'bytes' => (int) filesize("$dir/$name"), 'media_included' => $withMedia, 'media_bytes' => $mediaBytes];
+            return ['file' => $name, 'bytes' => (int) filesize("$dir/$name"), 'media_included' => $withMedia, 'media_bytes' => $mediaBytes, 'media_store' => $store];
         });
     }
 

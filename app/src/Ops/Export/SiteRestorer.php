@@ -8,6 +8,9 @@ use ChatCms\Error\Busy;
 use ChatCms\Fs;
 use ChatCms\Ids;
 use ChatCms\Install\Installer;
+use ChatCms\Media\MediaTier;
+use ChatCms\Media\S3\S3Store;
+use ChatCms\Media\S3\StorageError;
 use ChatCms\Paths;
 use ChatCms\Store\PublishLock;
 use ChatCms\Store\WriteLock;
@@ -29,6 +32,12 @@ use ChatCms\Store\WriteLock;
  * place; when a move fails they are moved back (and if even that fails, they are kept there and the error says
  * so). Media files are written over the site's first. The rendered release folders belong to the replaced data,
  * so they are removed: run rerender next (the CLI does) to make the restored live release live again.
+ *
+ * With an S3Store (media.storage.driver 's3') the media go to the bucket instead, still before the swap: media/
+ * entries must then be media/<media id>/<name> (checked with the rest, before anything is written), and each
+ * media/ and files/ file is copied to a temporary file in data/files/.staging/, left alone when the bucket's object
+ * has its size, else put, and the temporary file removed. Nothing is written to public_html/media/ or data/files/.
+ * A StorageError stops the restore before the swap: data/ is as it was, the objects already put stay in the bucket.
  */
 final class SiteRestorer
 {
@@ -37,20 +46,25 @@ final class SiteRestorer
     private const int S_IFREG = 0100000;
     private const int S_IFDIR = 0040000;
 
+    /** cms restore, when the backup holds no media because they were in a bucket and this site keeps them on the disk. */
+    public const string MEDIA_IN_BUCKET = 'This backup was made with the media in an S3 bucket: copy them from the bucket into public_html/media/ and data/files/.';
+
     private readonly \Closure $rename;
 
-    /** @param ?\Closure(string, string): bool $rename the folder moves of the swap; tests make one fail */
-    public function __construct(private readonly Paths $p, ?\Closure $rename = null)
+    /**
+     * @param ?\Closure(string, string): bool $rename the folder moves of the swap; tests make one fail
+     * @param ?S3Store $s3 the site's media store when the driver is s3: the backup's media are put there
+     */
+    public function __construct(private readonly Paths $p, ?\Closure $rename = null, private readonly ?S3Store $s3 = null)
     {
         $this->rename = $rename ?? static fn (string $from, string $to): bool => @rename($from, $to);
     }
 
     /**
-     * @return bool whether the site's own data/users.json was kept (it always is when the site has one: a backup must not
-     *              let back in people removed since; on a fresh site the backup's copy is used)
+     * @throws StorageError when the bucket fails (S3 only): the restore stops before data/ is changed
      * @throws \RuntimeException with a person-readable reason; nothing is written when validation fails
      */
-    public function restore(string $zipPath, bool $replace = false): bool
+    public function restore(string $zipPath, bool $replace = false): RestoreResult
     {
         if (!class_exists(\ZipArchive::class)) {
             throw new \RuntimeException('The zip extension is not installed; upload data/ (with data/files/) and public_html/media/ by FTP instead.');
@@ -64,7 +78,8 @@ final class SiteRestorer
         }
         try {
             $files = $this->validate($zip);
-            return (new PublishLock($this->p))->run(fn (): bool => (new WriteLock($this->p))->run(fn (): bool => $this->extract($zip, $files)));
+            $kept = (new PublishLock($this->p))->run(fn (): bool => (new WriteLock($this->p))->run(fn (): bool => $this->extract($zip, $files)));
+            return new RestoreResult($kept, self::mediaInBucket($zip));
         } catch (Busy) {
             throw new \RuntimeException('A publish is running; try again in a moment.');
         } finally {
@@ -101,6 +116,10 @@ final class SiteRestorer
                 $folders[$folder] = $shown;
             }
             self::checkFileType($zip, $i, $isDir, $shown);
+            if ($this->s3 !== null && $segments[0] === 'media' && !self::mediaIdShape(array_slice($segments, 1), !$isDir)) {
+                // A bucket keeps only media/<id>/<name> objects.
+                throw new \RuntimeException("The backup has an entry a backup never holds: $shown");
+            }
             if (!$isDir && isset($segments[1])) {
                 $files[$path] = $i;
             }
@@ -216,17 +235,7 @@ final class SiteRestorer
                     $this->write($zip, $index, $stage, substr($name, 5));
                 }
             }
-            foreach ($files as $name => $index) {
-                if (str_starts_with($name, 'media/')) {
-                    $this->write($zip, $index, $this->p->media(), substr($name, 6));
-                }
-            }
-            // Private downloads are added to the site's own; data/files/ is not a staged item, so the swap leaves it alone.
-            foreach ($files as $name => $index) {
-                if (str_starts_with($name, 'files/')) {
-                    $this->write($zip, $index, $this->p->files(), substr($name, 6));
-                }
-            }
+            $this->placeMedia($zip, $files);
             $kept = $this->keepUsers($stage);
             $this->swap($stage, $old);
             $swapped = true;
@@ -243,6 +252,56 @@ final class SiteRestorer
             if ($swapped || !is_dir($old) || (scandir($old) ?: []) === ['.', '..']) {
                 Fs::removeTree($old);
             }
+        }
+    }
+
+    /**
+     * Media files are written over the site's, or put in the bucket. Private downloads are added to the site's own;
+     * data/files/ is not a staged item, so the swap leaves it alone.
+     *
+     * @param array<string, int> $files
+     */
+    private function placeMedia(\ZipArchive $zip, array $files): void
+    {
+        foreach (['media' => [MediaTier::Public, $this->p->media()], 'files' => [MediaTier::Private, $this->p->files()]] as $folder => [$tier, $root]) {
+            foreach ($files as $name => $index) {
+                if (!str_starts_with($name, "$folder/")) {
+                    continue;
+                }
+                if ($this->s3 === null) {
+                    $this->write($zip, $index, $root, substr($name, strlen($folder) + 1));
+                } else {
+                    [$id, $file] = explode('/', substr($name, strlen($folder) + 1), 2);   // checked in validate()
+                    $this->upload($zip, $index, $tier, $id, $file);
+                }
+            }
+        }
+    }
+
+    /** One media file of the backup into the bucket, through a temporary file in data/files/.staging/. */
+    private function upload(\ZipArchive $zip, int $index, MediaTier $tier, string $id, string $name): void
+    {
+        $s3 = $this->s3 ?? throw new \LogicException('No bucket');
+        $staging = $this->p->filesStaging();
+        self::mkdir($staging);
+        $tmp = "$staging/restore-" . bin2hex(random_bytes(8)) . '.tmp';
+        try {
+            $in = $zip->getStream((string) $zip->getNameIndex($index, \ZipArchive::FL_UNCHANGED));
+            $out = $in === false ? false : @fopen($tmp, 'x');
+            try {
+                if ($in === false || $out === false || stream_copy_to_stream($in, $out) === false) {
+                    throw new \RuntimeException('Cannot write a file of the backup.');
+                }
+            } finally {
+                is_resource($in) && fclose($in);
+                is_resource($out) && fclose($out);
+            }
+            clearstatcache(true, $tmp);
+            if ($s3->sizeOf($tier, $id, $name) !== filesize($tmp)) {
+                $s3->putFile($tier, $id, $name, $tmp);
+            }
+        } finally {
+            @unlink($tmp);
         }
     }
 
@@ -302,11 +361,30 @@ final class SiteRestorer
     /** @param list<string> $segments the path below files/: a folder files/<media id>, or a file in it */
     private static function privatePathAllowed(array $segments, bool $isFile): bool
     {
+        return self::mediaIdShape($segments, $isFile)
+            && (count($segments) === 1 || SiteExporter::privateFileAllowed($segments[0], $segments[1]));
+    }
+
+    /**
+     * The path below media/ or files/ is the folder itself, a folder <media id>, or a file in one.
+     *
+     * @param list<string> $segments
+     */
+    private static function mediaIdShape(array $segments, bool $isFile): bool
+    {
         return match (count($segments)) {
+            0 => !$isFile,
             1 => !$isFile && Ids::isMediaId($segments[0]),
-            2 => $isFile && SiteExporter::privateFileAllowed($segments[0], $segments[1]),
+            2 => $isFile && Ids::isMediaId($segments[0]),
             default => false,
         };
+    }
+
+    /** The manifest says media_store 's3'; one that is no JSON object reads as media on the disk. */
+    private static function mediaInBucket(\ZipArchive $zip): bool
+    {
+        $m = json_decode((string) $zip->getFromName('manifest.json'), true);
+        return is_array($m) && ($m['media_store'] ?? null) === 's3';
     }
 
     /** @param list<string> $segments the path below data/ */
