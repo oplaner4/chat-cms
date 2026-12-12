@@ -61,7 +61,7 @@ final class MediaTools
                 $schema(['alt' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_ALT], 'purpose' => ['type' => 'string', 'minLength' => 1, 'maxLength' => self::MAX_PURPOSE]], ['alt', 'purpose']),
                 [], fn (ToolArgs $a, Actor $u): array => $this->requestUpload($a, $u)),
             $def('check_upload', 'Check an upload',
-                'Check whether the user has uploaded the file for an upload link. status is waiting, done (with media_id and media), rejected (with reason; when can_retry is true the user can try again with the same link) or expired (request a new link).',
+                'Check whether the user has uploaded the file for an upload link. status is waiting, processing (the file has arrived and is being checked: call again shortly), done (with media_id and media), rejected (with reason; when can_retry is true the user can try again with the same link) or expired (request a new link).',
                 $schema(['upload_id' => ['type' => 'string']], ['upload_id']),
                 ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->checkUpload($a)),
             $def('import_media_from_url', 'Import a file from a URL',
@@ -139,6 +139,7 @@ final class MediaTools
             'done' => $this->uploadDone($s),
             'waiting' => $s + ['can_retry' => false, 'message' => 'The user has not uploaded a file yet.'],
             'rejected' => $this->uploadRejected($s),
+            'processing' => $s + ['can_retry' => false, 'message' => 'The file has arrived and is being checked. Call check_upload again shortly.'],
             default => $s + ['can_retry' => false, 'message' => 'The upload link has expired. Call request_upload for a new link.'],
         };
     }

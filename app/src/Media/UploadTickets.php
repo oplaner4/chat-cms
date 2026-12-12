@@ -9,18 +9,23 @@ use ChatCms\Clock;
 
 /**
  * One-time upload links. The ticket (url_token) is the secret in /upload?t=…; it lives in the AuthStore
- * kind `upload_tickets` for 15 minutes and is consumed by claim(). The upload_id is the non-secret handle the
+ * kind `upload_tickets` for 15 minutes and is claimed by claim(). The upload_id is the non-secret handle the
  * agent polls; its status record (kind `uploads`, one day) also keeps the requesting user's claims.
  *
  * A rejected upload gives the ticket back with one fewer attempt and the time it had left; three attempts
  * in total. status(): `waiting` until the first attempt; `rejected` (with the last reason and the attempts
  * left) after a rejection; `done` with the media id; `expired` once the link's time is up without success,
- * or when the record is unknown.
+ * or when the record is unknown. claim() does not consume the ticket: it marks it (and the upload) `processing`
+ * until complete(), giveBack() or refuse(); a second claim meanwhile is told so, and a claimed upload that shows no
+ * progress for PROCESSING_TIMEOUT counts as a failed attempt. Large files take minutes to check, and a dropped
+ * connection must not lose the outcome: status() answers for the ticket's upload (uploadIdOf).
  */
 final class UploadTickets
 {
     public const int TTL = 900;
     public const int ATTEMPTS = 3;
+    /** Seconds without a sign of life after which a claimed upload counts as a failed attempt. */
+    public const int PROCESSING_TIMEOUT = 900;
     private const int STATUS_TTL = 86400;
     private const string TICKETS = 'upload_tickets';
     private const string UPLOADS = 'uploads';
@@ -62,16 +67,115 @@ final class UploadTickets
      */
     public function peek(string $ticket): ?array
     {
-        return self::valid($this->s->get(self::TICKETS, $ticket));
+        $rec = $this->s->get(self::TICKETS, $ticket);
+        return $rec === null || isset($rec['processing_at']) ? null : self::valid($rec);
     }
 
     /**
-     * Takes the ticket atomically: of two concurrent claims only one gets the data.
-     * @return ?array{upload_id:string, claims:array{provider:string, uid:string, client:string}, alt:string, purpose:string, attempts_left:int, expires_at:string}
+     * Claims the ticket atomically: of two concurrent claims only one gets the data, the other is told `processing`
+     * (no attempt used). The ticket stays, marked, so a dropped connection loses nothing.
+     * @return array{upload_id:string, claims:array{provider:string, uid:string, client:string}, alt:string, purpose:string, attempts_left:int, expires_at:string}|'processing'|null
      */
-    public function claim(string $ticket): ?array
+    public function claim(string $ticket): array|string|null
     {
-        return self::valid($this->s->take(self::TICKETS, $ticket));
+        $rec = $this->s->get(self::TICKETS, $ticket);
+        if ($rec === null || (!isset($rec['processing_at']) && self::valid($rec) === null)) {
+            return null;
+        }
+        $result = null;
+        $failedLeft = null;
+        $saved = $this->s->updateExisting(self::TICKETS, $ticket, function (array $rec) use (&$result, &$failedLeft): array {
+            [$next, $result, $failedLeft] = $this->claimRecord($rec);
+            return $next;
+        }, $this->lifetime($rec));
+        if ($saved === null) {
+            return null;
+        }
+        $uploadId = (string) ($saved['upload_id'] ?? '');
+        if ($failedLeft !== null) {
+            $this->recordStaleFailure($uploadId, $failedLeft);
+        }
+        if (is_array($result)) {
+            $this->markUploadProcessing($uploadId);
+        }
+        return $result;
+    }
+
+    /**
+     * @param array<mixed> $rec
+     * @return array{array<mixed>, array<mixed>|string|null, ?int} the record to write, the claim's answer, the attempts left when a stale claim was failed
+     */
+    private function claimRecord(array $rec): array
+    {
+        $failedLeft = null;
+        $at = $rec['processing_at'] ?? null;
+        if (is_int($at)) {
+            if ($this->now() - $at < self::PROCESSING_TIMEOUT) {
+                return [$rec, 'processing', null];
+            }
+            unset($rec['processing_at']);
+            $failedLeft = max(0, (int) ($rec['attempts_left'] ?? 0) - 1);
+            $rec['attempts_left'] = $failedLeft;
+            if (self::unix((string) ($rec['expires_at'] ?? '')) <= $this->now()) {
+                return [$rec, null, $failedLeft];
+            }
+        }
+        $data = self::valid($rec);
+        if ($data === null) {
+            return [$rec, null, $failedLeft];
+        }
+        $rec['processing_at'] = $this->now();
+        return [$rec, $data, $failedLeft];
+    }
+
+    /** How long the ticket record lives: its link time, and while claimed at least PROCESSING_TIMEOUT. */
+    private function lifetime(array $rec): int
+    {
+        return max(1, self::unix((string) ($rec['expires_at'] ?? '')) - $this->now(), self::PROCESSING_TIMEOUT);
+    }
+
+    private function recordStaleFailure(string $uploadId, int $left): void
+    {
+        $this->s->updateExisting(self::UPLOADS, $uploadId, static function (array $rec) use ($left): array {
+            if (($rec['status'] ?? null) === 'done') {
+                return $rec;
+            }
+            unset($rec['processing_at']);
+            return ['status' => 'rejected', 'reason' => 'server_error', 'attempts_left' => $left] + $rec;
+        }, self::STATUS_TTL);
+    }
+
+    private function markUploadProcessing(string $uploadId): void
+    {
+        $now = $this->now();
+        $this->s->updateExisting(self::UPLOADS, $uploadId, static function (array $rec) use ($now): array {
+            unset($rec['reason']);
+            return ['status' => 'processing', 'processing_at' => $now] + $rec;
+        }, self::STATUS_TTL);
+    }
+
+    /** A sign of life from a claimed upload: keeps it from counting as stalled, and the ticket from expiring. */
+    public function progress(string $ticket): void
+    {
+        $rec = $this->s->get(self::TICKETS, $ticket);
+        if ($rec === null || !isset($rec['processing_at'])) {
+            return;
+        }
+        $now = $this->now();
+        $saved = $this->s->updateExisting(self::TICKETS, $ticket, static function (array $rec) use ($now): array {
+            return isset($rec['processing_at']) ? ['processing_at' => $now] + $rec : $rec;
+        }, $this->lifetime($rec));
+        $uploadId = (string) ($saved['upload_id'] ?? '');
+        $this->s->updateExisting(self::UPLOADS, $uploadId, static function (array $rec) use ($now): array {
+            return ($rec['status'] ?? null) === 'processing' ? ['processing_at' => $now] + $rec : $rec;
+        }, self::STATUS_TTL);
+    }
+
+    /** The upload behind a ticket, also when the ticket is used up; null when the ticket is unknown or gone. */
+    public function uploadIdOf(string $ticket): ?string
+    {
+        $id = $this->s->get(self::TICKETS, $ticket)['upload_id'] ?? null;
+        return is_string($id) ? $id : null;
     }
 
     /**
@@ -85,11 +189,14 @@ final class UploadTickets
         $remaining = self::unix((string) ($data['expires_at'] ?? '')) - $this->now();
         if ($left > 0 && $remaining > 0) {
             $this->s->put(self::TICKETS, $ticket, ['attempts_left' => $left] + $data, $remaining);
+        } else {
+            $this->s->delete(self::TICKETS, $ticket);
         }
         $this->s->updateExisting(self::UPLOADS, (string) ($data['upload_id'] ?? ''), static function (array $rec) use ($left, $reason): array {
             if (($rec['status'] ?? null) === 'done') {
                 return $rec;
             }
+            unset($rec['processing_at']);
             return ['status' => 'rejected', 'reason' => $reason, 'attempts_left' => $left] + $rec;
         }, self::STATUS_TTL);
     }
@@ -99,27 +206,39 @@ final class UploadTickets
      * with no attempts left.
      * @param array<mixed> $data what claim() returned
      */
-    public function refuse(array $data, string $reason): void
+    public function refuse(array $data, string $reason, ?string $ticket = null): void
     {
+        if ($ticket !== null) {
+            $this->s->delete(self::TICKETS, $ticket);
+        }
         $this->s->updateExisting(self::UPLOADS, (string) ($data['upload_id'] ?? ''), static function (array $rec) use ($reason): array {
             if (($rec['status'] ?? null) === 'done') {
                 return $rec;
             }
+            unset($rec['processing_at']);
             return ['status' => 'rejected', 'reason' => $reason, 'attempts_left' => 0] + $rec;
         }, self::STATUS_TTL);
     }
 
     /** @param list<string> $warnings */
-    public function complete(string $uploadId, string $mediaId, array $warnings): void
+    public function complete(string $ticket, string $uploadId, string $mediaId, array $warnings): void
     {
         $this->s->update(self::UPLOADS, $uploadId, static function (?array $rec) use ($mediaId, $warnings): array {
             $rec ??= [];
-            unset($rec['reason']);
+            unset($rec['reason'], $rec['processing_at']);
             return ['status' => 'done', 'media_id' => $mediaId, 'warnings' => array_values($warnings)] + $rec;
         }, self::STATUS_TTL);
+        // The ticket stays as a used-up one, so the status route can still find the upload behind it.
+        $rec = $this->s->get(self::TICKETS, $ticket);
+        if ($rec !== null) {
+            $this->s->updateExisting(self::TICKETS, $ticket, static function (array $rec): array {
+                unset($rec['processing_at']);
+                return ['attempts_left' => 0] + $rec;
+            }, $this->lifetime($rec));
+        }
     }
 
-    /** @return array{status:'waiting'|'done'|'rejected'|'expired', media_id?:string, reason?:string, attempts_left?:int, warnings?:list<string>} */
+    /** @return array{status:'waiting'|'processing'|'done'|'rejected'|'expired', media_id?:string, reason?:string, attempts_left?:int, warnings?:list<string>} */
     public function status(string $uploadId): array
     {
         $rec = $this->s->get(self::UPLOADS, $uploadId);
@@ -131,6 +250,12 @@ final class UploadTickets
             return ['status' => 'done', 'media_id' => (string) ($rec['media_id'] ?? ''), 'warnings' => array_values((array) ($rec['warnings'] ?? []))];
         }
         $left = (int) ($rec['attempts_left'] ?? 0);
+        if ($status === 'processing') {
+            if ($this->now() - (int) ($rec['processing_at'] ?? 0) < self::PROCESSING_TIMEOUT) {
+                return ['status' => 'processing', 'attempts_left' => $left];
+            }
+            [$status, $left, $rec['reason']] = ['rejected', max(0, $left - 1), 'server_error'];   // no sign of life: that attempt failed
+        }
         if ($status === 'rejected' && $left === 0) {
             return ['status' => 'rejected', 'reason' => (string) ($rec['reason'] ?? ''), 'attempts_left' => 0];
         }

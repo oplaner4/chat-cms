@@ -53,7 +53,7 @@ final class UploadTicketsTest extends TestCase
         // claim is single use
         $data = $this->t->claim($ticket);
         self::assertSame($peek, $data);
-        self::assertNull($this->t->claim($ticket));
+        self::assertSame('processing', $this->t->claim($ticket));
         self::assertNull($this->t->peek($ticket));
 
         // a rejection gives it back with one fewer attempt and the remaining TTL
@@ -99,7 +99,7 @@ final class UploadTicketsTest extends TestCase
     {
         $issued = $this->t->issue(self::CLAIMS, 'alt', 'purpose');
         $this->t->claim($issued['url_token']);
-        $this->t->complete($issued['upload_id'], 'm_0123456789ab', ['orientation_not_checked']);
+        $this->t->complete($issued['url_token'], $issued['upload_id'], 'm_0123456789ab', ['orientation_not_checked']);
         self::assertSame(['status' => 'done', 'media_id' => 'm_0123456789ab', 'warnings' => ['orientation_not_checked']], $this->t->status($issued['upload_id']));
         // done stays done after the ticket's time is up
         $this->clock->advance('+3600 seconds');
@@ -112,5 +112,114 @@ final class UploadTicketsTest extends TestCase
         self::assertSame(['status' => 'expired'], $this->t->status(str_repeat('a', 32)));
         self::assertNull($this->t->claims(str_repeat('a', 32)));
         self::assertNull($this->t->peek(str_repeat('b', 32)));
+    }
+
+    /** @return array{upload_id:string, url_token:string, expires_at:string} */
+    private function issued(): array
+    {
+        return $this->t->issue(self::CLAIMS, 'A red door', 'hero image');
+    }
+
+    public function test_claim_marks_processing(): void
+    {
+        $i = $this->issued();
+        $data = $this->t->claim($i['url_token']);
+        self::assertIsArray($data);
+        self::assertSame($i['upload_id'], $data['upload_id']);
+        self::assertSame(['status' => 'processing', 'attempts_left' => 3], $this->t->status($i['upload_id']));
+    }
+
+    public function test_second_claim_while_processing(): void
+    {
+        $i = $this->issued();
+        self::assertIsArray($this->t->claim($i['url_token']));
+        self::assertSame('processing', $this->t->claim($i['url_token']));
+        self::assertSame('processing', $this->t->claim($i['url_token']));
+        self::assertSame(['status' => 'processing', 'attempts_left' => 3], $this->t->status($i['upload_id']));
+    }
+
+    public function test_progress_keeps_a_slow_upload_alive(): void
+    {
+        $i = $this->issued();
+        $this->t->claim($i['url_token']);
+        $this->clock->advance('+800 seconds');
+        $this->t->progress($i['url_token']);
+        $this->clock->advance('+800 seconds');
+        self::assertSame('processing', $this->t->claim($i['url_token']));
+        self::assertSame('processing', $this->t->status($i['upload_id'])['status']);
+    }
+
+    /** A link with more time than PROCESSING_TIMEOUT left: the issued one lasts 900 s, so extend it in the stores. */
+    private function longLink(int $attemptsLeft = 3): array
+    {
+        $i = $this->issued();
+        $store = new AuthStore($this->site->paths, $this->clock);
+        $later = gmdate('Y-m-d\TH:i:s\Z', $this->clock->now()->getTimestamp() + 7200);
+        $store->update('upload_tickets', $i['url_token'], static fn (?array $r): array => ['expires_at' => $later, 'attempts_left' => $attemptsLeft] + (array) $r, 7200);
+        $store->update('uploads', $i['upload_id'], static fn (?array $r): array => ['expires_at' => $later, 'attempts_left' => $attemptsLeft] + (array) $r, 7200);
+        return $i;
+    }
+
+    public function test_stale_processing_is_a_failed_attempt(): void
+    {
+        $i = $this->longLink();
+        $this->t->claim($i['url_token']);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        self::assertSame(['status' => 'rejected', 'reason' => 'server_error', 'attempts_left' => 2], $this->t->status($i['upload_id']));
+        $data = $this->t->claim($i['url_token']);
+        self::assertIsArray($data);
+        self::assertSame(2, $data['attempts_left']);
+        self::assertSame(['status' => 'processing', 'attempts_left' => 2], $this->t->status($i['upload_id']));
+    }
+
+    public function test_stale_processing_on_the_last_attempt(): void
+    {
+        $i = $this->longLink(1);
+        self::assertIsArray($this->t->claim($i['url_token']));
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        self::assertSame(['status' => 'rejected', 'reason' => 'server_error', 'attempts_left' => 0], $this->t->status($i['upload_id']));
+        self::assertNull($this->t->claim($i['url_token']));
+        self::assertSame(['status' => 'rejected', 'reason' => 'server_error', 'attempts_left' => 0], $this->t->status($i['upload_id']));
+    }
+
+    public function test_stale_processing_after_the_link_time_is_expired(): void
+    {
+        $i = $this->issued();
+        $this->t->claim($i['url_token']);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        self::assertSame('expired', $this->t->status($i['upload_id'])['status']);
+        self::assertNull($this->t->claim($i['url_token']));
+    }
+
+    public function test_ticket_outlives_its_link_time_while_processing(): void
+    {
+        $i = $this->issued();
+        $this->clock->advance('+890 seconds');
+        self::assertIsArray($this->t->claim($i['url_token']));
+        $this->clock->advance('+600 seconds');
+        self::assertSame('processing', $this->t->claim($i['url_token']));
+        self::assertSame('processing', $this->t->status($i['upload_id'])['status']);
+        self::assertSame($i['upload_id'], $this->t->uploadIdOf($i['url_token']));
+    }
+
+    public function test_ticket_readable_after_done(): void
+    {
+        $i = $this->issued();
+        $this->t->claim($i['url_token']);
+        $this->t->complete($i['url_token'], $i['upload_id'], 'm_0123456789ab', []);
+        self::assertSame($i['upload_id'], $this->t->uploadIdOf($i['url_token']));
+        self::assertNull($this->t->claim($i['url_token']));
+        self::assertSame('done', $this->t->status($i['upload_id'])['status']);
+        self::assertNull($this->t->uploadIdOf(str_repeat('a', 32)));
+    }
+
+    public function test_give_back_ends_processing(): void
+    {
+        $i = $this->issued();
+        $data = $this->t->claim($i['url_token']);
+        self::assertIsArray($data);
+        $this->t->giveBack($i['url_token'], $data, 'corrupt');
+        self::assertSame(['status' => 'rejected', 'reason' => 'corrupt', 'attempts_left' => 2], $this->t->status($i['upload_id']));
+        self::assertIsArray($this->t->claim($i['url_token']));
     }
 }

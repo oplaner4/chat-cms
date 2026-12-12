@@ -450,4 +450,52 @@ final class UploadControllerTest extends TestCase
         self::assertStringNotContainsString('<script', (string) $r->getBody());
         self::assertStringNotContainsString('script-src', $r->getHeaderLine('Content-Security-Policy'));
     }
+
+    public function test_second_post_while_processing_is_409(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        self::assertIsArray($this->tickets->claim($issued['url_token']));
+        $r = $this->c->receive($this->raw($issued['url_token'], ImageFixtures::jpeg(40, 20)));
+        self::assertSame(409, $r->getStatusCode());
+        self::assertSame(['status' => 'processing', 'message' => 'This file is still being checked.'], self::json($r));
+        self::assertSame(0, $this->mediaCount());
+        self::assertSame(['status' => 'processing', 'attempts_left' => 3], $this->tickets->status($issued['upload_id']));
+
+        $html = $this->c->receive($this->multipart($issued['url_token'], new UploadedFile('x', 1, UPLOAD_ERR_OK, 'a.jpg', 'image/jpeg')));
+        self::assertSame(409, $html->getStatusCode());
+        self::assertStringContainsString('This file is still being checked.', (string) $html->getBody());
+        self::assertSame(0, $this->mediaCount());
+    }
+
+    private function statusRequest(string $ticket): ServerRequestInterface
+    {
+        return $this->f->createServerRequest('GET', 'https://cms.example.com/upload/status?t=' . $ticket)->withQueryParams(['t' => $ticket]);
+    }
+
+    public function test_status_route(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        $t = $issued['url_token'];
+        $r = $this->c->status($this->statusRequest($t));
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+        self::assertSame(['status' => 'waiting', 'attempts_left' => 3], self::json($r));
+
+        $this->c->receive($this->raw($t, 'not an image at all'));
+        self::assertSame(['status' => 'rejected', 'reason' => 'unsupported_type', 'attempts_left' => 2], self::json($this->c->status($this->statusRequest($t))));
+
+        self::assertSame(201, $this->c->receive($this->raw($t, ImageFixtures::jpeg(40, 20)))->getStatusCode());
+        $done = self::json($this->c->status($this->statusRequest($t)));
+        self::assertSame('done', $done['status']);
+        self::assertMatchesRegularExpression('/^m_/', $done['media_id']);
+    }
+
+    public function test_status_unknown_ticket_is_410(): void
+    {
+        $r = $this->c->status($this->statusRequest(str_repeat('b', 32)));
+        self::assertSame(410, $r->getStatusCode());
+        self::assertSame('expired', self::json($r)['status']);
+        self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+        self::assertSame(410, $this->c->status($this->statusRequest('nope'))->getStatusCode());
+    }
 }
