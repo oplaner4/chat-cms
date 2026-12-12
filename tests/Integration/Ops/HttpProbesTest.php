@@ -223,6 +223,8 @@ final class HttpProbesTest extends TestCase
         self::assertStringContainsString(self::CDN_FILE, $r['s3_public']['message']);
         self::assertStringContainsString('application/octet-stream', $r['s3_public']['message']);
         self::assertStringContainsString('image/jpeg', $r['s3_public']['message']);
+        self::assertStringContainsString('uses this site as its origin', $r['s3_public']['message']);
+        self::assertStringNotContainsString('public access', $r['s3_public']['message'], 'the bucket stays private');
 
         $denied = $this->probe($this->s3Site([$file => $this->r(403, ['Content-Type' => 'application/xml'])]), self::s3(true), publicMedia: self::newest());
         self::assertSame('fail', $denied['s3_public']['status']);
