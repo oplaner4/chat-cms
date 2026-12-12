@@ -96,13 +96,15 @@ fi
 
 . scripts/lib/dev-php.sh
 dev_php_select test-s3 "$force"
+# ServerModeTest uploads a 30 MB PDF through the upload link, which PHP's default 2 MB upload limit would refuse.
+limits=(-d upload_max_filesize=64M -d post_max_size=64M)
 status=0
 if [ -n "$dev_php_local" ]; then
-    "$php" app/vendor/bin/phpunit --testsuite S3 "$@" || status=$?
+    "$php" "${limits[@]}" app/vendor/bin/phpunit --testsuite S3 "$@" || status=$?
 else
     started=1
     dc build --quiet runner
-    dc run --rm --no-deps runner app/vendor/bin/phpunit --testsuite S3 "$@" || status=$?
+    dc run --rm --no-deps runner php "${limits[@]}" app/vendor/bin/phpunit --testsuite S3 "$@" || status=$?
 fi
 if [ "$status" -ne 0 ] && [ -n "$rustfs" ]; then
     rustfs_logs
