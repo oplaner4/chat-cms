@@ -218,6 +218,32 @@ final class S3UploadTest extends TestCase
         self::assertSame('A cat', $app->media->get($r->id)['alt']);
     }
 
+    public function test_a_lock_failure_after_the_put_removes_what_was_stored(): void
+    {
+        $app = $this->app();
+        $lockFile = $this->site->paths->locks() . '/write.lock';
+        $this->bucket->failOn = static function (string $method) use ($lockFile): ?StorageError {
+            if ($method === 'put' && !is_dir($lockFile)) {
+                // The lock cannot be taken again once the objects are stored: its file is now a folder.
+                @unlink($lockFile);
+                mkdir($lockFile);
+            }
+            return null;
+        };
+        try {
+            $app->media->add(Actors::editor(), ImageFixtures::jpeg(40, 20), 'A cat');
+            self::fail('expected the lock to fail');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Cannot open lock file', $e->getMessage());
+        } finally {
+            rmdir($lockFile);
+        }
+        self::assertSame([], $this->bucket->objects, 'the stored objects are removed');
+        self::assertSame([], $this->localFolders());
+        self::assertSame([], $this->staged());
+        self::assertSame([], $app->media->list());
+    }
+
     public function test_progress_reaches_the_ticket_during_the_put(): void
     {
         $app = $this->app();

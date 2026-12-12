@@ -115,7 +115,7 @@ final class MediaLibrary
                 return $reserved;
             }
             $this->store->put($reserved, $pm->private ? MediaTier::Private : MediaTier::Public, $staging, $tick);
-            return $this->lock->run(fn (): AddResult => $this->enter($a, $reserved, $pm, $alt, $caption, $details));
+            return $this->enterLocked($a, $reserved, $pm, $alt, $caption, $details);
         } finally {
             if (is_dir($staging)) {
                 Fs::removeTree($staging);
@@ -165,6 +165,26 @@ final class MediaLibrary
     }
 
     /**
+     * enter() under the write lock; when the lock itself fails (enter() never ran), removes what was stored too.
+     * @param array<string,mixed> $details
+     */
+    private function enterLocked(Actor $a, string $id, ProcessedMedia $pm, string $alt, ?string $caption, array $details): AddResult
+    {
+        $entered = false;
+        try {
+            return $this->lock->run(function () use ($a, $id, $pm, $alt, $caption, $details, &$entered): AddResult {
+                $entered = true;
+                return $this->enter($a, $id, $pm, $alt, $caption, $details);
+            });
+        } catch (\Throwable $t) {
+            if (!$entered) {
+                $this->unstore($id);
+            }
+            throw $t;
+        }
+    }
+
+    /**
      * Puts the entry of the stored media into the draft; when that fails, removes what was stored. Caller holds the
      * write lock.
      * @param array<string,mixed> $details
@@ -176,16 +196,22 @@ final class MediaLibrary
         } catch (\Throwable $t) {
             // A fresh id cannot be referenced yet, unless the draft was already saved before the failure.
             if (!$this->draft->mediaExists($id)) {
-                try {
-                    // Only the store that took the put: with driver local, no request to the bucket.
-                    $this->store instanceof BothStores ? $this->store->removeMain($id) : $this->store->remove($id);
-                } catch (\Throwable) {
-                    // the original failure is the one to report; the sweep finds what is left
-                }
+                $this->unstore($id);
             }
             throw $t;
         }
         return new AddResult($id, false, $pm->warnings);
+    }
+
+    /** Removes a fresh upload's stored files after a failure, swallowing an error of its own. */
+    private function unstore(string $id): void
+    {
+        try {
+            // Only the store that took the put: with driver local, no request to the bucket.
+            $this->store instanceof BothStores ? $this->store->removeMain($id) : $this->store->remove($id);
+        } catch (\Throwable) {
+            // the original failure is the one to report; the sweep finds what is left
+        }
     }
 
     /**
