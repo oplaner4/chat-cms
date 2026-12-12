@@ -460,11 +460,24 @@ final class HttpProbesTest extends TestCase
         self::assertSame('warn', $r['s3_private']['status']);
         self::assertSame('Not checked (AccessDenied)', $r['s3_private']['message']);
         self::assertSame([], $this->probeLog);
-        // A probe URL that does not answer is no public read: the probe is still deleted.
+        // A public address that does not answer proves nothing: not checked, and the probe is still deleted.
         $this->probeLog = [];
-        $down = $this->directProbe(['/site-a/' . self::PROBE => new \RuntimeException('dns')]);
-        self::assertSame('ok', $down['s3_private']['status']);
+        $down = $this->directProbe(['/site-a/' . self::PROBE => new \RuntimeException('dns')], download: self::DOWNLOAD);
+        self::assertSame('warn', $down['s3_private']['status']);
+        self::assertSame('Not checked (the public address did not answer)', $down['s3_private']['message']);
         self::assertSame(['put', 'delete'], $this->probeLog);
+    }
+
+    public function test_s3_private_trusts_a_private_bucket(): void
+    {
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret', 'https://cdn.example.net/site-a', 'site-a/', access: 'direct', privateBucket: 'media-private');
+        $r = $this->probe($this->directSite(), ['storage' => $storage], publicMedia: self::newest(), incomingProbe: $this->incomingProbe(), listedDownload: static fn (): ?string => self::DOWNLOAD);
+        self::assertSame('ok', $r['s3_private']['status']);
+        self::assertSame('Uploads not checked yet and listed downloads are kept in the private bucket, not at public_url.', $r['s3_private']['message']);
+        self::assertSame([], $this->probeLog, 'no probe object is written');
+        $urls = array_column($this->calls, 1);
+        self::assertNotContains('https://cdn.example.net/site-a/' . self::PROBE, $urls);
+        self::assertNotContains('https://cdn.example.net/site-a/' . self::DOWNLOAD, $urls);
     }
 
     public function test_s3_cors(): void
