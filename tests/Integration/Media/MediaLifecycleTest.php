@@ -326,4 +326,41 @@ final class MediaLifecycleTest extends TestCase
         self::assertTrue($this->s->draft->mediaExists($b));
         self::assertFalse($this->s->draft->mediaExists($a));
     }
+    public function test_sweep_lists_the_bucket_outside_the_write_lock_and_checks_again_under_it(): void
+    {
+        $bucket = new FakeBucket();
+        $lib = $this->s3Library($bucket);
+        $a = $lib->add(Actors::editor(), ImageFixtures::png(10, 10), 'a')->id;
+        foreach (['m_bbbbbbbbbbbb', 'm_cccccccccccc'] as $orphan) {
+            $bucket->put("media/$orphan/original.jpg", 'x', 'image/jpeg');
+            $bucket->objects["media/$orphan/original.jpg"]['modified'] = time() - 8 * 86400;
+        }
+        $this->s->clock->advance('+8 days');
+        $lockFile = $this->site->paths->locks() . '/write.lock';
+        $probes = [];
+        $bucket->failOn = function (string $method, string $prefix) use ($lockFile, &$probes, $a): ?\ChatCms\Media\S3\StorageError {
+            if ($method !== 'list' || !in_array($prefix, ['media/', 'files/'], true)) {
+                return null;   // the whole-tier listings only: a removal lists one id's folder, under the lock
+            }
+            // A separate open file description: flock conflicts with a lock this process holds through another.
+            $h = fopen($lockFile, 'c');
+            $probes[] = flock($h, LOCK_EX | LOCK_NB);
+            flock($h, LOCK_UN);
+            fclose($h);
+            if (count($probes) === 2) {
+                // Between the listing and the lock: a page starts using $a, and m_bbbbbbbbbbbb gets an entry.
+                $this->savePage($a);
+                $this->s->entries->append('media', 'm_bbbbbbbbbbbb', ['alt' => 'b'], new \ChatCms\Store\VersionMeta('u', 'U', $this->s->clock->now()->format(DATE_ATOM), 'test'));
+            }
+            return null;
+        };
+
+        self::assertSame(['m_cccccccccccc'], $lib->sweepAbandoned());
+        self::assertNotSame([], $probes);
+        self::assertNotContains(false, $probes, 'the write lock is not held while the bucket is listed');
+        self::assertArrayHasKey("media/$a/original.png", $bucket->objects);
+        self::assertArrayHasKey('media/m_bbbbbbbbbbbb/original.jpg', $bucket->objects);
+        self::assertArrayNotHasKey('media/m_cccccccccccc/original.jpg', $bucket->objects);
+        self::assertTrue($this->s->draft->mediaExists($a));
+    }
 }
