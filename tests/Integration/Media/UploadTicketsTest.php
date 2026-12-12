@@ -172,6 +172,30 @@ final class UploadTicketsTest extends TestCase
         self::assertSame(['status' => 'processing', 'attempts_left' => 2], $this->t->status($i['upload_id']));
     }
 
+    public function test_peek_after_a_crashed_run_offers_the_link_with_one_attempt_fewer(): void
+    {
+        $i = $this->longLink();
+        $this->t->claim($i['url_token']);
+        self::assertNull($this->t->peek($i['url_token']), 'fresh: being checked');
+        self::assertSame(3, $this->t->peekProcessing($i['url_token'])['attempts_left'] ?? null);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        self::assertSame(2, $this->t->peek($i['url_token'])['attempts_left'] ?? null);
+        self::assertNull($this->t->peekProcessing($i['url_token']));
+    }
+
+    public function test_peek_after_a_crashed_last_attempt_or_a_passed_link_is_null(): void
+    {
+        $i = $this->longLink(1);
+        $this->t->claim($i['url_token']);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        self::assertNull($this->t->peek($i['url_token']));
+
+        $j = $this->issued();
+        $this->t->claim($j['url_token']);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        self::assertNull($this->t->peek($j['url_token']), 'the link time has passed');
+    }
+
     public function test_stale_processing_on_the_last_attempt(): void
     {
         $i = $this->longLink(1);

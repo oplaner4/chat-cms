@@ -62,13 +62,30 @@ final class UploadTickets
     }
 
     /**
-     * Ticket data without consuming it, or null (missing/expired).
+     * Ticket data without consuming it, or null (missing, expired, or being processed right now). A claim that
+     * stalled for PROCESSING_TIMEOUT counts as a failed attempt, as claim() would count it: the link can be reopened.
      * @return ?array{upload_id:string, claims:array{provider:string, uid:string, client:string}, alt:string, purpose:string, attempts_left:int, expires_at:string}
      */
     public function peek(string $ticket): ?array
     {
         $rec = $this->s->get(self::TICKETS, $ticket);
-        return $rec === null || isset($rec['processing_at']) || $this->linkOver($rec) ? null : self::valid($rec);
+        if ($rec === null || $this->linkOver($rec) || $this->isFresh($rec)) {
+            return null;
+        }
+        if (isset($rec['processing_at'])) {
+            $rec['attempts_left'] = max(0, (int) ($rec['attempts_left'] ?? 0) - 1);
+        }
+        return self::valid($rec);
+    }
+
+    /**
+     * The ticket's data while its upload is being checked right now (a sign of life within PROCESSING_TIMEOUT), else null.
+     * @return ?array{upload_id:string, claims:array{provider:string, uid:string, client:string}, alt:string, purpose:string, attempts_left:int, expires_at:string}
+     */
+    public function peekProcessing(string $ticket): ?array
+    {
+        $rec = $this->s->get(self::TICKETS, $ticket);
+        return $rec !== null && $this->isFresh($rec) ? self::valid($rec) : null;
     }
 
     /**

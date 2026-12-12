@@ -372,6 +372,37 @@ final class UploadControllerTest extends TestCase
         self::assertSame(['status' => 'rejected', 'reason' => 'not_allowed', 'attempts_left' => 0], $this->tickets->status($issued['upload_id']));
     }
 
+    public function test_get_while_the_file_is_being_checked_shows_the_checking_page(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A door', 'hero');
+        $this->tickets->claim($issued['url_token']);
+        $r = $this->c->show($this->get($issued['url_token']));
+        self::assertSame(200, $r->getStatusCode());
+        self::assertStringContainsString('data-processing="1"', (string) $r->getBody());
+        self::assertStringContainsString('still being checked', (string) $r->getBody());
+    }
+
+    public function test_get_after_a_crashed_run_shows_the_form_again(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A door', 'hero');
+        $this->tickets->claim($issued['url_token']);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        // the link time (15 minutes) has passed too: refused
+        self::assertSame(410, $this->c->show($this->get($issued['url_token']))->getStatusCode());
+
+        $long = $this->tickets->issue(self::ALICE, 'A door', 'hero');
+        $store = new AuthStore($this->site->paths, $this->clock);
+        $later = gmdate('Y-m-d\TH:i:s\Z', $this->clock->now()->getTimestamp() + 7200);
+        $store->update('upload_tickets', $long['url_token'], static fn (?array $r): array => ['expires_at' => $later] + (array) $r, 7200);
+        $this->tickets->claim($long['url_token']);
+        $this->clock->advance('+' . (UploadTickets::PROCESSING_TIMEOUT + 1) . ' seconds');
+        $r = $this->c->show($this->get($long['url_token']));
+        self::assertSame(200, $r->getStatusCode());
+        self::assertStringNotContainsString('data-processing', (string) $r->getBody());
+        self::assertStringContainsString('name="file"', (string) $r->getBody());
+        self::assertStringContainsString('<span id="attempts">2</span>', (string) $r->getBody());
+    }
+
     public function test_get_page_and_expired_page(): void
     {
         $issued = $this->tickets->issue(self::ALICE, 'A "red" door', '<b>x</b>');

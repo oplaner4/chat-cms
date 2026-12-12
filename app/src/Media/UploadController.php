@@ -41,6 +41,11 @@ final class UploadController
     {
         $ticket = self::ticket($r);
         $data = $ticket === null ? null : $this->t->peek($ticket);
+        $processing = false;
+        if ($ticket !== null && $data === null) {
+            $data = $this->t->peekProcessing($ticket);
+            $processing = $data !== null;
+        }
         if ($ticket === null || $data === null) {
             return $this->gone(true);
         }
@@ -56,6 +61,7 @@ final class UploadController
             'max_size' => MediaProcessor::humanBytes($this->limits->maxBytes()),
             'max_bytes' => $this->limits->maxBytes(),
             'attempts_left' => $data['attempts_left'],
+            'processing' => $processing,
         ], 200, null, ['upload.js']);
     }
 
@@ -73,6 +79,7 @@ final class UploadController
         }
         // The check may take minutes: it runs on and records its outcome even when the browser gives up waiting.
         ignore_user_abort(true);
+        set_time_limit(0);
         try {
             $actor = $this->actors->resolve($data['claims']);
         } catch (NotAllowed) {
