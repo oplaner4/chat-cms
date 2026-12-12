@@ -56,6 +56,14 @@ final class TypeSnifferTest extends TestCase
         }
     }
 
+    public function test_csv_with_long_rows_is_still_csv(): void
+    {
+        $field = str_repeat('x', 33_000);
+        $bytes = str_repeat("$field,$field,$field\n", 15);
+        self::assertGreaterThan(1_048_576, strlen($bytes));
+        self::assertSame('text/csv', $this->detect($bytes, null), 'the row cut at the sample is not counted');
+    }
+
     public function test_same_as_finfo_on_the_whole_file(): void
     {
         foreach ([2 * 1_048_576, 7_864_320] as $nulAt) {
@@ -63,7 +71,8 @@ final class TypeSnifferTest extends TestCase
             $bytes = substr($bytes, 0, 8 * 1_048_576);
             $bytes[$nulAt] = "\0";
             $whole = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-            self::assertSame($whole, TypeSniffer::finfo(new FileSource($this->tmpFile($bytes))), "NUL at $nulAt");
+            $head = TypeSniffer::finfo(new FileSource($this->tmpFile($bytes)));
+            self::assertSame($whole, $head, "NUL at $nulAt: whole file '$whole', head '$head'");
         }
     }
 

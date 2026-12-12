@@ -69,7 +69,19 @@ final class TypeSniffer
         if (preg_match('/\.csv$/iD', $base) === 1) {
             return 'text/csv';
         }
-        return !str_contains($base, '.') && self::looksLikeCsv($s->read(0, self::CSV_SAMPLE_BYTES)) ? 'text/csv' : 'text/plain';
+        return !str_contains($base, '.') && self::looksLikeCsv(self::csvSample($s)) ? 'text/csv' : 'text/plain';
+    }
+
+    /** The first CSV_SAMPLE_BYTES of the file, without a trailing line cut by that limit. */
+    private static function csvSample(ByteSource $s): string
+    {
+        $sample = $s->read(0, self::CSV_SAMPLE_BYTES);
+        if (strlen($sample) === self::CSV_SAMPLE_BYTES && $s->size() > self::CSV_SAMPLE_BYTES) {
+            $cut = strrpos($sample, "\n");
+            $cut = $cut === false ? strrpos($sample, "\r") : $cut;
+            $sample = $cut === false ? '' : substr($sample, 0, $cut + 1);
+        }
+        return $sample;
     }
 
     /**
