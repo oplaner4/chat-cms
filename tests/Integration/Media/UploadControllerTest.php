@@ -284,11 +284,13 @@ final class UploadControllerTest extends TestCase
         $broken = $this->createMock(\Psr\Http\Message\StreamInterface::class);
         $broken->method('eof')->willReturn(false);
         $broken->method('read')->willThrowException(new \RuntimeException('disk'));
+        $thrown = null;
         try {
             $this->c->receive($this->raw($issued['url_token'], '')->withBody($broken));
-            self::fail('expected the error to propagate');
-        } catch (\RuntimeException) {
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
         }
+        self::assertNotNull($thrown, 'expected the error to propagate');
         self::assertSame('server_error', $this->tickets->status($issued['upload_id'])['reason'] ?? null);
     }
 

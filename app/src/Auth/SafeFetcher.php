@@ -68,6 +68,7 @@ final class SafeFetcher
             if ($remainingMs <= 0) {
                 throw new FetchRefused('timed out');
             }
+            $start = $sink !== null ? (int) ftell($sink) : 0;
             $result = ($this->transport)($target['url'], $target['ip'], $target['port'], [
                 'host' => $target['host'],
                 'max_bytes' => $maxBytes,
@@ -75,7 +76,7 @@ final class SafeFetcher
                 'allow_http' => $allowHttp,
                 'sink' => $sink,
             ]);
-            if (strlen($result->body) > $maxBytes) {
+            if (strlen($result->body) > $maxBytes || ($sink !== null && (int) ftell($sink) - $start > $maxBytes)) {
                 throw new FetchRefused(FetchRefused::TOO_LARGE);
             }
             $location = trim($result->headers['location'] ?? '');
@@ -96,7 +97,7 @@ final class SafeFetcher
 
     /**
      * @param resource $sink
-     * @throws FetchRefused
+     * @throws \RuntimeException when the sink cannot be written
      */
     private static function toSink(FetchResult $r, $sink): FetchResult
     {
@@ -372,6 +373,7 @@ final class SafeFetcher
         $body = '';
         $received = 0;
         $tooLarge = false;
+        $sinkFailed = false;
         $sink = $o['sink'];
         $max = $o['max_bytes'];
         $protocols = CURLPROTO_HTTPS | ($o['allow_http'] ? CURLPROTO_HTTP : 0);
@@ -401,7 +403,7 @@ final class SafeFetcher
                 }
                 return strlen($line);
             },
-            CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$body, &$received, &$tooLarge, &$headers, $sink, $max): int {
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$body, &$received, &$tooLarge, &$sinkFailed, &$headers, $sink, $max): int {
                 if ($received + strlen($chunk) > $max) {
                     $tooLarge = true;
                     return 0; // aborts the transfer
@@ -413,7 +415,11 @@ final class SafeFetcher
                 }
                 // A redirect's body is dropped; only the final response reaches the sink.
                 $redirect = self::isRedirect((int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), trim($headers['location'] ?? ''));
-                return $redirect || @fwrite($sink, $chunk) === strlen($chunk) ? strlen($chunk) : 0;
+                if ($redirect || @fwrite($sink, $chunk) === strlen($chunk)) {
+                    return strlen($chunk);
+                }
+                $sinkFailed = true;
+                return 0;
             },
         ];
         $hostIsLiteral = filter_var(trim($o['host'], '[]'), FILTER_VALIDATE_IP) !== false;
@@ -426,6 +432,9 @@ final class SafeFetcher
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $connectedTo = (string) curl_getinfo($ch, CURLINFO_PRIMARY_IP);
 
+        if ($sinkFailed) {
+            throw new \RuntimeException('Could not write the download to disk');
+        }
         if ($tooLarge || $errno === CURLE_FILESIZE_EXCEEDED) {
             throw new FetchRefused(FetchRefused::TOO_LARGE);
         }
