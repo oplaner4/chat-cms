@@ -19,6 +19,7 @@ use ChatCms\Media\MediaUrl;
 use ChatCms\Media\S3\AsyncAwsBucket;
 use ChatCms\Media\S3\Bucket;
 use ChatCms\Media\S3\S3Store;
+use ChatCms\Media\S3\StorageError;
 use ChatCms\Auth\AuthApp;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Auth\Http\Cookies;
@@ -167,7 +168,11 @@ final class App
     /** The local checks, the storage checks and the HTTP self-probes (the site requests itself at base_url or CHATCMS_PROBE_BASE). */
     public function healthCheck(): HealthCheck
     {
-        $http = new HttpProbes($this->config, null, null, fn (): ?string => $this->live->liveId(), $this->privateFileProbe(), $this->publicMediaProbe());
+        $direct = $this->config->storage?->isDirect() === true;
+        $http = new HttpProbes(
+            $this->config, null, null, fn (): ?string => $this->live->liveId(), $this->privateFileProbe(), $this->publicMediaProbe(),
+            $direct ? $this->incomingProbe() : null, $direct ? $this->listedDownloadProbe() : null,
+        );
         return new HealthCheck($this->localChecks(), $http, $this->storageChecks());
     }
 
@@ -184,16 +189,58 @@ final class App
      */
     public function publicMediaProbe(): \Closure
     {
-        return function (): ?array {
-            for ($offset = 0; ($page = $this->media->list(100, $offset)) !== []; $offset += 100) {
-                foreach ($page as $m) {
-                    if (!str_starts_with($m['url'], '/_files/')) {
-                        return ['url' => $m['url'], 'mime' => $m['mime']];
-                    }
+        return fn (): ?array => $this->newestMedia(static fn (array $m): ?array => str_starts_with($m['url'], '/_files/') ? null : ['url' => $m['url'], 'mime' => $m['mime']]);
+    }
+
+    /**
+     * Where the newest listed download would be under media.storage.public_url (`files/<id>/<name>`), null when none.
+     *
+     * @return \Closure(): ?string
+     */
+    public function listedDownloadProbe(): \Closure
+    {
+        return fn (): ?string => $this->newestMedia(static fn (array $m): ?string => str_starts_with($m['url'], '/_files/') ? 'files/' . substr($m['url'], 8) : null);
+    }
+
+    /**
+     * Writes a probe object under `incoming/` of the incoming bucket, calls the check with its path below the prefix
+     * (`incoming/.probe-<16 hex>`) and returns what the check returns; the probe is deleted in every case. When the
+     * probe cannot be written: the S3 error code instead. Only with media.storage set.
+     *
+     * @return \Closure(\Closure(string): mixed): mixed
+     */
+    public function incomingProbe(): \Closure
+    {
+        return function (\Closure $check): mixed {
+            if ($this->s3 === null) {
+                throw new \LogicException('No media storage');
+            }
+            try {
+                return $this->s3->withIncomingProbe($check);
+            } catch (StorageError $e) {
+                return $e->s3Code;
+            }
+        };
+    }
+
+    /**
+     * The first non-null answer of `$pick` for the media entries, newest first.
+     *
+     * @template T
+     * @param \Closure(array<string, mixed>): ?T $pick
+     * @return ?T
+     */
+    private function newestMedia(\Closure $pick): mixed
+    {
+        for ($offset = 0; ($page = $this->media->list(100, $offset)) !== []; $offset += 100) {
+            foreach ($page as $m) {
+                $found = $pick($m);
+                if ($found !== null) {
+                    return $found;
                 }
             }
-            return null;
-        };
+        }
+        return null;
     }
 
     /**

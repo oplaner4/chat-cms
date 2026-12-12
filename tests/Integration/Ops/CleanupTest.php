@@ -325,4 +325,64 @@ final class CleanupTest extends TestCase
         self::assertSame(1, $c->run()['abandoned_media'], 'swept on the next hourly run');
         self::assertDirectoryDoesNotExist($orphan);
     }
+    public function test_the_daily_sweep_removes_old_incoming_objects(): void
+    {
+        $bucket = new FakeBucket();
+        $lists = 0;
+        $bucket->failOn = static function (string $method, string $key) use (&$lists): ?StorageError {
+            if ($method === 'list' && $key === 'site-a/incoming/') {
+                $lists++;
+            }
+            return null;
+        };
+        $old = 'site-a/incoming/u_old/' . str_repeat('a', 32);
+        $new = 'site-a/incoming/u_new/' . str_repeat('b', 32);
+        $bucket->put($old, 'old', 'application/octet-stream');
+        $bucket->put($new, 'new', 'application/octet-stream');
+        $bucket->objects[$old]['modified'] = time() - 2 * 86400;
+        $bucket->objects[$new]['modified'] = time() - 3600;
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret', prefix: 'site-a/');
+        $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS, storage: $storage), $this->clock, null, $bucket);
+        $c = new Cleanup($app, $this->clock);
+
+        $result = $c->run();
+        self::assertSame(1, $result['incoming']);
+        self::assertArrayNotHasKey($old, $bucket->objects, 'two days old: swept');
+        self::assertArrayHasKey($new, $bucket->objects, 'an hour old: kept');
+        self::assertSame(1, $lists);
+
+        $bucket->objects[$new]['modified'] = time() - 2 * 86400;
+        $this->clock->advance('+1 hour');
+        self::assertSame(0, $c->run()['incoming'], 'not run again within a day');
+        self::assertSame(1, $lists);
+        self::assertArrayHasKey($new, $bucket->objects);
+
+        $this->clock->advance('+25 hours');
+        self::assertSame(1, $c->run()['incoming']);
+        self::assertSame(2, $lists);
+        self::assertSame([], $bucket->objects);
+    }
+
+    public function test_a_failed_incoming_sweep_restores_the_stamp(): void
+    {
+        $bucket = new FakeBucket();
+        $bucket->failOn = static fn (string $method, string $key): ?StorageError => $method === 'list' && $key === 'incoming/' ? new StorageError('ServiceUnavailable') : null;
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret');
+        $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS, storage: $storage), $this->clock, null, $bucket);
+        $result = (new Cleanup($app, $this->clock))->run();
+        self::assertSame(0, $result['abandoned_media']);
+        self::assertSame(-1, $result['incoming']);
+        self::assertFileDoesNotExist($this->site->paths->data . '/media-sweep-last', 'the next hourly run tries again');
+        self::assertStringContainsString('"step":"incoming"', (string) file_get_contents($this->site->paths->data . '/logs/cleanup.log'));
+    }
+
+    public function test_no_incoming_sweep_without_the_s3_driver(): void
+    {
+        self::assertArrayNotHasKey('incoming', $this->cleanup()->run());
+        $bucket = new FakeBucket();
+        $storage = new StorageConfig('local', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret');
+        $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS, storage: $storage), $this->clock, null, $bucket);
+        self::assertArrayNotHasKey('incoming', (new Cleanup($app, $this->clock))->run());
+        self::assertSame(0, $bucket->requests, 'nothing listed');
+    }
 }

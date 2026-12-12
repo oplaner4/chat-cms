@@ -18,13 +18,15 @@ use ChatCms\Store\PublishLock;
  * The hourly housekeeping that runs at the end of a normal request (shared hosting has no cron):
  * expired auth records, releases stuck in rendering, old release folders, abandoned media, old exports.
  * The media sweep lists every stored id, which costs requests on a bucket: it runs only every sweepEvery() seconds
- * (data/media-sweep-last), and stale staging folders are cleared on every run either way.
+ * (data/media-sweep-last), and stale staging folders are cleared on every run either way. With driver 's3' the same
+ * daily sweep also deletes `incoming/` objects (direct uploads never completed) older than a day.
  */
 final class Cleanup
 {
     public const int INTERVAL = 3600;
     private const int EXPORT_MAX_AGE = 86400;
     private const int STAGING_MAX_AGE = 3600;
+    private const int INCOMING_MAX_AGE = 86400;
 
     public function __construct(private App $app, private Clock $clock)
     {
@@ -72,6 +74,8 @@ final class Cleanup
     {
         $app = $this->app;
         $stagingStale = 0;
+        $due = false;
+        $previous = null;
         $result = [];
         $result['auth_records'] = $this->step('auth_records', fn (): int => (new AuthStore($app->paths, $this->clock))->purgeExpired());
         // Both touch release folders, so they never run while a publish, rollback or re-render holds the publish lock.
@@ -79,10 +83,10 @@ final class Cleanup
         $result['retention'] = $this->step('retention', fn (): int => $this->unlessPublishing(fn (): int => count(
             (new Retention($app->paths, $app->manifests, $app->live))->prune($app->config->retention),
         )));
-        $result['abandoned_media'] = $this->step('abandoned_media', function () use ($app, &$stagingStale): int {
+        $result['abandoned_media'] = $this->step('abandoned_media', function () use ($app, &$stagingStale, &$due, &$previous): int {
             $stagingStale = $this->countStaleStaging();   // cleared right after, by either branch
-            $previous = null;
-            if (!$this->sweepDue($previous)) {
+            $due = $this->sweepDue($previous);
+            if (!$due) {
                 $app->media->clearStaleStaging();
                 return 0;
             }
@@ -97,6 +101,9 @@ final class Cleanup
             }
         });
         $result['staging'] = $result['abandoned_media'] < 0 ? -1 : max(0, $stagingStale - $this->countStaleStaging());
+        if ($app->config->storage?->isS3() === true) {
+            $result['incoming'] = $this->step('incoming', fn (): int => $due ? $this->sweepIncoming($previous) : 0);
+        }
         $result['exports'] = $this->step('exports', fn (): int => $this->removeOldExports());
         return $result;
     }
@@ -121,6 +128,20 @@ final class Cleanup
         }
         $previous = $raw === false ? null : $raw;
         return @file_put_contents($file, (string) $now, LOCK_EX) !== false;   // cannot record it: skip rather than list every hour
+    }
+
+    /**
+     * Deletes the `incoming/` objects older than INCOMING_MAX_AGE (real time, like the bucket's); when the bucket
+     * cannot be listed, the sweep stamp goes back as for the media sweep, so the next hourly run tries again.
+     */
+    private function sweepIncoming(?string $previous): int
+    {
+        try {
+            return $this->app->s3?->sweepIncoming(time() - self::INCOMING_MAX_AGE) ?? 0;
+        } catch (StorageError $e) {
+            $this->restoreSweepStamp($previous);
+            throw $e;
+        }
     }
 
     private function restoreSweepStamp(?string $previous): void

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Ops\Health;
 
 use ChatCms\Config;
+use ChatCms\Media\MediaTier;
 use ChatCms\Media\S3\S3Store;
 use ChatCms\Media\S3\StorageError;
 use ChatCms\Ops\MediaPush;
@@ -12,9 +13,9 @@ use ChatCms\Paths;
 use ChatCms\Store\ManifestStore;
 
 /**
- * The checks of media.storage (only built when it is set): the bucket can be used, the media left on local disk
- * after a move to the bucket (driver 's3' only), and the media address the live pages were rendered with. Messages
- * name S3 error codes and counts, never a key, a secret or a filesystem path.
+ * The checks of media.storage (only built when it is set): the bucket (and the private bucket) can be used, the
+ * media left on local disk after a move to the bucket (driver 's3' only), and the media address the live pages were
+ * rendered with. Messages name S3 error codes and counts, never a key, a secret or a filesystem path.
  */
 final class StorageChecks
 {
@@ -40,16 +41,22 @@ final class StorageChecks
         ];
     }
 
+    /** The bucket, then the private bucket when there is one; a failure says which. */
     private function bucket(): CheckResult
     {
-        try {
-            $this->s3->probe();
-        } catch (\Throwable $e) {
-            $code = self::code($e);
-            $reason = isset(self::REASONS[$code]) ? ': ' . self::REASONS[$code] : '';
-            return new CheckResult('s3_bucket', 'fail', "The bucket cannot be used ($code)$reason");
+        $buckets = ['The bucket' => MediaTier::Public] + ($this->c->storage?->privateBucket !== null ? ['The private bucket' => MediaTier::Private] : []);
+        foreach ($buckets as $which => $tier) {
+            try {
+                $this->s3->probe($tier);
+            } catch (\Throwable $e) {
+                $code = self::code($e);
+                $reason = isset(self::REASONS[$code]) ? ': ' . self::REASONS[$code] : '';
+                return new CheckResult('s3_bucket', 'fail', "$which cannot be used ($code)$reason");
+            }
         }
-        return new CheckResult('s3_bucket', 'ok', 'The bucket can be written, read and deleted from');
+        return new CheckResult('s3_bucket', 'ok', count($buckets) > 1
+            ? 'Both buckets can be written, read and deleted from'
+            : 'The bucket can be written, read and deleted from');
     }
 
     /** One listing of the bucket, and only when a local media file is left (as cms media push compares them). */
