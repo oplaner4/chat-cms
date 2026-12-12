@@ -23,6 +23,8 @@ use ChatCms\Store\EntryStore;
 use ChatCms\Store\EntryVersion;
 use ChatCms\Store\ManifestStore;
 use ChatCms\Store\WriteLock;
+use Nyholm\Psr7\Stream;
+use Psr\Http\Message\StreamInterface;
 
 /**
  * The media library: files live in public_html/media/<id>/ (listed downloads in data/files/<id>/), their entries (built-in type `media`)
@@ -44,63 +46,95 @@ final class MediaLibrary
         private Clock $clock,
         /** @var (\Closure(): string)|null a source of candidate ids; only tests set it, otherwise random */
         private ?\Closure $idSource = null,
+        private Intake $intake = new Intake(),
     ) {
     }
 
     /**
-     * Processes the bytes into a fresh staging folder, then under the write lock: dedupes by sha256,
-     * else moves the folder to media/<id> and puts the entry into the draft.
+     * The same as addStream() for bytes already in memory (a small import or a test).
      * @throws MediaRejected|ValidationFailed
      */
     public function add(Actor $a, string $bytes, string $alt, ?string $caption = null, string $source = 'upload', ?string $sourceHost = null, ?string $fileName = null): AddResult
     {
+        return $this->addStream($a, Stream::create($bytes), $fileName, $alt, $caption, $source, $sourceHost);
+    }
+
+    /**
+     * Writes the body to disk in a fresh staging folder (hashing it on the way), processes it, then under the write lock:
+     * dedupes by hash, else moves the folder to media/<id> and puts the entry into the draft.
+     * @param ?int $declaredBytes the length the sender announced
+     * @param ?\Closure(): void $onProgress called now and then while bytes arrive
+     * @throws MediaRejected|ValidationFailed
+     * @throws \RuntimeException when the upload cannot be written or stored; the staging folder is gone then
+     */
+    public function addStream(
+        Actor $a,
+        StreamInterface $body,
+        ?string $fileName,
+        string $alt,
+        ?string $caption = null,
+        string $source = 'upload',
+        ?string $sourceHost = null,
+        ?int $declaredBytes = null,
+        ?\Closure $onProgress = null,
+    ): AddResult {
         $alt = trim($alt);
         $caption = $caption === null || trim($caption) === '' ? null : trim($caption);
-        $private = $this->proc->isListedDownload($fileName);
-        $staging = ($private ? $this->p->filesStaging() : $this->p->mediaStaging()) . '/' . bin2hex(random_bytes(8));
-        if (!@mkdir($staging, $private ? 0770 : 0775, true) && !is_dir($staging)) {
-            throw new \RuntimeException('Cannot create a media staging folder');
-        }
+        $staging = $this->newStaging($this->proc->isListedDownload($fileName));
         try {
             $incoming = "$staging/.incoming";
-            if (file_put_contents($incoming, $bytes) !== strlen($bytes)) {
-                throw new \RuntimeException('Could not write the upload to disk');
-            }
-            $pm = $this->proc->process(new IncomingFile($incoming, $fileName, strlen($bytes), hash('sha256', $bytes), hash('md5', $bytes)), $staging);
+            $got = $this->intake->write($body, $incoming, $this->proc->maxBytes(), $declaredBytes, $onProgress);
+            $pm = $this->proc->process(new IncomingFile($incoming, $fileName, $got['size'], $got['sha256'], $got['md5']), $staging);
             $errors = DraftService::mediaTextErrors($pm->mime, $alt, $caption);
             if ($errors !== []) {
                 throw new ValidationFailed($errors);
             }
-            return $this->lock->run(function () use ($a, $pm, $alt, $caption, $source, $sourceHost, $staging): AddResult {
-                $details = ['source' => $source] + ($sourceHost !== null ? ['host' => $sourceHost] : []);
-                $dup = $this->findDuplicate($pm->sha256, $pm->private);
-                if ($dup !== null) {
-                    if (!$this->draft->mediaExists($dup->id)) {
-                        $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, $details);
-                    }
-                    return new AddResult($dup->id, true, $pm->warnings);
-                }
-                $id = $this->newId();
-                $target = ($pm->private ? $this->p->files() : $this->p->media()) . "/$id";
-                if (!@rename($staging, $target)) {
-                    throw new \RuntimeException('Cannot move the staged media into place');
-                }
-                try {
-                    $this->draft->putMedia($a, $id, self::entryData($id, $pm, $alt, $caption), null, 'media.add', true, $details);
-                } catch (\Throwable $t) {
-                    // A fresh id cannot be referenced yet, unless the draft was already saved before the failure.
-                    if (!$this->draft->mediaExists($id)) {
-                        Fs::removeTree($target);
-                    }
-                    throw $t;
-                }
-                return new AddResult($id, false, $pm->warnings);
-            });
+            $details = ['source' => $source] + ($sourceHost !== null ? ['host' => $sourceHost] : []);
+            return $this->lock->run(fn (): AddResult => $this->store($a, $pm, $staging, $alt, $caption, $details));
         } finally {
             if (is_dir($staging)) {
                 Fs::removeTree($staging);
             }
         }
+    }
+
+    private function newStaging(bool $private): string
+    {
+        $staging = ($private ? $this->p->filesStaging() : $this->p->mediaStaging()) . '/' . bin2hex(random_bytes(8));
+        if (!@mkdir($staging, $private ? 0770 : 0775, true) && !is_dir($staging)) {
+            throw new \RuntimeException('Cannot create a media staging folder');
+        }
+        return $staging;
+    }
+
+    /**
+     * Caller holds the write lock.
+     * @param array<string,mixed> $details
+     */
+    private function store(Actor $a, ProcessedMedia $pm, string $staging, string $alt, ?string $caption, array $details): AddResult
+    {
+        $dup = $this->findDuplicate($pm->sha256, $pm->md5, $pm->private);
+        if ($dup !== null) {
+            if (!$this->draft->mediaExists($dup->id)) {
+                $this->draft->putMedia($a, $dup->id, $dup->data, null, 'media.restore', true, $details);
+            }
+            return new AddResult($dup->id, true, $pm->warnings);
+        }
+        $id = $this->newId();
+        $target = ($pm->private ? $this->p->files() : $this->p->media()) . "/$id";
+        if (!@rename($staging, $target)) {
+            throw new \RuntimeException('Cannot move the staged media into place');
+        }
+        try {
+            $this->draft->putMedia($a, $id, self::entryData($id, $pm, $alt, $caption), null, 'media.add', true, $details);
+        } catch (\Throwable $t) {
+            // A fresh id cannot be referenced yet, unless the draft was already saved before the failure.
+            if (!$this->draft->mediaExists($id)) {
+                Fs::removeTree($target);
+            }
+            throw $t;
+        }
+        return new AddResult($id, false, $pm->warnings);
     }
 
     /**
@@ -297,10 +331,10 @@ final class MediaLibrary
     }
 
     /**
-     * A stored media entry in the same tier (checked or private) with this sha256 whose folder still exists (a purged id is never reused);
+     * A stored media entry in the same tier (checked or private) with these hashes whose folder still exists (a purged id is never reused);
      * one in the draft wins. Caller holds the write lock.
      */
-    private function findDuplicate(string $sha256, bool $private): ?EntryVersion
+    private function findDuplicate(string $sha256, string $md5, bool $private): ?EntryVersion
     {
         $dir = $this->p->entries() . '/' . self::TYPE;
         $found = null;
@@ -310,7 +344,7 @@ final class MediaLibrary
             }
             $versions = $this->e->versions(self::TYPE, $id);
             $latest = $versions === [] ? null : $this->e->get(self::TYPE, $id, $versions[count($versions) - 1]);
-            if ($latest === null || ($latest->data['sha256'] ?? null) !== $sha256
+            if ($latest === null || !self::matches($latest->data, $sha256, $md5)
                 || (($latest->data['store'] ?? null) === 'private') !== $private) {
                 continue;
             }
@@ -320,6 +354,12 @@ final class MediaLibrary
             $found ??= $latest;
         }
         return $found;
+    }
+
+    /** One rule on every path: the sha256 when the entry has one, else the md5 (direct uploads only know that). */
+    private static function matches(array $data, string $sha256, string $md5): bool
+    {
+        return isset($data['sha256']) ? $data['sha256'] === $sha256 : ($data['md5'] ?? null) === $md5;
     }
 
     /** Caller holds the write lock. */
@@ -370,7 +410,7 @@ final class MediaLibrary
             $data['width'] = $pm->width;
             $data['height'] = $pm->height;
         }
-        $data += ['bytes' => $pm->bytes, 'sha256' => $pm->sha256, 'alt' => $alt];
+        $data += ['bytes' => $pm->bytes, 'sha256' => $pm->sha256, 'md5' => $pm->md5, 'alt' => $alt];
         if ($caption !== null) {
             $data['caption'] = $caption;
         }

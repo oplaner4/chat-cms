@@ -7,6 +7,7 @@ namespace ChatCms\Tests\Unit\Schema;
 use ChatCms\Error\SchemaError;
 use ChatCms\Error\UnknownType;
 use ChatCms\Role;
+use ChatCms\Schema\ContentValidator;
 use ChatCms\Schema\Kind;
 use ChatCms\Schema\SchemaRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -44,6 +45,26 @@ final class SchemaRegistryTest extends TestCase
         self::assertSame(['page', 'settings', 'guidelines', 'media'], array_map(fn ($t) => $t->name, $r->types()));
         self::assertSame('page.html.twig', $r->type('page')->template);
         self::assertNull($r->type('settings')->template);
+    }
+
+    /** @return array<string, array{0: array<string,mixed>, 1: bool}> */
+    public static function mediaHashes(): array
+    {
+        return [
+            'md5 only' => [['md5' => str_repeat('a', 32)], true],
+            'sha256 only' => [['sha256' => str_repeat('a', 64)], true],
+            'both' => [['md5' => str_repeat('a', 32), 'sha256' => str_repeat('a', 64)], true],
+            'neither' => [[], false],
+        ];
+    }
+
+    /** @param array<string,mixed> $hashes */
+    #[DataProvider('mediaHashes')]
+    public function test_schema_requires_one_hash(array $hashes, bool $valid): void
+    {
+        $data = ['file' => 'm_aaaaaaaaaaaa/a.pdf', 'mime' => 'application/pdf', 'bytes' => 5, 'alt' => 'x'] + $hashes;
+        $errors = (new ContentValidator(SchemaRegistry::fromArray($this->demo())))->validate('media', $data, fn () => true);
+        self::assertSame($valid, $errors === []);
     }
 
     public function test_page_schema_requires_slug_and_closes_objects(): void
