@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Integration\Release;
 
+use ChatCms\Config;
 use ChatCms\Draft\DraftService;
 use ChatCms\Error\Busy;
 use ChatCms\Error\ContentInvalid;
@@ -14,10 +15,12 @@ use ChatCms\Error\NotRollbackable;
 use ChatCms\Error\RenderFailed;
 use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
+use ChatCms\Media\S3\StorageConfig;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\ReleaseService;
 use ChatCms\Release\Retention;
 use ChatCms\Render\ContentSnapshot;
+use ChatCms\Render\FixedRoutes;
 use ChatCms\Render\RenderMode;
 use ChatCms\Render\Route;
 use ChatCms\Render\RouteProvider;
@@ -28,6 +31,7 @@ use ChatCms\Store\Manifest;
 use ChatCms\Store\ManifestStore;
 use ChatCms\Store\PublishLock;
 use ChatCms\Tests\Support\Actors;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\SiteServices;
 use ChatCms\Tests\Support\TempSite;
@@ -35,6 +39,8 @@ use PHPUnit\Framework\TestCase;
 
 final class ReleaseServiceTest extends TestCase
 {
+    private const CDN = 'https://cdn.example.net';
+
     private TempSite $site;
     private FixedClock $clock;
     private DraftService $draft;
@@ -656,6 +662,100 @@ final class ReleaseServiceTest extends TestCase
         self::assertSame('r_0002', $this->switch->liveId());
     }
 
+    public function test_csp_holds_the_media_origin(): void
+    {
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret', self::CDN . '/site-a');
+        $app = $this->site->boot(new Config('https://example.com', false, 20, [], cspOrigins: ['https://x.example.org'], storage: $storage), new FakeBucket());
+        self::assertSame(['https://x.example.org', self::CDN], $app->config->siteCspOrigins());
+        $m = $app->releases->publish(Actors::publisher(), 'one', $this->rev());
+
+        $htaccess = (string) file_get_contents($this->site->paths->rendered($m->id) . '/.htaccess');
+        self::assertStringContainsString('"' . FixedRoutes::csp(['https://x.example.org', self::CDN]) . '"', $htaccess);
+        self::assertStringContainsString("default-src 'self' https://x.example.org " . self::CDN . ';', $htaccess);
+        self::assertStringContainsString("img-src 'self' data: https://x.example.org " . self::CDN . ';', $htaccess);
+        self::assertSame(self::CDN . '/site-a', $m->mediaBase);
+    }
+
+    public function test_release_records_the_media_base(): void
+    {
+        $one = $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        self::assertSame('', $one->mediaBase);
+        self::assertSame('', $this->manifests->release('r_0001')->mediaBase);
+
+        $this->put('page', 'home', $this->page('', 'Home 2', [['type' => 'text', 'body' => 'Two']]));
+        $this->services(self::CDN)->releases()->publish(Actors::publisher(), 'two', $this->rev());
+        self::assertSame(self::CDN, $this->manifests->release('r_0002')->mediaBase);
+        $raw = json_decode((string) file_get_contents($this->site->paths->releases() . '/r_0002.json'), true);
+        self::assertSame(self::CDN, $raw['mediaBase']);
+    }
+
+    public function test_rollback_re_renders_a_release_with_another_base(): void
+    {
+        $id = 'm_0123456789ab';
+        $this->draft->putMedia(null, $id, [
+            'file' => "$id/original.jpg", 'variants' => [480 => "$id/480.jpg"], 'mime' => 'image/jpeg', 'width' => 1200, 'height' => 800,
+            'bytes' => 1234, 'sha256' => str_repeat('a', 64), 'alt' => 'A cat',
+        ], null, 'media.add');
+        $this->put('page', 'home', $this->page('', 'Home', [['type' => 'hero', 'title' => 'Hi', 'image' => $id]]));
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $index = $this->site->paths->rendered('r_0001') . '/index.html';
+        self::assertStringContainsString('src="/media/' . $id . '/original.jpg"', (string) file_get_contents($index));
+        file_put_contents($this->site->paths->rendered('r_0001') . '/stale.txt', 'from the old render');
+        $this->put('page', 'about', $this->page('about', 'About 2', [['type' => 'text', 'body' => 'Two']]));
+        $this->rel->publish(Actors::publisher(), 'two', $this->rev());
+
+        $this->services(self::CDN)->releases()->rollback(Actors::publisher(), 'r_0001');
+
+        self::assertSame('r_0001', $this->switch->liveId());
+        $html = (string) file_get_contents($index);
+        self::assertStringContainsString('src="' . self::CDN . '/media/' . $id . '/original.jpg"', $html);
+        self::assertStringNotContainsString('src="/media/', $html);
+        self::assertFileDoesNotExist($this->site->paths->rendered('r_0001') . '/stale.txt');
+        self::assertSame(self::CDN, $this->manifests->release('r_0001')->mediaBase);
+        self::assertSame('ready', $this->manifests->release('r_0001')->status);
+        self::assertSame([], glob($this->site->paths->public . '/releases/.r_*', GLOB_NOSORT) ?: []);
+    }
+
+    public function test_failed_re_render_for_another_base_keeps_the_old_folder(): void
+    {
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->put('page', 'home', $this->page('', 'Home 2', [['type' => 'text', 'body' => 'Two']]));
+        $this->rel->publish(Actors::publisher(), 'two', $this->rev());
+        $index = $this->site->paths->rendered('r_0001') . '/index.html';
+        $before = (string) file_get_contents($index);
+        $this->site->writeTemplate('blocks/text.html.twig', '<section class="text">{{ no_such_variable.x }}</section>');
+
+        try {
+            $this->services(self::CDN)->releases()->rollback(Actors::publisher(), 'r_0001');
+            self::fail('expected RenderFailed');
+        } catch (RenderFailed) {
+        }
+        self::assertSame($before, file_get_contents($index));
+        self::assertSame('', $this->manifests->release('r_0001')->mediaBase);
+        self::assertSame('r_0002', $this->switch->liveId());
+        self::assertSame([], glob($this->site->paths->public . '/releases/.r_*', GLOB_NOSORT) ?: []);
+    }
+
+    public function test_rollback_with_the_same_base_does_not_render(): void
+    {
+        $rel = $this->services(self::CDN)->releases();
+        $rel->publish(Actors::publisher(), 'one', $this->rev());
+        $this->put('page', 'home', $this->page('', 'Home 2', [['type' => 'text', 'body' => 'Two']]));
+        $rel->publish(Actors::publisher(), 'two', $this->rev());
+        $index = $this->site->paths->rendered('r_0001') . '/index.html';
+        file_put_contents($index, 'as rendered');
+        touch($index, 1_000_000_000);
+        clearstatcache();
+
+        $this->services(self::CDN)->releases()->rollback(Actors::publisher(), 'r_0001');
+
+        clearstatcache();
+        self::assertSame('r_0001', $this->switch->liveId());
+        self::assertSame('as rendered', file_get_contents($index));
+        self::assertSame(1_000_000_000, filemtime($index));
+        self::assertSame(self::CDN, $this->manifests->release('r_0001')->mediaBase);
+    }
+
     /** A switch whose symlink rename fails once when armed, after current.json was written; the old pointer is kept. */
     private function flakySwitch(bool &$armed): LiveSwitch
     {
@@ -687,9 +787,9 @@ final class ReleaseServiceTest extends TestCase
         rename("$dir/current.kept", "$dir/current");
     }
 
-    private function services(): SiteServices
+    private function services(string $mediaBase = ''): SiteServices
     {
-        return new SiteServices($this->site, $this->clock);
+        return new SiteServices($this->site, $this->clock, $mediaBase);
     }
 
     private function wire(int $keep = 20): void

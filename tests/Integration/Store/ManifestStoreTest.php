@@ -66,6 +66,20 @@ final class ManifestStoreTest extends TestCase
         self::assertSame([], $e->entries);
     }
 
+    public function test_manifest_round_trip(): void
+    {
+        $m = new Manifest();
+        $m->id = 'r_0007';
+        $m->mediaBase = 'https://cdn.example.net/site-a';
+        $back = Manifest::fromArray(json_decode((string) json_encode($m->toArray()), true));
+        self::assertSame('https://cdn.example.net/site-a', $back->mediaBase);
+        self::assertSame('https://cdn.example.net/site-a', $m->toArray()['mediaBase']);
+        // Releases written before the media base existed read as without one.
+        self::assertSame('', Manifest::fromArray(['id' => 'r_0001'])->mediaBase);
+        // The draft has no base of its own.
+        self::assertArrayNotHasKey('mediaBase', (new Manifest())->toArray());
+    }
+
     public function test_release_ids_and_current(): void
     {
         $s = new ManifestStore($this->site->paths);

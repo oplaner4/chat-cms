@@ -44,13 +44,19 @@ final readonly class Config
         return $this->storage !== null && $this->storage->isS3() ? ($this->storage->publicUrl ?? '') : '';
     }
 
-    /** @return list<string> cspOrigins plus the origin of mediaBase(), without duplicates */
+    /** @return string the https origin of mediaBase() (scheme, host and port), '' without one */
+    public function mediaOrigin(): string
+    {
+        return preg_match('#^https://[^/]+#', $this->mediaBase(), $m) === 1 ? $m[0] : '';
+    }
+
+    /** @return list<string> cspOrigins plus mediaOrigin(), without duplicates */
     public function siteCspOrigins(): array
     {
         $origins = $this->cspOrigins;
-        $base = $this->mediaBase();
-        if ($base !== '' && preg_match('#^https://[^/]+#', $base, $m) === 1 && !in_array($m[0], $origins, true)) {
-            $origins[] = $m[0];
+        $origin = $this->mediaOrigin();
+        if ($origin !== '' && !in_array($origin, $origins, true)) {
+            $origins[] = $origin;
         }
         return $origins;
     }

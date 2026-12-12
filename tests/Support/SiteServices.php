@@ -41,7 +41,8 @@ final class SiteServices
     public readonly LiveSwitch $switch;
     public readonly Retention $retention;
 
-    public function __construct(public readonly TempSite $site, public readonly FixedClock $clock)
+    /** @param string $mediaBase the media base the renderer and the release service work with (Config::mediaBase()) */
+    public function __construct(public readonly TempSite $site, public readonly FixedClock $clock, public readonly string $mediaBase = '')
     {
         $p = $site->paths;
         $this->schema = SchemaRegistry::fromFile($p->schemaFile());
@@ -52,7 +53,7 @@ final class SiteServices
         $this->publishLock = new PublishLock($p);
         $this->audit = new AuditLog($p, $clock);
         $this->draft = new DraftService($this->schema, $this->validator, $this->entries, $this->manifests, $this->writeLock, $this->audit, $clock);
-        $this->renderer = new Renderer($p, $this->schema, $this->validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($p)], 'https://example.com', new MediaUrl());
+        $this->renderer = new Renderer($p, $this->schema, $this->validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($p)], 'https://example.com', new MediaUrl($this->mediaBase));
         $this->switch = new LiveSwitch($p, $this->manifests);
         $this->retention = new Retention($p, $this->manifests, $this->switch);
     }
@@ -64,14 +65,14 @@ final class SiteServices
         return new ReleaseService(
             $this->site->paths, $this->manifests, $this->draft, $renderer ?? $this->renderer, $switch,
             $retention ?? new Retention($this->site->paths, $this->manifests, $switch),
-            $this->writeLock, $this->publishLock, $this->audit, $this->clock, $keep,
+            $this->writeLock, $this->publishLock, $this->audit, $this->clock, $keep, $this->mediaBase,
         );
     }
 
     /** A renderer with the real routes plus the given extra providers. */
     public function rendererWith(\ChatCms\Render\RouteProvider ...$extra): Renderer
     {
-        return new Renderer($this->site->paths, $this->schema, $this->validator, $this->entries, new TwigFactory($this->site->paths), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($this->site->paths), ...$extra], 'https://example.com', new MediaUrl());
+        return new Renderer($this->site->paths, $this->schema, $this->validator, $this->entries, new TwigFactory($this->site->paths), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($this->site->paths), ...$extra], 'https://example.com', new MediaUrl($this->mediaBase));
     }
 
     public function preview(?Renderer $renderer = null): PreviewService
