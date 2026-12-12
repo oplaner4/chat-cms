@@ -33,11 +33,13 @@ use ChatCms\Store\WriteLock;
  * so). Media files are written over the site's first. The rendered release folders belong to the replaced data,
  * so they are removed: run rerender next (the CLI does) to make the restored live release live again.
  *
- * With an S3Store (media.storage.driver 's3') the media go to the bucket instead, still before the swap: media/
- * entries must then be media/<media id>/<name> (checked with the rest, before anything is written), and each
- * media/ and files/ file is copied to a temporary file in data/files/.staging/, left alone when the bucket's object
- * has its size, else put, and the temporary file removed. Nothing is written to public_html/media/ or data/files/.
- * A StorageError stops the restore before the swap: data/ is as it was, the objects already put stay in the bucket.
+ * With an S3Store (media.storage.driver 's3') the media go to the bucket instead, right after validation and before
+ * the locks are taken (a long upload does not hold up saves; the locks cover the data swap only): media/ entries
+ * must then be media/<media id>/<name> (checked with the rest, before anything is written), and each media/ and
+ * files/ file is copied to a temporary file in data/files/.staging/, left alone when the bucket's object has its
+ * size, else put, and the temporary file removed (and .staging/ and files/ too when this restore made them and
+ * they are empty). Nothing is written to public_html/media/ or data/files/. A StorageError stops the restore before
+ * data/ is touched; the objects already put stay in the bucket.
  */
 final class SiteRestorer
 {
@@ -47,7 +49,7 @@ final class SiteRestorer
     private const int S_IFDIR = 0040000;
 
     /** cms restore, when the backup holds no media because they were in a bucket and this site keeps them on the disk. */
-    public const string MEDIA_IN_BUCKET = 'This backup was made with the media in an S3 bucket: copy them from the bucket into public_html/media/ and data/files/.';
+    public const string RESTORE_MEDIA_IN_BUCKET = 'This backup was made with the media in an S3 bucket: copy them from the bucket into public_html/media/ and data/files/.';
 
     private readonly \Closure $rename;
 
@@ -78,6 +80,9 @@ final class SiteRestorer
         }
         try {
             $files = $this->validate($zip);
+            if ($this->s3 !== null) {
+                $this->uploadMedia($this->s3, $zip, $files);
+            }
             $kept = (new PublishLock($this->p))->run(fn (): bool => (new WriteLock($this->p))->run(fn (): bool => $this->extract($zip, $files)));
             return new RestoreResult($kept, self::mediaInBucket($zip));
         } catch (Busy) {
@@ -235,7 +240,9 @@ final class SiteRestorer
                     $this->write($zip, $index, $stage, substr($name, 5));
                 }
             }
-            $this->placeMedia($zip, $files);
+            if ($this->s3 === null) {
+                $this->writeMedia($zip, $files);
+            }
             $kept = $this->keepUsers($stage);
             $this->swap($stage, $old);
             $swapped = true;
@@ -256,32 +263,51 @@ final class SiteRestorer
     }
 
     /**
-     * Media files are written over the site's, or put in the bucket. Private downloads are added to the site's own;
-     * data/files/ is not a staged item, so the swap leaves it alone.
+     * Media files are written over the site's. Private downloads are added to the site's own; data/files/ is not a
+     * staged item, so the swap leaves it alone.
      *
      * @param array<string, int> $files
      */
-    private function placeMedia(\ZipArchive $zip, array $files): void
+    private function writeMedia(\ZipArchive $zip, array $files): void
     {
-        foreach (['media' => [MediaTier::Public, $this->p->media()], 'files' => [MediaTier::Private, $this->p->files()]] as $folder => [$tier, $root]) {
+        foreach (['media' => $this->p->media(), 'files' => $this->p->files()] as $folder => $root) {
             foreach ($files as $name => $index) {
-                if (!str_starts_with($name, "$folder/")) {
-                    continue;
-                }
-                if ($this->s3 === null) {
+                if (str_starts_with($name, "$folder/")) {
                     $this->write($zip, $index, $root, substr($name, strlen($folder) + 1));
-                } else {
-                    [$id, $file] = explode('/', substr($name, strlen($folder) + 1), 2);   // checked in validate()
-                    $this->upload($zip, $index, $tier, $id, $file);
                 }
             }
         }
     }
 
-    /** One media file of the backup into the bucket, through a temporary file in data/files/.staging/. */
-    private function upload(\ZipArchive $zip, int $index, MediaTier $tier, string $id, string $name): void
+    /**
+     * The backup's media/ and files/ files into the bucket, without the locks. data/files/.staging/ and data/files/
+     * are removed afterwards when this restore made them and they are empty.
+     *
+     * @param array<string, int> $files
+     */
+    private function uploadMedia(S3Store $s3, \ZipArchive $zip, array $files): void
     {
-        $s3 = $this->s3 ?? throw new \LogicException('No bucket');
+        $staging = $this->p->filesStaging();
+        $made = array_values(array_filter([$staging, $this->p->files()], static fn (string $d): bool => !is_dir($d)));
+        try {
+            foreach (['media' => MediaTier::Public, 'files' => MediaTier::Private] as $folder => $tier) {
+                foreach ($files as $name => $index) {
+                    if (str_starts_with($name, "$folder/")) {
+                        [$id, $file] = explode('/', substr($name, strlen($folder) + 1), 2);   // checked in validate()
+                        $this->upload($s3, $zip, $index, $tier, $id, $file);
+                    }
+                }
+            }
+        } finally {
+            foreach ($made as $dir) {   // .staging/ first, then files/
+                @rmdir($dir);
+            }
+        }
+    }
+
+    /** One media file of the backup into the bucket, through a temporary file in data/files/.staging/. */
+    private function upload(S3Store $s3, \ZipArchive $zip, int $index, MediaTier $tier, string $id, string $name): void
+    {
         $staging = $this->p->filesStaging();
         self::mkdir($staging);
         $tmp = "$staging/restore-" . bin2hex(random_bytes(8)) . '.tmp';
