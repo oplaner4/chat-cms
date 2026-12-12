@@ -66,9 +66,9 @@ a Cloudflare R2 bucket; the test objects go under a random `t-<hex>/` prefix and
 ## Continuous integration
 
 Every push to `main` and every pull request runs `.github/workflows/ci.yml`: lint and the test suite on PHP 8.3 (the
-oldest supported) and 8.6 (the newest release), `scripts/test-http` and `scripts/test-s3` in Docker, and on a pull request the commit
-message check (see Commit messages). A change to Markdown files alone (`*.md`) skips lint and the tests; their checks
-still report, so such a pull request can merge.
+oldest supported) and 8.6 (the newest release), `scripts/test-http` and `scripts/test-s3` in Docker, and on a pull
+request the commit message check (see Commit messages). A change to Markdown files alone (`*.md`) skips lint and the
+tests; their checks still report, so such a pull request can merge.
 
 ## Pull requests
 

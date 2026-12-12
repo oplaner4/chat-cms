@@ -23,9 +23,17 @@ export UID
 GID="$(id -g)"
 export GID
 
-dc() { docker compose -p chatcms-s3 -f docker/compose.s3.yaml "$@"; }
+dc() { docker compose --progress quiet -p chatcms-s3 -f docker/compose.s3.yaml "$@"; }
+
+# The RustFS log on stderr, for a failure; the keys are masked should RustFS ever print them.
+rustfs_logs() {
+    echo "== RustFS log" >&2
+    dc logs --no-color rustfs 2>&1 \
+        | sed -e "s/$CHATCMS_S3_ACCESS_KEY/<access key>/g" -e "s/$CHATCMS_S3_SECRET_KEY/<secret key>/g" >&2 || true
+}
 
 started=
+rustfs=
 cleanup() {
     status=$?
     trap - EXIT INT TERM
@@ -56,7 +64,11 @@ if [ -z "${CHATCMS_S3_ENDPOINT:-}" ]; then
 
     echo "== starting RustFS on $CHATCMS_S3_ENDPOINT"
     started=1
-    dc up -d --quiet-pull rustfs >/dev/null
+    rustfs=1
+    if ! out="$(dc up -d --quiet-pull rustfs 2>&1)"; then
+        printf '%s\n' "$out" >&2
+        exit 1
+    fi
     # RustFS answers 503 for a few seconds after it starts, then 403 to an unsigned request.
     ready=
     for _ in $(seq 1 100); do
@@ -69,12 +81,13 @@ if [ -z "${CHATCMS_S3_ENDPOINT:-}" ]; then
     done
     if [ -z "$ready" ]; then
         echo "RustFS did not answer on $CHATCMS_S3_ENDPOINT" >&2
-        dc logs --no-color rustfs >&2 || true
+        rustfs_logs
         exit 1
     fi
     code="$(s3_curl -X PUT "$CHATCMS_S3_ENDPOINT/$CHATCMS_S3_BUCKET" || true)"
     if [ "$code" != 200 ]; then
         echo "creating the bucket $CHATCMS_S3_BUCKET answered HTTP $code" >&2
+        rustfs_logs
         exit 1
     fi
 else
@@ -83,10 +96,15 @@ fi
 
 . scripts/lib/dev-php.sh
 dev_php_select test-s3 "$force"
+status=0
 if [ -n "$dev_php_local" ]; then
-    "$php" app/vendor/bin/phpunit --testsuite S3 "$@"
+    "$php" app/vendor/bin/phpunit --testsuite S3 "$@" || status=$?
 else
     started=1
     dc build --quiet runner
-    dc run --rm --no-deps runner app/vendor/bin/phpunit --testsuite S3 "$@"
+    dc run --rm --no-deps runner app/vendor/bin/phpunit --testsuite S3 "$@" || status=$?
 fi
+if [ "$status" -ne 0 ] && [ -n "$rustfs" ]; then
+    rustfs_logs
+fi
+exit "$status"

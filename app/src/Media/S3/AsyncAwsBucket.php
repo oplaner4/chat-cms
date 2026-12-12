@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Media\S3;
 
+use AsyncAws\Core\Exception\Exception as AwsException;
 use AsyncAws\Core\Exception\Http\HttpException;
 use AsyncAws\S3\Exception\NoSuchKeyException;
 use AsyncAws\S3\S3Client;
@@ -16,6 +17,7 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * `Bucket` on AsyncAws S3 and Symfony HttpClient: the only class that names either library. Requests fail after 60
  * seconds without any byte (no limit on the whole transfer); a put's progress hook is paced by `$clock`. Errors
  * become `StorageError` with the S3 code only: the library's own message, and anything chained to it, is dropped.
+ * An answer the library cannot read (not S3's XML, such as a proxy's HTML page) is `invalid_response`.
  */
 final class AsyncAwsBucket implements Bucket
 {
@@ -27,6 +29,7 @@ final class AsyncAwsBucket implements Bucket
     private readonly \Closure $clock;
     private ?\Closure $onProgress = null;
     private int $lastProgress = 0;
+    private int $uploadedAtProgress = 0;
 
     public function __construct(StorageConfig $c, ?HttpClientInterface $http = null, ?\Closure $clock = null)
     {
@@ -59,6 +62,7 @@ final class AsyncAwsBucket implements Bucket
         }
         $this->onProgress = $onProgress;
         $this->lastProgress = ($this->clock)();
+        $this->uploadedAtProgress = 0;
         try {
             self::guard(fn () => $this->s3->putObject($input)->resolve());
         } finally {
@@ -120,17 +124,20 @@ final class AsyncAwsBucket implements Bucket
 
     public function list(string $prefix): iterable
     {
-        try {
-            foreach ($this->s3->listObjectsV2(['Bucket' => $this->bucket, 'Prefix' => $prefix])->getContents() as $o) {
-                yield new ObjectInfo(
-                    (string) $o->getKey(),
-                    (int) $o->getSize(),
-                    (int) $o->getLastModified()?->getTimestamp(),
-                    (string) $o->getEtag(),
-                );
-            }
-        } catch (HttpException | TransportExceptionInterface $e) {
-            throw self::storageError($e);
+        // Each page is fetched and parsed while the library's generator advances: every step runs inside guard(), the
+        // caller's own work between the items does not.
+        $objects = self::guard(fn (): \Generator => (static fn (iterable $all): \Generator => yield from $all)(
+            $this->s3->listObjectsV2(['Bucket' => $this->bucket, 'Prefix' => $prefix])->getContents(),
+        ));
+        while (self::guard(static fn (): bool => $objects->valid())) {
+            $o = $objects->current();
+            yield new ObjectInfo(
+                (string) $o->getKey(),
+                (int) $o->getSize(),
+                (int) $o->getLastModified()?->getTimestamp(),
+                (string) $o->getEtag(),
+            );
+            self::guard(static fn () => $objects->next());
         }
     }
 
@@ -150,21 +157,28 @@ final class AsyncAwsBucket implements Bucket
         }
     }
 
-    /** The `on_progress` hook of every request: calls the running put's callback, at most once per PROGRESS_EVERY. */
-    private function progress(): void
+    /**
+     * The `on_progress` hook of every request: calls the running put's callback at most once per PROGRESS_EVERY
+     * seconds, and only when more bytes went out since its last call (a stalled upload is not progress).
+     *
+     * @param array<string, mixed> $info
+     */
+    private function progress(int $dlNow, int $dlSize, array $info): void
     {
         if ($this->onProgress === null) {
             return;
         }
+        $uploaded = (int) ($info['size_upload'] ?? 0);
         $now = ($this->clock)();
-        if ($now - $this->lastProgress >= self::PROGRESS_EVERY) {
+        if ($uploaded > $this->uploadedAtProgress && $now - $this->lastProgress >= self::PROGRESS_EVERY) {
             $this->lastProgress = $now;
+            $this->uploadedAtProgress = $uploaded;
             ($this->onProgress)();
         }
     }
 
     /**
-     * @param object $owner the library's result, kept alive while the body is read
+     * @param object $owner the library's result: an argument of the generator, so it lives as long as the body is read
      * @return \Generator<string>
      */
     private function chunks(ResponseInterface $response, object $owner): \Generator
@@ -178,8 +192,6 @@ final class AsyncAwsBucket implements Bucket
             }
         } catch (TransportExceptionInterface) {
             throw new StorageError('network');
-        } finally {
-            unset($owner);
         }
     }
 
@@ -204,10 +216,20 @@ final class AsyncAwsBucket implements Bucket
      */
     private static function guard(\Closure $call): mixed
     {
+        // SimpleXML reports an unreadable answer as warnings (which would echo the answer) before it throws.
+        $internal = libxml_use_internal_errors(true);
         try {
             return $call();
+        } catch (StorageError $e) {
+            throw $e;
         } catch (HttpException | TransportExceptionInterface $e) {
             throw self::storageError($e);
+        } catch (AwsException | \Exception) {
+            // The library's other errors (UnparsableResponse, InvalidArgument, ...) and SimpleXML's plain \Exception
+            throw new StorageError('invalid_response');
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($internal);
         }
     }
 
