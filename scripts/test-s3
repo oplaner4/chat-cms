@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Runs the S3 test suite (tests/S3: AsyncAwsBucket against a real S3 server).
+# With CHATCMS_S3_ENDPOINT already set, the suite runs against that service as it is, for example Cloudflare R2:
+#   CHATCMS_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com CHATCMS_S3_REGION=auto CHATCMS_S3_BUCKET=<bucket> \
+#   CHATCMS_S3_ACCESS_KEY=... CHATCMS_S3_SECRET_KEY=... CHATCMS_S3_PATH_STYLE=1 scripts/test-s3
+# (the bucket must exist; every test key goes under a random t-<hex>/ prefix and is removed afterwards).
+# Otherwise a disposable RustFS (compose project "chatcms-s3", docker/compose.s3.yaml) is started on
+# 127.0.0.1:${CHATCMS_S3_PORT:-19000} with random keys, given a bucket, and always removed at the end.
+# PHPUnit runs on the local PHP when it can (scripts/lib/dev-php.sh), otherwise in the dev image on the host network.
+# Usage: scripts/test-s3 [--docker] [phpunit arguments]. The keys are never printed.
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$repo"
+
+force=
+if [ "${1:-}" = "--docker" ]; then
+    force=1
+    shift
+fi
+
+export UID
+GID="$(id -g)"
+export GID
+
+dc() { docker compose -p chatcms-s3 -f docker/compose.s3.yaml "$@"; }
+
+started=
+cleanup() {
+    status=$?
+    trap - EXIT INT TERM
+    if [ -n "$started" ]; then
+        dc down --volumes --remove-orphans >/dev/null 2>&1 || true
+    fi
+    exit "$status"
+}
+trap cleanup EXIT INT TERM
+
+random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+
+# curl signs with AWS SigV4; the keys go in through a config on stdin, not on the command line.
+s3_curl() {
+    printf 'user = "%s:%s"\n' "$CHATCMS_S3_ACCESS_KEY" "$CHATCMS_S3_SECRET_KEY" \
+        | curl -K - -s -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:$CHATCMS_S3_REGION:s3" "$@"
+}
+
+if [ -z "${CHATCMS_S3_ENDPOINT:-}" ]; then
+    export CHATCMS_S3_PORT="${CHATCMS_S3_PORT:-19000}"
+    export CHATCMS_S3_ENDPOINT="http://127.0.0.1:$CHATCMS_S3_PORT"
+    export CHATCMS_S3_REGION=us-east-1
+    export CHATCMS_S3_BUCKET=chatcms-test
+    export CHATCMS_S3_PATH_STYLE=1
+    CHATCMS_S3_ACCESS_KEY="t$(random_hex 9)"
+    CHATCMS_S3_SECRET_KEY="$(random_hex 20)"
+    export CHATCMS_S3_ACCESS_KEY CHATCMS_S3_SECRET_KEY
+
+    echo "== starting RustFS on $CHATCMS_S3_ENDPOINT"
+    started=1
+    dc up -d --quiet-pull rustfs >/dev/null
+    # RustFS answers 503 for a few seconds after it starts, then 403 to an unsigned request.
+    ready=
+    for _ in $(seq 1 100); do
+        code="$(curl -s -o /dev/null -w '%{http_code}' "$CHATCMS_S3_ENDPOINT/" || true)"
+        if [ "$code" != 000 ] && [ "$code" != 503 ]; then
+            ready=1
+            break
+        fi
+        sleep 0.3
+    done
+    if [ -z "$ready" ]; then
+        echo "RustFS did not answer on $CHATCMS_S3_ENDPOINT" >&2
+        dc logs --no-color rustfs >&2 || true
+        exit 1
+    fi
+    code="$(s3_curl -X PUT "$CHATCMS_S3_ENDPOINT/$CHATCMS_S3_BUCKET" || true)"
+    if [ "$code" != 200 ]; then
+        echo "creating the bucket $CHATCMS_S3_BUCKET answered HTTP $code" >&2
+        exit 1
+    fi
+else
+    echo "== using the S3 service at $CHATCMS_S3_ENDPOINT (bucket ${CHATCMS_S3_BUCKET:-chatcms-test})"
+fi
+
+. scripts/lib/dev-php.sh
+dev_php_select test-s3 "$force"
+if [ -n "$dev_php_local" ]; then
+    "$php" app/vendor/bin/phpunit --testsuite S3 "$@"
+else
+    started=1
+    dc build --quiet runner
+    dc run --rm --no-deps runner app/vendor/bin/phpunit --testsuite S3 "$@"
+fi

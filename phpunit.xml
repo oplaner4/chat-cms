@@ -9,6 +9,7 @@
         <testsuite name="Unit"><directory>tests/Unit</directory></testsuite>
         <testsuite name="Integration"><directory>tests/Integration</directory></testsuite>
         <testsuite name="Http"><directory>tests/Http</directory></testsuite>
+        <testsuite name="S3"><directory>tests/S3</directory></testsuite>
     </testsuites>
     <php>
         <!-- The whole suite in one process peaks near PHP's default 128M: the dev container (and the release

@@ -1,0 +1,27 @@
+# A disposable S3 server for scripts/test-s3 (compose project "chatcms-s3"): RustFS with random keys made by the script,
+# plus a runner on the host network for when the tests run in the dev image rather than on the local PHP.
+# Never used for the developer's own site (compose.yaml); scripts/test-s3 sets the variables below and tears it down.
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    command: ["/data"]
+    ports: ["127.0.0.1:${CHATCMS_S3_PORT:-19000}:9000"]
+    environment:
+      RUSTFS_ACCESS_KEY: "${CHATCMS_S3_ACCESS_KEY:-}"
+      RUSTFS_SECRET_KEY: "${CHATCMS_S3_SECRET_KEY:-}"
+  runner:
+    build:
+      context: ..
+      dockerfile: docker/dev.Dockerfile
+    network_mode: host
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ..:/repo
+    environment:
+      COMPOSER_HOME: /tmp/composer
+      CHATCMS_S3_ENDPOINT: "${CHATCMS_S3_ENDPOINT:-}"
+      CHATCMS_S3_REGION: "${CHATCMS_S3_REGION:-}"
+      CHATCMS_S3_BUCKET: "${CHATCMS_S3_BUCKET:-}"
+      CHATCMS_S3_ACCESS_KEY: "${CHATCMS_S3_ACCESS_KEY:-}"
+      CHATCMS_S3_SECRET_KEY: "${CHATCMS_S3_SECRET_KEY:-}"
+      CHATCMS_S3_PATH_STYLE: "${CHATCMS_S3_PATH_STYLE:-}"
