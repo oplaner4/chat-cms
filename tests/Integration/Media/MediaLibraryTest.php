@@ -14,6 +14,7 @@ use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
+use ChatCms\Media\MediaUrl;
 use ChatCms\Render\ContentSnapshot;
 use ChatCms\Schema\FieldError;
 use ChatCms\Tests\Support\Actors;
@@ -44,7 +45,7 @@ final class MediaLibraryTest extends TestCase
      * @param (\Closure(): string)|null $idSource candidate ids, instead of random ones
      * @param array<string,mixed> $media further media.* settings
      */
-    private function library(array $downloads = [], ?\Closure $idSource = null, array $media = []): MediaLibrary
+    private function library(array $downloads = [], ?\Closure $idSource = null, array $media = [], MediaUrl $urls = new MediaUrl()): MediaLibrary
     {
         $p = $this->site->paths;
         $limits = new MediaLimits(
@@ -53,7 +54,7 @@ final class MediaLibraryTest extends TestCase
             static fn (): array => ['webp' => true],
         );
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
-        return new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock, $idSource);
+        return new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), $urls, new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock, $idSource);
     }
 
     protected function tearDown(): void
@@ -303,7 +304,7 @@ final class MediaLibraryTest extends TestCase
 
         self::assertSame("/media/$id/original.pdf", $this->lib->list()[0]['url']);
         self::assertSame("/media/$id/original.pdf", $this->lib->get($id)['url']);
-        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator);
+        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator, new \ChatCms\Media\MediaUrl());
         self::assertSame("/media/$id/original.pdf", $snapshot->media($id)['url']);
         $again = $this->lib->add(Actors::editor(), $bytes, '', null, 'upload', null, 'Other.pdf');
         self::assertSame([$id, true], [$again->id, $again->deduplicated], 'the same bytes keep the first file');
@@ -311,10 +312,25 @@ final class MediaLibraryTest extends TestCase
         self::assertDirectoryDoesNotExist("{$this->public}/media/$id");
     }
 
+    public function test_urls_carry_the_base(): void
+    {
+        $base = 'https://cdn.example.net/site-a';
+        $this->lib = $this->library(urls: new MediaUrl($base));
+        $id = $this->lib->add(Actors::editor(), ImageFixtures::jpeg(1200, 800), 'A photo')->id;
+
+        self::assertSame("$base/media/$id/original.jpg", $this->lib->list()[0]['url']);
+        $got = $this->lib->get($id);
+        self::assertSame("$base/media/$id/original.jpg", $got['url']);
+        self::assertNotSame([], $got['variants']);
+        foreach ($got['variants'] as $w => $u) {
+            self::assertMatchesRegularExpression('#^' . preg_quote("$base/media/$id/w$w.", '#') . '[a-z]+$#D', $u);
+        }
+    }
+
     public function test_template_media_gives_type_and_size(): void
     {
         $r = $this->lib->add(Actors::editor(), ImageFixtures::pdf(), 'Prices', null, 'upload', null, 'prices.pdf');
-        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator);
+        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator, new \ChatCms\Media\MediaUrl());
         $m = $snapshot->media($r->id);
         self::assertSame(['application/pdf', strlen(ImageFixtures::pdf()), "/media/{$r->id}/prices.pdf"], [$m['mime'], $m['bytes'], $m['url']]);
     }
@@ -439,7 +455,7 @@ final class MediaLibraryTest extends TestCase
     {
         $this->lib = $this->library(['ifc']);
         $r = $this->lib->add(Actors::editor(), 'IFC data', '', null, 'upload', null, 'Model.ifc');
-        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator);
+        $snapshot = ContentSnapshot::load($this->s->manifests->draft(), $this->s->entries, $this->s->schema, $this->s->validator, new \ChatCms\Media\MediaUrl());
         self::assertSame("/_files/{$r->id}/model.ifc", $snapshot->media($r->id)['url']);
         self::assertArrayHasKey("/_files/{$r->id}/model.ifc", $snapshot->mediaUrls());
     }

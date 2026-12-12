@@ -6,6 +6,7 @@ namespace ChatCms\Render;
 
 use ChatCms\Error\ContentInvalid;
 use ChatCms\Error\RenderFailed;
+use ChatCms\Media\MediaUrl;
 use ChatCms\Paths;
 use ChatCms\Schema\ContentValidator;
 use ChatCms\Schema\SchemaRegistry;
@@ -25,6 +26,7 @@ final class Renderer
         private TwigFactory $twig,
         private array $providers,
         private string $baseUrl,
+        private MediaUrl $urls,
     ) {
     }
 
@@ -32,7 +34,7 @@ final class Renderer
     public function render(Manifest $m, string $outDir, RenderMode $mode): RenderReport
     {
         $this->guardOutDir($outDir);
-        $snapshot = ContentSnapshot::load($m, $this->entries, $this->schema, $this->validator);
+        $snapshot = ContentSnapshot::load($m, $this->entries, $this->schema, $this->validator, $this->urls);
         $twig = $this->twig->create($snapshot, $mode);
 
         /** @var array<string, string> $out file => content */
@@ -104,10 +106,13 @@ final class Renderer
     /** @param array<string, true> $media */
     private function resolves(string $href, ContentSnapshot $c, array $media, RenderMode $mode): bool
     {
+        $path = (string) preg_replace('/[?#].*$/s', '', $href);
+        if ($this->urls->base !== '' && str_starts_with($path, $this->urls->base . '/media/')) {
+            return isset($media[$path]);   // a based media link must be a file of a media entry, like a relative one
+        }
         if (!str_starts_with($href, '/') || str_starts_with($href, '//')) {
             return true;   // not site-relative
         }
-        $path = (string) preg_replace('/[?#].*$/s', '', $href);
         $prefix = $mode->prefix();
         if ($prefix !== '' && ($path === $prefix || str_starts_with($path, "$prefix/"))) {
             $path = substr($path, strlen($prefix));
@@ -116,7 +121,8 @@ final class Renderer
                 return false;   // media (/media/ and /_files/) is served from the site root only, never under the preview prefix
             }
         }
-        if (in_array($path, self::FIXED_PATHS, true) || isset($media[$path])) {
+        // A relative /media/ link still resolves when the media base is set: the site answers it from the bucket.
+        if (in_array($path, self::FIXED_PATHS, true) || isset($media[$path]) || isset($media[$this->urls->rewrite($path)])) {
             return true;
         }
         $slug = substr($path, 1);

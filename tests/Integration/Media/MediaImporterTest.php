@@ -45,7 +45,7 @@ final class MediaImporterTest extends TestCase
         $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true]);
         $p = $this->site->paths;
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
-        $lib = new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
+        $lib = new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new \ChatCms\Media\MediaUrl(), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
         $counting = function (string $u, string $ip, int $port, array $o) use ($transport): FetchResult {
             $this->transportCalls++;
             return $transport($u, $ip, $port, $o);
@@ -82,7 +82,7 @@ final class MediaImporterTest extends TestCase
         $limits = new MediaLimits($config, static fn (string $n): string => '-1', static fn (): array => ['webp' => true]);
         $p = $this->site->paths;
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
-        $lib = new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
+        $lib = new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new \ChatCms\Media\MediaUrl(), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
         $transport = static function (string $u, string $ip, int $port, array $o) use ($path): FetchResult {
             $in = fopen($path, 'rb');
             stream_copy_to_stream($in, $o['sink']);

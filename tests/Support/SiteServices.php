@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Support;
 
 use ChatCms\Draft\DraftService;
+use ChatCms\Media\MediaUrl;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\PreviewService;
 use ChatCms\Release\ReleaseService;
@@ -51,7 +52,7 @@ final class SiteServices
         $this->publishLock = new PublishLock($p);
         $this->audit = new AuditLog($p, $clock);
         $this->draft = new DraftService($this->schema, $this->validator, $this->entries, $this->manifests, $this->writeLock, $this->audit, $clock);
-        $this->renderer = new Renderer($p, $this->schema, $this->validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($p)], 'https://example.com');
+        $this->renderer = new Renderer($p, $this->schema, $this->validator, $this->entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($p)], 'https://example.com', new MediaUrl());
         $this->switch = new LiveSwitch($p, $this->manifests);
         $this->retention = new Retention($p, $this->manifests, $this->switch);
     }
@@ -70,7 +71,7 @@ final class SiteServices
     /** A renderer with the real routes plus the given extra providers. */
     public function rendererWith(\ChatCms\Render\RouteProvider ...$extra): Renderer
     {
-        return new Renderer($this->site->paths, $this->schema, $this->validator, $this->entries, new TwigFactory($this->site->paths), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($this->site->paths), ...$extra], 'https://example.com');
+        return new Renderer($this->site->paths, $this->schema, $this->validator, $this->entries, new TwigFactory($this->site->paths), [new PageRoutes(), new FixedRoutes(), new AssetRoutes($this->site->paths), ...$extra], 'https://example.com', new MediaUrl());
     }
 
     public function preview(?Renderer $renderer = null): PreviewService

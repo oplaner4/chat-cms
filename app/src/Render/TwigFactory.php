@@ -24,10 +24,11 @@ final class TwigFactory
             'cache' => $this->paths->cache() . '/twig',
             'auto_reload' => true,
         ]);
-        $markdown = new Markdown($mode->prefix());
+        $markdown = new Markdown($mode->prefix(), $c->urls);
         $prefix = $mode->prefix();
+        $urls = $c->urls;
         $twig->addFilter(new TwigFilter('markdown', static fn (string $md): string => $markdown->toHtml($md), ['is_safe' => ['html']]));
-        $twig->addFunction(new TwigFunction('url', static fn (mixed $path): string => is_string($path) && Links::isAllowed($path) ? Links::withPrefix($path, $prefix) : '#'));
+        $twig->addFunction(new TwigFunction('url', static fn (mixed $path): string => is_string($path) && Links::isAllowed($path) ? Links::forSite($path, $prefix, $urls) : '#'));
         $twig->addFunction(new TwigFunction('media', static fn (mixed $id): ?array => is_string($id) ? $c->media($id) : null));
         $templates = $this->paths->templates();
         $twig->addFunction(new TwigFunction('inline_css', static fn (string $name): string => self::inlineCss($templates, $name), ['is_safe' => ['html']]));

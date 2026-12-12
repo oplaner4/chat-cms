@@ -7,6 +7,7 @@ namespace ChatCms\Tests\Support;
 use ChatCms\App;
 use ChatCms\Config;
 use ChatCms\Fs;
+use ChatCms\Media\MediaUrl;
 use ChatCms\Media\S3\Bucket;
 use ChatCms\Paths;
 use ChatCms\Render\FixedRoutes;
@@ -122,7 +123,7 @@ final class TempSite
         $p = $this->paths;
         $this->writeTemplate('404.html.twig', $twig);
         $schema = SchemaRegistry::fromFile($p->schemaFile());
-        $renderer = new Renderer($p, $schema, new ContentValidator($schema), new EntryStore($p), new TwigFactory($p), [new PageRoutes(), new FixedRoutes(), ...$routes], 'https://example.com');
+        $renderer = new Renderer($p, $schema, new ContentValidator($schema), new EntryStore($p), new TwigFactory($p), [new PageRoutes(), new FixedRoutes(), ...$routes], 'https://example.com', new MediaUrl());
         $out = $mode === RenderMode::Live ? $p->rendered('r_0001') : $p->preview();
         $renderer->render(new Manifest(), $out, $mode);
         return $out;

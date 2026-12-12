@@ -122,6 +122,32 @@ final class MediaToolsTest extends TestCase
         }
     }
 
+    public function test_media_urls_are_not_prefixed_twice(): void
+    {
+        $png = ImageFixtures::png(20, 10);
+        $storage = ['driver' => 's3', 'endpoint' => 'https://s3.example.com', 'region' => 'eu-central-1', 'bucket' => 'media-bucket',
+            'access_key' => 'AKIAEXAMPLEKEY', 'secret_key' => 'secretExampleValue', 'public_url' => 'https://cdn.example.net/site-a'];
+        $h = McpHarness::create(
+            new SafeFetcher(static fn (string $host): array => ['93.184.216.34'], static fn (): FetchResult => new FetchResult(200, ['content-type' => 'image/png'], $png)),
+            ['media' => ['storage' => $storage, 'download_extensions' => ['ifc']]],
+            new FakeBucket(),
+        );
+        $this->h->destroy();
+        $this->h = $h;
+        $id = $h->call('import_media_from_url', ['url' => 'https://images.example.com/a.png', 'alt' => 'A square'], 'bob')['structured']['media_id'];
+        $got = $h->call('get_media', ['media_id' => $id], 'bob')['structured'];
+        self::assertSame("https://cdn.example.net/site-a/media/$id/original.png", $got['url']);
+        foreach ($got['variants'] as $u) {
+            self::assertStringStartsWith("https://cdn.example.net/site-a/media/$id/", $u);
+        }
+        self::assertStringStartsWith('https://cdn.example.net/site-a/media/', $h->call('list_media', [], 'bob')['structured']['media'][0]['url']);
+
+        $r = $h->call('request_upload', ['alt' => 'Model', 'purpose' => 'download'], 'bob')['structured'];
+        self::assertSame(201, $this->upload($r['url'], 'IFC data', 'Model.ifc'));
+        $listed = $h->call('check_upload', ['upload_id' => $r['upload_id']], 'bob')['structured']['media'];
+        self::assertSame('http://localhost:8080/_files/' . $listed['id'] . '/model.ifc', $listed['url']);
+    }
+
     public function test_request_upload_reports_the_configured_types(): void
     {
         $h = McpHarness::create(null, ['media' => ['types' => ['pdf']]]);

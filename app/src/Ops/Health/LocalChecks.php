@@ -9,6 +9,7 @@ use ChatCms\App;
 use ChatCms\Error\Busy;
 use ChatCms\Error\ContentInvalid;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Media\MediaUrl;
 use ChatCms\Render\ContentSnapshot;
 use ChatCms\Render\IslandFingerprint;
 use ChatCms\Render\StyleFingerprint;
@@ -353,7 +354,7 @@ final class LocalChecks
         try {
             foreach ($sets as $label => $manifest) {
                 try {
-                    ContentSnapshot::load($manifest, $app->entries, $app->schema, $validator);
+                    ContentSnapshot::load($manifest, $app->entries, $app->schema, $validator, new MediaUrl($app->config->mediaBase()));
                 } catch (ContentInvalid $e) {
                     foreach ($e->byEntry as $key => $errors) {
                         $first = $errors[0];

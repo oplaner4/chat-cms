@@ -215,7 +215,7 @@ final class UploadControllerTest extends TestCase
         $limits = new MediaLimits($config, static fn (string $n): string => '-1');
         $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
         $p = $this->site->paths;
-        $lib = new MediaLibrary($p, new LocalStore($p), new MediaProcessor($limits), $this->app->draft, $this->app->manifests, $this->app->entries,
+        $lib = new MediaLibrary($p, new LocalStore($p), new \ChatCms\Media\MediaUrl(), new MediaProcessor($limits), $this->app->draft, $this->app->manifests, $this->app->entries,
             new MediaReferences($p, $this->app->entries, $this->app->manifests), new WriteLock($p), $this->app->audit, $this->clock);
         return new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $lib, $limits, $html);
     }

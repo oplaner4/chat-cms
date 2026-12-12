@@ -251,8 +251,12 @@ final class MediaTools
         return ['media_id' => $id, 'deleted' => true];
     }
 
+    /** A site path made absolute; a URL that already is (media behind the media base) is kept. */
     private function absolute(string $sitePath): string
     {
+        if (preg_match('#^https?://#i', $sitePath) === 1) {
+            return $sitePath;
+        }
         return $this->config->baseUrl . $sitePath;
     }
 }

@@ -37,11 +37,12 @@ final class ContentSnapshot
         private array $redirects,
         private array $templates,
         private array $slugs,
+        public readonly MediaUrl $urls,
     ) {
     }
 
     /** @throws ContentInvalid listing every invalid entry */
-    public static function load(Manifest $m, EntryStore $e, SchemaRegistry $s, ContentValidator $v): self
+    public static function load(Manifest $m, EntryStore $e, SchemaRegistry $s, ContentValidator $v, MediaUrl $urls): self
     {
         $mediaExists = static fn (string $id): bool => isset($m->entries["media/$id"]);
         $invalid = [];
@@ -126,7 +127,7 @@ final class ContentSnapshot
             throw new ContentInvalid($invalid);
         }
         usort($pages, static fn (array $a, array $b): int => strcmp((string) $a['data']['slug'], (string) $b['data']['slug']));
-        return new self($m->id, $pages, $singletons, $media, $redirects, $templates, $slugs);
+        return new self($m->id, $pages, $singletons, $media, $redirects, $templates, $slugs, $urls);
     }
 
     private static function isSlug(string $slug): bool
@@ -184,10 +185,10 @@ final class ContentSnapshot
         }
         $variants = [];
         foreach ((array) ($d['variants'] ?? []) as $w => $file) {
-            $variants[$w] = '/media/' . $file;
+            $variants[$w] = $this->urls->variant((string) $file);
         }
         return [
-            'url' => MediaUrl::of($d),
+            'url' => $this->urls->of($d),
             'alt' => (string) $d['alt'],
             'width' => isset($d['width']) ? (int) $d['width'] : null,
             'height' => isset($d['height']) ? (int) $d['height'] : null,
@@ -197,7 +198,7 @@ final class ContentSnapshot
         ];
     }
 
-    /** @return array<string, true> every '/media/...' URL of a media entry or variant */
+    /** @return array<string, true> every URL of a media entry or variant, as media() gives it */
     public function mediaUrls(): array
     {
         $out = [];

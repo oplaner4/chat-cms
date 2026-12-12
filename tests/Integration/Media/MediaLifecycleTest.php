@@ -42,7 +42,7 @@ final class MediaLifecycleTest extends TestCase
             static fn (): array => ['webp' => true],
         );
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
-        $this->lib = new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
+        $this->lib = new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new \ChatCms\Media\MediaUrl(), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
     }
 
     protected function tearDown(): void
@@ -231,7 +231,7 @@ final class MediaLifecycleTest extends TestCase
             static fn (string $n): string => '-1',
             static fn (): array => ['webp' => true],
         );
-        $lib = new MediaLibrary($p, $store, new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries,
+        $lib = new MediaLibrary($p, $store, new \ChatCms\Media\MediaUrl(), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries,
             new MediaReferences($p, $this->s->entries, $this->s->manifests), $this->s->writeLock, $this->s->audit, $this->s->clock);
         $a = $lib->add(Actors::editor(), ImageFixtures::png(10, 10), 'a')->id;
         $b = $lib->add(Actors::editor(), ImageFixtures::png(11, 11), 'b')->id;
@@ -291,7 +291,7 @@ final class MediaLifecycleTest extends TestCase
             static fn (): array => ['webp' => true],
         );
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
-        return new MediaLibrary($p, new BothStores(new S3Store($bucket), new LocalStore($p), true), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
+        return new MediaLibrary($p, new BothStores(new S3Store($bucket), new LocalStore($p), true), new \ChatCms\Media\MediaUrl(), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
     }
 
     public function test_sweep_removes_objects_without_an_entry(): void
