@@ -6,7 +6,9 @@ namespace ChatCms\Tests\Integration\Media;
 
 use ChatCms\Auth\Http\Router;
 use ChatCms\Media\MediaController;
+use ChatCms\Media\MediaTier;
 use ChatCms\Media\S3\Bucket;
+use ChatCms\Media\S3\BucketResponder;
 use ChatCms\Media\S3\Fetched;
 use ChatCms\Media\S3\ObjectInfo;
 use ChatCms\Media\S3\S3Store;
@@ -302,5 +304,64 @@ final class MediaControllerTest extends TestCase
         $logged = (string) file_get_contents((string) $log);
         unlink((string) $log);
         self::assertStringContainsString('S3: network', $logged);
+    }
+    /** A bucket whose one object counts how often its body is read. */
+    private static function countingBucket(int &$reads): Bucket
+    {
+        return new class ($reads) implements Bucket {
+            public function __construct(public int &$reads)
+            {
+            }
+
+            public function put(string $key, mixed $body, string $contentType, ?string $disposition = null, ?\Closure $onProgress = null): void
+            {
+            }
+
+            public function head(string $key): ?ObjectInfo
+            {
+                return null;
+            }
+
+            public function get(string $key, ?string $range = null, ?string $ifNoneMatch = null, ?int $ifModifiedSince = null, ?string $ifMatch = null): Fetched
+            {
+                $chunks = (function (): \Generator {
+                    $this->reads++;
+                    yield str_repeat('x', 100);
+                })();
+                return new Fetched(200, 100, null, '"e"', 0, $chunks);
+            }
+
+            public function list(string $prefix): iterable
+            {
+                return [];
+            }
+
+            public function delete(array $keys): void
+            {
+            }
+        };
+    }
+
+    public function test_head_never_reads_the_body_from_the_bucket(): void
+    {
+        $reads = 0;
+        $s3 = new S3Store(self::countingBucket($reads));
+        $headers = (new Psr17Factory())->createResponse(200)->withHeader('Content-Type', 'image/jpeg');
+        $r = (new BucketResponder(new Psr17Factory()))->respond(new ServerRequest('HEAD', self::JPG), $s3, MediaTier::Public, 'm_000000000001', 'original.jpg', $headers);
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame('100', $r->getHeaderLine('Content-Length'));
+        self::assertSame('"e"', $r->getHeaderLine('ETag'));
+        self::assertSame('', (string) $r->getBody());
+        self::assertSame(0, $reads);
+
+        // Through the route too, and a GET still reads it.
+        $router = new Router();
+        (new MediaController($s3, true, new Psr17Factory()))->routes($router);
+        $head = $router->dispatch(new ServerRequest('HEAD', self::JPG));
+        self::assertSame('100', $head->getHeaderLine('Content-Length'));
+        self::assertSame('', (string) $head->getBody());
+        self::assertSame(0, $reads);
+        self::assertSame(str_repeat('x', 100), (string) $router->dispatch(new ServerRequest('GET', self::JPG))->getBody());
+        self::assertSame(1, $reads);
     }
 }

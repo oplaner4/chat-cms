@@ -11,10 +11,11 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * Answers a GET for one stored object from the bucket, with one `fetch` (two for an If-Range whose entity tag is
- * stale): the client's conditions and range are handed to S3, which decides 200, 206, 304 or 416. The body is
- * streamed from the bucket as it is sent. A 404 comes back as `$headers` with status 404 and no body, for the route
- * to answer with its own not-found page.
+ * Answers a GET or HEAD for one stored object from the bucket, with one `fetch` (two for an If-Range whose entity tag
+ * is stale): the client's conditions and range are handed to S3, which decides 200, 206, 304 or 416. The body is
+ * streamed from the bucket as it is sent; a HEAD gets the same status and headers with an empty body, and the
+ * bucket's body is never read (the unread answer is dropped). A 404 comes back as `$headers` with status 404 and no
+ * body, for the route to answer with its own not-found page.
  */
 final class BucketResponder
 {
@@ -36,7 +37,7 @@ final class BucketResponder
                 $fetched = $s->fetch($tier, $id, $name, null, $ifNoneMatch, $ifModifiedSince);
             }
             return match ($fetched->status) {
-                200, 206 => $this->body($this->described($headers, $fetched), $fetched),
+                200, 206 => $this->body($this->described($headers, $fetched), $fetched, strtoupper($r->getMethod()) === 'HEAD'),
                 304 => $this->described($headers, $fetched)->withStatus(304),
                 404 => $headers->withStatus(404),
                 416 => $this->unsatisfiable($headers, $s->sizeOf($tier, $id, $name)),
@@ -82,7 +83,7 @@ final class BucketResponder
         return $response;
     }
 
-    private function body(ResponseInterface $response, Fetched $f): ResponseInterface
+    private function body(ResponseInterface $response, Fetched $f, bool $head): ResponseInterface
     {
         $response = $response->withStatus($f->status);
         if ($f->length !== null) {
@@ -90,6 +91,9 @@ final class BucketResponder
         }
         if ($f->status === 206 && $f->contentRange !== null) {
             $response = $response->withHeader('Content-Range', $f->contentRange);
+        }
+        if ($head) {
+            return $response->withBody($this->http->createStream(''));   // Content-Length stays: the GET's length
         }
         return $response->withBody(new ChunkStream(self::logged($f->chunks), $f->length));
     }
