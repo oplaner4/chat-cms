@@ -40,7 +40,7 @@ final class TypeSniffer
             return self::zipType($bytes);
         }
         if (in_array($mime, self::ODF, true)) {
-            return ZipEntries::names($bytes) === null ? null : $mime;
+            return ZipEntries::names(new StringSource($bytes)) === null ? null : $mime;
         }
         if ($mime === 'text/plain' || $mime === 'text/csv') {
             return self::textType($bytes, $fileName);
@@ -108,11 +108,11 @@ final class TypeSniffer
      */
     private static function zipType(string $bytes): ?string
     {
-        $names = ZipEntries::names($bytes);
+        $names = ZipEntries::names(new StringSource($bytes));
         if ($names === null || !in_array('[Content_Types].xml', $names, true)) {
             return $names === null ? null : 'application/zip';
         }
-        $types = ZipEntries::read($bytes, '[Content_Types].xml', self::MAX_CONTENT_TYPES);
+        $types = ZipEntries::read(new StringSource($bytes), '[Content_Types].xml', self::MAX_CONTENT_TYPES);
         if ($types === null) {
             return null;
         }
