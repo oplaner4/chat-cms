@@ -46,6 +46,21 @@ final class BothStores implements MediaStore
         }
     }
 
+    /** Removes the id from `$main` only: the store that took the put, when a fresh upload is undone. */
+    public function removeMain(string $id): void
+    {
+        $this->main->remove($id);
+    }
+
+    /**
+     * Whether either store holds the id, whatever `$readOther` says: a purge must see a copy left in the other store
+     * (by a removal that failed there) to finish the job on a retry.
+     */
+    public function heldAnywhere(string $id): bool
+    {
+        return $this->main->tierOf($id) !== null || $this->other->tierOf($id) !== null;
+    }
+
     public function stored(): array
     {
         return $this->main->stored();

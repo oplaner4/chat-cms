@@ -117,13 +117,18 @@ final class S3UploadTest extends TestCase
     public function test_bucket_failure_leaves_nothing(): void
     {
         $app = $this->app();
-        $this->bucket->failOn = static fn (string $method): ?StorageError => $method === 'put' ? new StorageError('AccessDenied') : null;
+        // Every second put of an upload fails: a large JPEG has several objects, so the first one lands and must go.
+        $puts = 0;
+        $this->bucket->failOn = static function (string $method) use (&$puts): ?StorageError {
+            return $method === 'put' && ++$puts % 2 === 0 ? new StorageError('AccessDenied') : null;
+        };
         try {
-            $app->media->add(Actors::editor(), ImageFixtures::jpeg(40, 20), 'A cat');
+            $app->media->add(Actors::editor(), ImageFixtures::jpeg(1200, 800), 'A cat');
             self::fail('expected a StorageError');
         } catch (StorageError $e) {
             self::assertSame('AccessDenied', $e->s3Code);
         }
+        self::assertSame(2, $puts, 'one object was written before the failure');
         self::assertSame([], $app->media->list());
         self::assertSame([], $this->mediaEntries());
         self::assertSame([], $this->bucket->objects);
@@ -140,7 +145,7 @@ final class S3UploadTest extends TestCase
         $req = $f->createServerRequest('POST', 'https://example.com/upload?t=' . $issued['url_token'])
             ->withQueryParams(['t' => $issued['url_token']])
             ->withHeader('Content-Type', 'application/octet-stream')
-            ->withBody($f->createStream(ImageFixtures::jpeg(40, 20)));
+            ->withBody($f->createStream(ImageFixtures::jpeg(1200, 800)));
         $logged = $this->captureErrorLog(fn () => $c->receive($req), $res);
         self::assertSame(502, $res->getStatusCode());
         $raw = (string) $res->getBody();
@@ -161,7 +166,7 @@ final class S3UploadTest extends TestCase
         // The HTML form gets the same text.
         $html = $tickets->issue(self::ALICE, 'A cat', 'hero');
         $tmp = $this->site->root() . '/cat.jpg';
-        file_put_contents($tmp, ImageFixtures::jpeg(40, 20));
+        file_put_contents($tmp, ImageFixtures::jpeg(1200, 800));
         $req = $f->createServerRequest('POST', 'https://example.com/upload?t=' . $html['url_token'])
             ->withQueryParams(['t' => $html['url_token']])
             ->withHeader('Content-Type', 'multipart/form-data; boundary=----x')
@@ -273,6 +278,46 @@ final class S3UploadTest extends TestCase
         $app->media->delete(Actors::editor(), $id);
         self::assertTrue($app->media->purge(Actors::publisher(), $id, true)['purged']);
         self::assertDirectoryDoesNotExist($this->site->paths->media() . "/$id");
+        self::assertSame([], $this->bucket->objects);
+    }
+
+    public function test_undoing_an_upload_asks_only_the_store_that_took_it(): void
+    {
+        $app = $this->app('local');
+        // The entry cannot be written: entries/media is a file.
+        mkdir($this->site->paths->entries(), 0775, true);
+        file_put_contents($this->site->paths->entries() . '/media', 'x');
+        try {
+            $app->media->add(Actors::editor(), ImageFixtures::jpeg(40, 20), 'A cat');
+            self::fail('expected the entry to fail');
+        } catch (\RuntimeException $e) {
+            self::assertNotInstanceOf(StorageError::class, $e);
+        }
+        self::assertSame([], $this->localFolders(), 'the stored folder is removed');
+        self::assertSame([], $this->staged());
+        self::assertSame(0, $this->bucket->requests);
+    }
+
+    public function test_purge_during_a_bucket_outage_is_audited_and_finished_on_retry(): void
+    {
+        $app = $this->app('local');
+        $id = $app->media->add(Actors::editor(), ImageFixtures::jpeg(40, 20), 'A cat')->id;
+        self::assertNotNull($app->s3);
+        $app->s3->put($id, MediaTier::Public, $this->site->paths->media() . "/$id");
+        $app->media->delete(Actors::editor(), $id);
+        $this->bucket->failOn = static fn (string $method): ?StorageError => $method === 'delete' ? new StorageError('ServiceUnavailable') : null;
+        try {
+            $app->media->purge(Actors::publisher(), $id, true);
+            self::fail('expected a StorageError');
+        } catch (StorageError $e) {
+            self::assertSame('ServiceUnavailable', $e->s3Code);
+        }
+        self::assertSame($id, $app->audit->read(1, null, 'media.purge')[0]['details']['id'] ?? null);
+        self::assertDirectoryDoesNotExist($this->site->paths->media() . "/$id");
+        self::assertArrayHasKey("media/$id/original.jpg", $this->bucket->objects);
+
+        $this->bucket->failOn = null;
+        self::assertTrue($app->media->purge(Actors::publisher(), $id, true)['purged']);
         self::assertSame([], $this->bucket->objects);
     }
 
