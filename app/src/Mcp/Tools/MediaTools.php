@@ -91,7 +91,7 @@ final class MediaTools
             $def('purge_media', 'Delete a file for good',
                 'Delete the file itself, for takedowns; publishers only; ask the user first. Without confirm it only reports the impact: live_affected, the releases and entry versions that use it, and used_in_draft (draft entries using it; confirm is refused until they no longer do). With confirm: true it deletes the file.',
                 $schema(['media_id' => $mediaId, 'confirm' => ['type' => 'boolean']], ['media_id']),
-                ['destructive' => true], fn (ToolArgs $a, Actor $u): array => $this->media->purge($u, $a->string('media_id'), $a->bool('confirm', false)),
+                ['destructive' => true], fn (ToolArgs $a, Actor $u): array => $this->purge($a, $u),
                 Role::Publisher),
         ];
     }
@@ -186,6 +186,19 @@ final class MediaTools
             throw new MediaRejected('storage_error', $e->forPeople());
         }
         return ['media_id' => $r->id, 'deduplicated' => $r->deduplicated, 'warnings' => $r->warnings, 'media' => $this->get($r->id)];
+    }
+
+    /**
+     * A bucket failure is told as it is for uploads: its S3 code and the advice, nothing more.
+     * @return array<string,mixed>
+     */
+    private function purge(ToolArgs $a, Actor $u): array
+    {
+        try {
+            return $this->media->purge($u, $a->string('media_id'), $a->bool('confirm', false));
+        } catch (StorageError $e) {
+            throw new MediaRejected('storage_error', $e->forPeople());
+        }
     }
 
     /** @return array<string,mixed> */

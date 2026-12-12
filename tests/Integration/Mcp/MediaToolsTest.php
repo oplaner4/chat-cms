@@ -122,6 +122,32 @@ final class MediaToolsTest extends TestCase
         }
     }
 
+    public function test_purge_during_a_bucket_outage_is_a_tool_error_without_keys(): void
+    {
+        $png = ImageFixtures::png(20, 10);
+        $bucket = new FakeBucket();
+        $storage = ['driver' => 's3', 'endpoint' => 'https://s3.example.com', 'region' => 'eu-central-1', 'bucket' => 'media-bucket', 'access_key' => 'AKIAEXAMPLEKEY', 'secret_key' => 'secretExampleValue'];
+        $h = McpHarness::create(
+            new SafeFetcher(static fn (string $host): array => ['93.184.216.34'], static fn (): FetchResult => new FetchResult(200, ['content-type' => 'image/png'], $png)),
+            ['media' => ['storage' => $storage]],
+            $bucket,
+        );
+        try {
+            $id = $h->call('import_media_from_url', ['url' => 'https://images.example.com/a.png', 'alt' => 'A square'])['structured']['media_id'];
+            self::assertFalse($h->call('delete_media', ['media_id' => $id])['is_error']);
+            $bucket->failOn = static fn (string $method): ?StorageError => $method === 'delete' ? new StorageError('ServiceUnavailable') : null;
+            $r = $h->call('purge_media', ['media_id' => $id, 'confirm' => true]);
+            self::assertTrue($r['is_error']);
+            self::assertSame('MediaRejected', $r['structured']['error']);
+            self::assertSame('storage_error', $r['structured']['details']['reason'] ?? null);
+            self::assertStringContainsString('(ServiceUnavailable)', $r['text']);
+            self::assertStringNotContainsString('AKIAEXAMPLEKEY', json_encode($r) ?: '');
+            self::assertStringNotContainsString('secretExampleValue', json_encode($r) ?: '');
+        } finally {
+            $h->destroy();
+        }
+    }
+
     public function test_media_urls_are_not_prefixed_twice(): void
     {
         $png = ImageFixtures::png(20, 10);
