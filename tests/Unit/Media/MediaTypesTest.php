@@ -98,7 +98,11 @@ final class MediaTypesTest extends TestCase
         foreach ($expected as $name => $type) {
             self::assertSame($type, MediaTypes::contentTypeOfFile($name), $name);
         }
-        self::assertCount(count(MediaTypes::catalogueNames()) + 5, $expected, 'one file of every catalogue type');
+        self::assertSame(
+            ['jpeg', 'png', 'webp', 'gif', 'pdf', 'zip', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'csv', 'txt', 'mp4'],
+            MediaTypes::catalogueNames(),
+            'one a.<ext> file above for every catalogue type',
+        );
     }
 
     public function test_inline_files_are_the_four_image_types(): void
