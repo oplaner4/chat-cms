@@ -5,16 +5,18 @@ declare(strict_types=1);
 namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
-use ChatCms\App;
-use ChatCms\Auth\AuthStore;
+use ChatCms\Config;
 use ChatCms\Error\NotFound;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
+use ChatCms\Media\MediaImporter;
+use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
+use ChatCms\Store\ManifestStore;
 
 /** Tools for images and files: upload links, import from a URL, and the media library. URLs are absolute. */
 final class MediaTools
@@ -35,13 +37,14 @@ final class MediaTools
         'server_error' => 'the server failed while storing it',
     ];
 
-    private readonly UploadTickets $tickets;
-    private readonly MediaLimits $limits;
-
-    public function __construct(private readonly App $app, ?UploadTickets $tickets = null, ?MediaLimits $limits = null)
-    {
-        $this->tickets = $tickets ?? new UploadTickets(new AuthStore($app->paths, $app->clock), $app->clock);
-        $this->limits = $limits ?? new MediaLimits($app->config);
+    public function __construct(
+        private readonly MediaLibrary $media,
+        private readonly MediaImporter $importer,
+        private readonly ManifestStore $manifests,
+        private readonly Config $config,
+        private readonly UploadTickets $tickets,
+        private readonly MediaLimits $limits,
+    ) {
     }
 
     /** @return list<ToolDefinition> */
@@ -84,7 +87,7 @@ final class MediaTools
             $def('purge_media', 'Delete a file for good',
                 'Delete the file itself, for takedowns; publishers only; ask the user first. Without confirm it only reports the impact: live_affected, the releases and entry versions that use it, and used_in_draft (draft entries using it; confirm is refused until they no longer do). With confirm: true it deletes the file.',
                 $schema(['media_id' => $mediaId, 'confirm' => ['type' => 'boolean']], ['media_id']),
-                ['destructive' => true], fn (ToolArgs $a, Actor $u): array => $this->app->media->purge($u, $a->string('media_id'), $a->bool('confirm', false)),
+                ['destructive' => true], fn (ToolArgs $a, Actor $u): array => $this->media->purge($u, $a->string('media_id'), $a->bool('confirm', false)),
                 Role::Publisher),
         ];
     }
@@ -107,7 +110,7 @@ final class MediaTools
             throw new ValidationFailed($errors);
         }
         $t = $this->tickets->issue($a->claims(), $alt, $purpose);
-        $url = $this->app->config->baseUrl . '/upload?t=' . $t['url_token'];
+        $url = $this->config->baseUrl . '/upload?t=' . $t['url_token'];
         $downloads = $this->limits->downloads()->list();
         $hint = sprintf('If you can read the file yourself: curl --data-binary @<file> -H "Content-Type: application/octet-stream" -H "X-File-Name: <the file\'s name, percent-encoded>" "%s". The answer is JSON. Otherwise give the user the url.', $url);
         if ($downloads !== []) {
@@ -172,7 +175,7 @@ final class MediaTools
     /** @return array<string,mixed> */
     private function import(ToolArgs $a, Actor $u): array
     {
-        $r = $this->app->mediaImporter->import($u, $a->string('url'), $a->string('alt'), $a->optionalString('caption'));
+        $r = $this->importer->import($u, $a->string('url'), $a->string('alt'), $a->optionalString('caption'));
         return ['media_id' => $r->id, 'deduplicated' => $r->deduplicated, 'warnings' => $r->warnings, 'media' => $this->get($r->id)];
     }
 
@@ -192,13 +195,13 @@ final class MediaTools
             throw new ValidationFailed($errors);
         }
         $total = 0;
-        foreach (array_keys($this->app->manifests->draft()->entries) as $key) {
+        foreach (array_keys($this->manifests->draft()->entries) as $key) {
             if (preg_match('#^media/m_[0-9a-f]{12}$#D', (string) $key) === 1) {
                 $total++;
             }
         }
         $items = [];
-        foreach ($this->app->media->list($limit, $offset) as $m) {
+        foreach ($this->media->list($limit, $offset) as $m) {
             $m['url'] = $this->absolute($m['url']);
             $items[] = $m;
         }
@@ -208,7 +211,7 @@ final class MediaTools
     /** @return array<string,mixed> */
     private function get(string $id): array
     {
-        $m = $this->app->media->get($id);
+        $m = $this->media->get($id);
         $m['url'] = $this->absolute($m['url']);
         $variants = [];
         foreach ($m['variants'] as $w => $path) {
@@ -228,19 +231,19 @@ final class MediaTools
         if ($alt === null && $caption === null) {
             throw new ValidationFailed([new FieldError('/alt', 'pass alt, caption or both')]);
         }
-        return ['media_id' => $id, 'version' => $this->app->media->update($u, $id, $base, $alt, $caption)];
+        return ['media_id' => $id, 'version' => $this->media->update($u, $id, $base, $alt, $caption)];
     }
 
     /** @return array<string,mixed> */
     private function delete(ToolArgs $a, Actor $u): array
     {
         $id = $a->string('media_id');
-        $this->app->media->delete($u, $id);
+        $this->media->delete($u, $id);
         return ['media_id' => $id, 'deleted' => true];
     }
 
     private function absolute(string $sitePath): string
     {
-        return $this->app->config->baseUrl . $sitePath;
+        return $this->config->baseUrl . $sitePath;
     }
 }

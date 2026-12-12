@@ -5,17 +5,17 @@ declare(strict_types=1);
 namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
-use ChatCms\App;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
+use ChatCms\Store\AuditLog;
 
 /** Publisher-only administration tools. */
 final class AdminTools
 {
-    public function __construct(private readonly App $app)
+    public function __construct(private readonly AuditLog $audit)
     {
     }
 
@@ -37,7 +37,7 @@ final class AdminTools
             throw new ValidationFailed([new FieldError('/limit', 'must be between 1 and 200')]);
         }
         $entries = [];
-        foreach ($this->app->audit->read($limit, $a->optionalString('user'), $a->optionalString('action')) as $r) {
+        foreach ($this->audit->read($limit, $a->optionalString('user'), $a->optionalString('action')) as $r) {
             $d = $r['details'] ?? [];
             $entries[] = ['at' => $r['at'], 'user' => $r['userName'] ?? null, 'user_id' => $r['userId'] ?? null, 'role' => $r['role'] ?? null, 'client' => $r['client'] ?? null, 'action' => $r['action'], 'details' => $d === [] ? new \stdClass() : $d];
         }

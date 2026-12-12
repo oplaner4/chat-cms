@@ -8,14 +8,7 @@ use ChatCms\App;
 use ChatCms\Mcp\Auth\OncePerRequestTokenValidator;
 use ChatCms\Mcp\Auth\SdkValidatorAdapter;
 use ChatCms\Mcp\Auth\TokenValidator;
-use ChatCms\Mcp\Tools\AdminTools;
-use ChatCms\Mcp\Tools\DraftTools;
-use ChatCms\Mcp\Tools\EntryTools;
-use ChatCms\Mcp\Tools\MediaTools;
-use ChatCms\Mcp\Tools\OpsTools;
-use ChatCms\Mcp\Tools\ReleaseTools;
-use ChatCms\Mcp\Tools\SiteTools;
-use ChatCms\Mcp\Tools\UserTools;
+use ChatCms\Mcp\Tools\ToolCatalog;
 use ChatCms\Ops\CanonicalHost;
 use ChatCms\Role;
 use ChatCms\SystemClock;
@@ -130,16 +123,7 @@ final class McpEndpoint
     /** @return list<ToolDefinition> */
     private function definitions(): array
     {
-        return [
-            ...(new SiteTools($this->app))->definitions(),
-            ...(new EntryTools($this->app))->definitions(),
-            ...(new DraftTools($this->app))->definitions(),
-            ...(new MediaTools($this->app))->definitions(),
-            ...(new ReleaseTools($this->app))->definitions(),
-            ...(new AdminTools($this->app))->definitions(),
-            ...(new UserTools($this->app))->definitions(),
-            ...(new OpsTools($this->app))->definitions(),
-        ];
+        return ToolCatalog::definitions($this->app, $this->app->healthCheck(), $this->app->exporter());
     }
 
     private function siteName(): ?string

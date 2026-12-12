@@ -9,7 +9,7 @@ use ChatCms\Auth\AuthStore;
 use ChatCms\Config;
 use ChatCms\Mcp\ErrorPresenter;
 use ChatCms\Mcp\ToolRunner;
-use ChatCms\Mcp\Tools\MediaTools;
+use ChatCms\Mcp\Tools\ToolCatalog;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
 use ChatCms\Auth\FetchResult;
@@ -180,7 +180,7 @@ final class MediaToolsTest extends TestCase
             $app->installer->install();
             $runner = new ToolRunner(new ActorResolver($app->config, $app->users), new ErrorPresenter($app->paths, $clock));
             $tool = null;
-            foreach ((new MediaTools($app))->definitions() as $d) {
+            foreach (ToolCatalog::definitions($app, $app->healthCheck(), $app->exporter()) as $d) {
                 $tool = $d->name === 'request_upload' ? $d : $tool;
             }
             $claims = ['provider' => 'my:idp', 'uid' => 'u:1', 'client' => 'some client'];

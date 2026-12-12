@@ -5,25 +5,27 @@ declare(strict_types=1);
 namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
-use ChatCms\App;
+use ChatCms\Draft\DraftService;
 use ChatCms\Error\NotFound;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Role;
+use ChatCms\Schema\SchemaRegistry;
 use ChatCms\Schema\TypeDef;
+use ChatCms\Store\ManifestStore;
 use ChatCms\Store\VersionMeta;
 
 /** Tools to read and edit draft entries. The domain enforces permissions, versions and validation. */
 final class EntryTools
 {
-    public function __construct(private readonly App $app)
+    public function __construct(private readonly SchemaRegistry $schema, private readonly DraftService $draft, private readonly ManifestStore $manifests)
     {
     }
 
     /** @return list<ToolDefinition> */
     public function definitions(): array
     {
-        $read = array_map(static fn (TypeDef $t): string => $t->name, $this->app->schema->types());
+        $read = array_map(static fn (TypeDef $t): string => $t->name, $this->schema->types());
         $write = array_values(array_filter($read, static fn (string $n): bool => $n !== 'media'));
         $type = static fn (array $enum): array => ['type' => 'string', 'enum' => $enum];
         $id = ['type' => 'string'];
@@ -55,7 +57,7 @@ final class EntryTools
     private function list(ToolArgs $a): array
     {
         $entries = [];
-        foreach ($this->app->draft->list($a->optionalString('type')) as $s) {
+        foreach ($this->draft->list($a->optionalString('type')) as $s) {
             $entries[] = ['key' => $s->key, 'type' => $s->type, 'id' => $s->id, 'version' => $s->version, 'changed' => $s->changed, 'last_by' => $s->lastByName, 'slug' => $s->slug];
         }
         return ['entries' => $entries];
@@ -66,12 +68,12 @@ final class EntryTools
     {
         $type = $a->string('type');
         $id = $a->string('id');
-        $e = $this->app->draft->get($type, $id, $a->optionalInt('version'));
+        $e = $this->draft->get($type, $id, $a->optionalInt('version'));
         return [
             'type' => $e->type,
             'id' => $e->id,
             'version' => $e->version,
-            'draft_version' => $this->app->manifests->draft()->version($type, $id),
+            'draft_version' => $this->manifests->draft()->version($type, $id),
             'data' => $e->data === [] ? new \stdClass() : $e->data,   // {} on the wire, not []
             'meta' => $this->meta($e->meta),
         ];
@@ -82,7 +84,7 @@ final class EntryTools
     {
         $type = $a->string('type');
         $id = $a->string('id');
-        $v = $this->app->draft->save($u, $type, $id, $a->object('data'), $a->optionalInt('base_version'), $a->optionalString('note'));
+        $v = $this->draft->save($u, $type, $id, $a->object('data'), $a->optionalInt('base_version'), $a->optionalString('note'));
         return ['key' => "$type/$id", 'version' => $v, 'draft_revision' => $this->revision()];
     }
 
@@ -91,7 +93,7 @@ final class EntryTools
     {
         $type = $a->string('type');
         $id = $a->string('id');
-        $v = $this->app->draft->patch($u, $type, $id, $a->list('ops'), $a->int('base_version'), $a->optionalString('note'));
+        $v = $this->draft->patch($u, $type, $id, $a->list('ops'), $a->int('base_version'), $a->optionalString('note'));
         return ['key' => "$type/$id", 'version' => $v, 'draft_revision' => $this->revision()];
     }
 
@@ -101,7 +103,7 @@ final class EntryTools
         $type = $a->string('type');
         $id = $a->string('id');
         $base = $a->int('base_version');
-        $this->app->draft->delete($u, $type, $id, $base);
+        $this->draft->delete($u, $type, $id, $base);
         return ['key' => "$type/$id", 'deleted_version' => $base, 'draft_revision' => $this->revision()];
     }
 
@@ -109,7 +111,7 @@ final class EntryTools
     private function history(ToolArgs $a): array
     {
         $versions = [];
-        foreach ($this->app->draft->history($a->string('type'), $a->string('id')) as $e) {
+        foreach ($this->draft->history($a->string('type'), $a->string('id')) as $e) {
             $versions[] = ['version' => $e->version] + $this->meta($e->meta);
         }
         return ['versions' => $versions];
@@ -121,13 +123,13 @@ final class EntryTools
         $type = $a->string('type');
         $id = $a->string('id');
         $from = $a->int('version');
-        $v = $this->app->draft->restore($u, $type, $id, $from);
+        $v = $this->draft->restore($u, $type, $id, $from);
         return ['key' => "$type/$id", 'version' => $v, 'restored_from' => $from, 'draft_revision' => $this->revision()];
     }
 
     private function revision(): int
     {
-        return $this->app->manifests->draft()->revision;
+        return $this->manifests->draft()->revision;
     }
 
     /** @return array{by:string, at:string, client:string, note:?string} */
