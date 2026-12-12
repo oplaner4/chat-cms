@@ -736,6 +736,24 @@ final class ReleaseServiceTest extends TestCase
         self::assertSame([], glob($this->site->paths->public . '/releases/.r_*', GLOB_NOSORT) ?: []);
     }
 
+    public function test_rollback_to_the_live_release_leaves_its_folder_alone(): void
+    {
+        $this->rel->publish(Actors::publisher(), 'one', $this->rev());
+        $index = $this->site->paths->rendered('r_0001') . '/index.html';
+        file_put_contents($index, 'as rendered');
+        touch($index, 1_000_000_000);
+        clearstatcache();
+
+        $this->services(self::CDN)->releases()->rollback(Actors::publisher(), 'r_0001');
+
+        clearstatcache();
+        self::assertSame('r_0001', $this->switch->liveId());
+        self::assertSame('as rendered', file_get_contents($index));
+        self::assertSame(1_000_000_000, filemtime($index));
+        self::assertSame('', $this->manifests->release('r_0001')->mediaBase);
+        self::assertSame('release.rollback', $this->audit->read(1)[0]['action']);
+    }
+
     public function test_rollback_with_the_same_base_does_not_render(): void
     {
         $rel = $this->services(self::CDN)->releases();
