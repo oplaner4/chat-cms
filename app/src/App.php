@@ -14,7 +14,6 @@ use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
-use ChatCms\Media\MediaStore;
 use ChatCms\Media\S3\AsyncAwsBucket;
 use ChatCms\Media\S3\Bucket;
 use ChatCms\Media\S3\S3Store;
@@ -98,23 +97,19 @@ final class App
         $preview = new PreviewService($p, $manifests, $renderer, $writeLock);
         $installer = new Installer($draft, $releases, $manifests, $p, $clock, $validator);
         $limits = new MediaLimits($c);
-        $s3 = $c->storage === null ? null : new S3Store($bucket ?? new AsyncAwsBucket($c->storage), $c->storage->prefix);
+        // Local disk alone without media.storage; with it, new media goes to the driver's store and removal clears both.
+        $s3 = null;
+        $store = new LocalStore($p);
+        if ($c->storage !== null) {
+            $s3 = new S3Store($bucket ?? new AsyncAwsBucket($c->storage), $c->storage->prefix);
+            $store = $c->storage->isS3() ? new BothStores($s3, $store, true) : new BothStores($store, $s3, false);
+        }
         $media = new MediaLibrary(
-            $p, self::mediaStore($p, $c, $s3), new MediaProcessor($limits), $draft, $manifests, $entries,
+            $p, $store, new MediaProcessor($limits), $draft, $manifests, $entries,
             new MediaReferences($p, $entries, $manifests), $writeLock, $audit, $clock,
         );
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,
             new MediaImporter($fetcher ?? new SafeFetcher(), $media, $limits, $c), new UserStore($p, $writeLock), $s3);
-    }
-
-    /** Local disk alone without media.storage; with it, new media goes to the driver's store and removal clears both. */
-    private static function mediaStore(Paths $p, Config $c, ?S3Store $s3): MediaStore
-    {
-        $local = new LocalStore($p);
-        if ($s3 === null || $c->storage === null) {
-            return $local;
-        }
-        return $c->storage->isS3() ? new BothStores($s3, $local, true) : new BothStores($local, $s3, false);
     }
 
     /** The hourly clean-up (no OAuth server is booted, so it never creates keys). */

@@ -90,4 +90,16 @@ final class BothStoresTest extends TestCase
         self::assertNull($blind->tierOf(self::ID));
         self::assertSame(0, $this->otherBucket->requests);
     }
+
+    public function test_remove_main_and_held_anywhere(): void
+    {
+        (new S3Store($this->mainBucket))->put(self::ID, MediaTier::Public, $this->staging);
+        (new S3Store($this->otherBucket))->put(self::ID, MediaTier::Public, $this->staging);
+        $blind = $this->both(false);
+        $blind->removeMain(self::ID);
+        self::assertSame([], $this->mainBucket->objects);
+        self::assertNotSame([], $this->otherBucket->objects, 'the other store is not asked');
+        self::assertFalse($blind->exists(self::ID));
+        self::assertTrue($blind->heldAnywhere(self::ID), 'whatever readOther says');
+    }
 }

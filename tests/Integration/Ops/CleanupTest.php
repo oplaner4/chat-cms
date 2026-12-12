@@ -272,4 +272,57 @@ final class CleanupTest extends TestCase
         self::assertDirectoryDoesNotExist($orphan);
         self::assertFileDoesNotExist($this->site->paths->data . '/media-sweep-last');
     }
+
+    public function test_failed_bucket_listing_retries_next_run(): void
+    {
+        $bucket = new FakeBucket();
+        $lists = 0;
+        $down = true;
+        $bucket->failOn = static function (string $method, string $key) use (&$lists, &$down): ?StorageError {
+            if ($method === 'list' && $key === 'media/') {
+                $lists++;
+                return $down ? new StorageError('ServiceUnavailable') : null;
+            }
+            return null;
+        };
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret');
+        $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS, storage: $storage), $this->clock, null, $bucket);
+        $c = new Cleanup($app, $this->clock);
+        $stamp = $this->site->paths->data . '/media-sweep-last';
+
+        self::assertSame(-1, $c->run()['abandoned_media']);
+        self::assertFileDoesNotExist($stamp, 'no stamp kept for a sweep that could not list');
+
+        $down = false;
+        $this->clock->advance('+1 hour');
+        self::assertSame(0, $c->run()['abandoned_media']);
+        self::assertSame(2, $lists, 'the next hourly run lists again');
+        $good = (string) file_get_contents($stamp);
+
+        // A later failure puts the earlier stamp back.
+        $down = true;
+        $this->clock->advance('+25 hours');
+        self::assertSame(-1, $c->run()['abandoned_media']);
+        self::assertSame($good, file_get_contents($stamp));
+    }
+
+    public function test_local_driver_with_storage_sweeps_every_run_without_bucket_requests(): void
+    {
+        $bucket = new FakeBucket();
+        $storage = new StorageConfig('local', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret');
+        $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS, storage: $storage), $this->clock, null, $bucket);
+        $c = new Cleanup($app, $this->clock);
+        $c->run();
+        $this->clock->advance('+1 hour');
+        $c->run();
+        self::assertSame(0, $bucket->requests);
+        self::assertFileDoesNotExist($this->site->paths->data . '/media-sweep-last');
+
+        $orphan = $this->site->paths->media() . '/m_bbbbbbbbbbbb';
+        mkdir($orphan, 0775, true);
+        touch($orphan, time() - 8 * 86400);
+        $this->clock->advance('+1 hour');
+        self::assertSame(1, $c->run()['abandoned_media'], 'swept on the next hourly run');
+        self::assertDirectoryDoesNotExist($orphan);
+    }
 }

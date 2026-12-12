@@ -173,7 +173,8 @@ final class MediaLibrary
             // A fresh id cannot be referenced yet, unless the draft was already saved before the failure.
             if (!$this->draft->mediaExists($id)) {
                 try {
-                    $this->store->remove($id);
+                    // Only the store that took the put: with driver local, no request to the bucket.
+                    $this->store instanceof BothStores ? $this->store->removeMain($id) : $this->store->remove($id);
                 } catch (\Throwable) {
                     // the original failure is the one to report; the sweep finds what is left
                 }
@@ -285,7 +286,7 @@ final class MediaLibrary
         }
         Ids::mediaId($id);
         return $this->lock->run(function () use ($a, $id, $confirm): array {
-            $stored = $this->store->tierOf($id) !== null;
+            $stored = $this->store instanceof BothStores ? $this->store->heldAnywhere($id) : $this->store->tierOf($id) !== null;
             $known = $this->draft->mediaExists($id) || $stored;
             if (!$known) {
                 throw new NotFound("media/$id");
@@ -303,10 +304,15 @@ final class MediaLibrary
                 throw new MediaInUse($id, $impact['used_in_draft']);
             }
             $this->draft->removeMedia($a, $id, 'media.purge_entry', true);
-            if ($stored) {
-                $this->store->remove($id);
+            try {
+                if ($stored) {
+                    $this->store->remove($id);
+                }
+            } finally {
+                // Audited even when a store failed (a bucket outage): the entry is gone and a copy may be; a retry
+                // sees what is left and finishes.
+                $this->audit->append($a, 'media.purge', ['id' => $id] + $impact);
             }
-            $this->audit->append($a, 'media.purge', ['id' => $id] + $impact);
             return ['purged' => true] + $impact;
         });
     }

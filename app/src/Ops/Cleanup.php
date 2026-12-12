@@ -9,6 +9,7 @@ use ChatCms\Auth\AuthStore;
 use ChatCms\Clock;
 use ChatCms\Error\Busy;
 use ChatCms\Fs;
+use ChatCms\Media\S3\StorageError;
 use ChatCms\Release\Retention;
 use ChatCms\Store\LockFile;
 use ChatCms\Store\PublishLock;
@@ -80,11 +81,20 @@ final class Cleanup
         )));
         $result['abandoned_media'] = $this->step('abandoned_media', function () use ($app, &$stagingStale): int {
             $stagingStale = $this->countStaleStaging();   // cleared right after, by either branch
-            if (!$this->sweepDue()) {
+            $previous = null;
+            if (!$this->sweepDue($previous)) {
                 $app->media->clearStaleStaging();
                 return 0;
             }
-            return count($app->media->sweepAbandoned());
+            try {
+                return count($app->media->sweepAbandoned());
+            } catch (StorageError $e) {
+                // The bucket could not be listed: nothing was swept, so the stamp goes back and the next hourly run
+                // tries again instead of waiting a day. Stale staging is still cleared.
+                $this->restoreSweepStamp($previous);
+                $app->media->clearStaleStaging();
+                throw $e;
+            }
         });
         $result['staging'] = $result['abandoned_media'] < 0 ? -1 : max(0, $stagingStale - $this->countStaleStaging());
         $result['exports'] = $this->step('exports', fn (): int => $this->removeOldExports());
@@ -94,9 +104,9 @@ final class Cleanup
     /**
      * Whether the media sweep runs now: always when listing the store costs nothing (sweepEvery 0), else when
      * data/media-sweep-last (a unix time) is at least sweepEvery() seconds ago, missing, unreadable or in the future;
-     * then it is stamped first, like data/cleanup-last.
+     * then it is stamped first, like data/cleanup-last, and `$previous` gets the stamp it replaced (null: none).
      */
-    private function sweepDue(): bool
+    private function sweepDue(?string &$previous): bool
     {
         $every = $this->app->media->sweepEvery();
         if ($every <= 0) {
@@ -104,11 +114,23 @@ final class Cleanup
         }
         $file = $this->app->paths->data . '/media-sweep-last';
         $now = $this->clock->now()->getTimestamp();
-        $last = trim((string) @file_get_contents($file));
+        $raw = @file_get_contents($file);
+        $last = trim((string) $raw);
         if (preg_match('/^\d{1,12}$/D', $last) === 1 && $now >= (int) $last && $now - (int) $last < $every) {
             return false;
         }
+        $previous = $raw === false ? null : $raw;
         return @file_put_contents($file, (string) $now, LOCK_EX) !== false;   // cannot record it: skip rather than list every hour
+    }
+
+    private function restoreSweepStamp(?string $previous): void
+    {
+        $file = $this->app->paths->data . '/media-sweep-last';
+        if ($previous === null) {
+            @unlink($file);
+        } else {
+            @file_put_contents($file, $previous, LOCK_EX);
+        }
     }
 
     /** @param \Closure(): int $fn @return int 0 (skipped until the next run) while a publish is running */
