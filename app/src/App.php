@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms;
 
 use ChatCms\Draft\DraftService;
+use ChatCms\Error\SchemaError;
 use ChatCms\Install\Installer;
 use ChatCms\Auth\SafeFetcher;
 use ChatCms\Media\BothStores;
@@ -34,6 +35,7 @@ use ChatCms\Ops\Export\SiteRestorer;
 use ChatCms\Ops\Health\HealthCheck;
 use ChatCms\Ops\Health\HttpProbes;
 use ChatCms\Ops\Health\LocalChecks;
+use ChatCms\Ops\MediaPush;
 use ChatCms\Ops\Setup;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\PreviewService;
@@ -130,6 +132,18 @@ final class App
     public function setup(): Setup
     {
         return new Setup($this->config, $this->installer, $this->paths, $this->clock);
+    }
+
+    /**
+     * cms media push.
+     * @throws SchemaError without media.storage
+     */
+    public function mediaPush(): MediaPush
+    {
+        if ($this->s3 === null) {
+            throw new SchemaError('Config: media.storage is not set');
+        }
+        return new MediaPush($this->paths, $this->s3, $this->entries);
     }
 
     /** cms restore. */

@@ -44,6 +44,9 @@ const USAGE = <<<'TXT'
                Revoke every sign-in of one person (e.g. github:1234): tokens and browser sessions
       restore <zip> [--replace]
                Restore a backup, then re-render the live release; --replace is needed on an installed site
+      media push [--remove-local]
+               Copy the local media into the bucket of media.storage (files already there are skipped);
+               --remove-local (with driver 's3') deletes the local files the bucket holds instead
 
     TXT;
 
@@ -71,8 +74,10 @@ if (in_array($command, ['help', '-h', '--help'], true)) {
     fwrite(STDOUT, USAGE);
     exit(0);
 }
-// restore takes the zip and an optional --replace, revoke-user one provider:id; every other command takes nothing.
+// restore takes the zip and an optional --replace, revoke-user one provider:id, media push an optional --remove-local;
+// every other command takes nothing.
 $valid = match ($command) {
+    'media' => ($argv[2] ?? null) === 'push' && (count($argv) === 3 || (count($argv) === 4 && $argv[3] === '--remove-local')),
     'restore' => (count($argv) === 3 || (count($argv) === 4 && $argv[3] === '--replace')) && !str_starts_with($argv[2], '-'),
     'revoke-user' => count($argv) === 3 && preg_match('/^[a-z][a-z0-9_-]*:\S+$/D', $argv[2]) === 1,
     default => in_array($command, ['init', 'render', 'status', 'check', 'gc', 'backup'], true) && count($argv) === 2,
@@ -146,6 +151,28 @@ try {
             }
             if ($chat !== null) {
                 echo "Warning: $argv[2] is still on the chat list (role {$chat->role->value}); remove them with remove_user or they keep access.\n";
+            }
+            break;
+        case 'media':
+            $push = $app->mediaPush();
+            $print = static function (string $line): void {
+                echo "$line\n";
+            };
+            if (($argv[3] ?? null) === '--remove-local') {
+                // With driver local the site still serves the local files: the bucket copies are not in use yet.
+                if ($app->config->storage?->isS3() !== true) {
+                    throw new \RuntimeException("--remove-local deletes the files the site serves while media.storage.driver is 'local'; set media.storage.driver to 's3' first");
+                }
+                $push->probe();
+                $n = $push->removeLocal($print);
+                echo "Removed {$n['removed']} files and {$n['folders']} folders, kept {$n['kept']}\n";
+                break;
+            }
+            $push->probe();
+            $n = $push->push($print);
+            echo "Uploaded {$n['uploaded']}, already there {$n['skipped']}, failed " . count($n['failed']) . "\n";
+            if ($n['failed'] !== []) {
+                exit(1);
             }
             break;
         case 'status':
