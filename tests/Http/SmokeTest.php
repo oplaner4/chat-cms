@@ -374,6 +374,13 @@ final class SmokeTest extends TestCase
         self::assertStringContainsString('enctype="multipart/form-data"', $r['body']);
         self::assertSame('no-store', $r['headers']['cache-control'] ?? null);
 
+        // Without direct mode the direct upload routes do not exist (and use no attempt).
+        foreach (['/upload/direct', '/upload/complete'] as $route) {
+            $r = $this->request('POST', $route . '?t=' . $issued['url_token'], '', ['X-File-Size' => '100']);
+            self::assertSame(404, $r['status'], $route);
+            self::assertSame(['status' => 'refused', 'reason' => 'not_direct'], json_decode($r['body'], true), $route);
+        }
+
         $r = $this->request('POST', $path, ImageFixtures::png(64, 32), ['Content-Type' => 'image/png']);
         self::assertSame(201, $r['status'], $r['body']);
         $id = json_decode($r['body'], true)['media_id'] ?? '';
