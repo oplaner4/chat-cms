@@ -128,7 +128,11 @@ final class MediaLibrary
         } catch (\Throwable $t) {
             // A fresh id cannot be referenced yet, unless the draft was already saved before the failure.
             if (!$this->draft->mediaExists($id)) {
-                $this->store->remove($id);
+                try {
+                    $this->store->remove($id);
+                } catch (\RuntimeException) {
+                    // the original failure is the one to report
+                }
             }
             throw $t;
         }
@@ -280,7 +284,11 @@ final class MediaLibrary
                     continue;
                 }
                 $this->draft->removeMedia(null, $name, 'media.sweep', true);
-                $this->store->remove($name);
+                try {
+                    $this->store->remove($name);
+                } catch (\RuntimeException) {
+                    continue;   // one stuck folder must not stop the sweep; the next run tries again
+                }
                 $swept[] = $name;
             }
             $this->clearStaleStaging();

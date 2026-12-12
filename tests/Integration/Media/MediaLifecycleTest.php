@@ -200,6 +200,44 @@ final class MediaLifecycleTest extends TestCase
         }
     }
 
+    public function test_sweep_goes_on_when_a_folder_cannot_be_removed(): void
+    {
+        $p = $this->site->paths;
+        $local = new \ChatCms\Media\LocalStore($p);
+        $stuck = null;
+        $store = new class ($local, $stuck) implements \ChatCms\Media\MediaStore {
+            public function __construct(private \ChatCms\Media\MediaStore $inner, public ?string &$stuck)
+            {
+            }
+            public function put(string $id, \ChatCms\Media\MediaTier $tier, string $stagingDir): void { $this->inner->put($id, $tier, $stagingDir); }
+            public function exists(string $id): bool { return $this->inner->exists($id); }
+            public function tierOf(string $id): ?\ChatCms\Media\MediaTier { return $this->inner->tierOf($id); }
+            public function stored(): array { return $this->inner->stored(); }
+            public function remove(string $id): void
+            {
+                if ($id === $this->stuck) {
+                    throw new \RuntimeException('stuck');
+                }
+                $this->inner->remove($id);
+            }
+        };
+        $limits = new MediaLimits(
+            new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS),
+            static fn (string $n): string => '-1',
+            static fn (): array => ['webp' => true],
+        );
+        $lib = new MediaLibrary($p, $store, new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries,
+            new MediaReferences($p, $this->s->entries, $this->s->manifests), $this->s->writeLock, $this->s->audit, $this->s->clock);
+        $a = $lib->add(Actors::editor(), ImageFixtures::png(10, 10), 'a')->id;
+        $b = $lib->add(Actors::editor(), ImageFixtures::png(11, 11), 'b')->id;
+        $this->s->clock->advance('+8 days');
+        $stuck = $a;
+
+        self::assertSame([$b], $lib->sweepAbandoned());
+        self::assertDirectoryExists($this->folder($a));
+        self::assertDirectoryDoesNotExist($this->folder($b));
+    }
+
     public function test_sweep_age_counts_from_the_latest_version(): void
     {
         $b = ImageFixtures::png(10, 10);
