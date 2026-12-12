@@ -112,7 +112,7 @@ final class ObjectSourceTest extends TestCase
                 return 'made-up';
             }
 
-            public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+            public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null, ?string $ifMatch = null): void
             {
                 throw new \LogicException('not used');
             }

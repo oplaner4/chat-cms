@@ -172,7 +172,7 @@ final class AsyncAwsBucket implements Bucket
         }
     }
 
-    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null, ?string $ifMatch = null): void
     {
         $input = [
             'Bucket' => $this->bucket,
@@ -186,9 +186,21 @@ final class AsyncAwsBucket implements Bucket
         if ($disposition !== null) {
             $input['ContentDisposition'] = $disposition;
         }
+        if ($ifMatch !== null) {
+            $input['CopySourceIfMatch'] = $ifMatch;
+        }
         // S3 sends nothing until the copy is done: a large one needs a longer wait for its first byte.
         $s3 = $this->client($this->http->withOptions(['timeout' => 60 + intdiv($size, 8_000_000)]));
-        self::guard(static fn () => $s3->copyObject($input)->resolve());
+        self::guard(static function () use ($s3, $input): void {
+            try {
+                $s3->copyObject($input)->resolve();
+            } catch (HttpException $e) {
+                if ($e->getResponse()->getStatusCode() === 412) {
+                    throw new StorageError('changed', 'The source object changed before it was copied');
+                }
+                throw $e;
+            }
+        });
         // CopyObject can answer 200 with an error in its body: only the copy itself tells.
         if ($this->head($key)?->size !== $size) {
             throw new StorageError('copy_failed');
