@@ -47,6 +47,9 @@ final class MediaLimits
     public function maxBytes(): int
     {
         $max = $this->config->media['max_bytes'];
+        if ($this->config->storage?->isDirect() === true) {
+            return $max;
+        }
         foreach (['post_max_size', 'upload_max_filesize'] as $name) {
             $v = self::iniBytes(($this->ini)($name));
             if ($v > 0) {

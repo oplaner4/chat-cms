@@ -85,7 +85,9 @@ final readonly class Config
             $storage = self::storage($media['storage'], $base);
             unset($media['storage']);
         }
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), self::media($media), self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES), $storage);
+        $media = self::media($media);
+        self::directMaxBytes($storage, $media['max_bytes']);
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), $media, self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES), $storage);
     }
 
     /** @return array<mixed> the array the config file returns */
@@ -226,6 +228,21 @@ final readonly class Config
             throw new SchemaError('Config: export_max_media_bytes must be a positive integer');
         }
         return $raw;
+    }
+
+    /** S3 takes a single PUT of 5 GB at most; direct uploads are one PUT. Checked with any driver so the switch to s3 cannot fail on it. */
+    private static function directMaxBytes(?StorageConfig $storage, int $maxBytes): void
+    {
+        if ($storage !== null && $storage->access === 'direct' && $maxBytes > 5_000_000_000) {
+            throw new SchemaError("Config: media.max_bytes can be at most 5000000000 (5 GB) with media.storage.access 'direct'");
+        }
+    }
+
+    /** @return list<string> the origins a browser may upload to straight from the page (direct mode), else none */
+    public function uploadOrigins(): array
+    {
+        $s = $this->storage;
+        return $s !== null && $s->isDirect() ? [$s->bucketOrigin($s->incomingBucket())] : [];
     }
 
     private static function storage(mixed $raw, string $baseUrl): StorageConfig

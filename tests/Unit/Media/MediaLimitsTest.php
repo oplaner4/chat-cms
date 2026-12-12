@@ -6,6 +6,7 @@ namespace ChatCms\Tests\Unit\Media;
 
 use ChatCms\Config;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Media\S3\StorageConfig;
 use PHPUnit\Framework\TestCase;
 
 final class MediaLimitsTest extends TestCase
@@ -35,6 +36,17 @@ final class MediaLimitsTest extends TestCase
         self::assertSame(10_000_000, $this->limits(['post_max_size' => '0', 'upload_max_filesize' => '0'])->maxBytes());
         self::assertSame(10_000_000, $this->limits(['post_max_size' => '-1', 'upload_max_filesize' => '-1'])->maxBytes());
         self::assertSame(10_000_000, $this->limits(['post_max_size' => '64M', 'upload_max_filesize' => '64M'])->maxBytes());
+    }
+
+    public function test_direct_ignores_php_upload_limits(): void
+    {
+        $ini = static fn (string $n): string => '2M';
+        $media = ['max_bytes' => 3_000_000_000, 'max_pixels' => 25_000_000, 'variant_widths' => [800], 'allow_http_import' => false];
+        $storage = static fn (string $access): StorageConfig => new StorageConfig('s3', 'https://s3.example.org', 'eu-central-1', 'b', 'k', 's', 'https://cdn.example.net', '', false, $access);
+        $direct = new Config('https://example.com', false, 20, [], [], null, $media, [], [], 200_000_000, $storage('direct'));
+        $server = new Config('https://example.com', false, 20, [], [], null, ['max_bytes' => 10_000_000] + $media, [], [], 200_000_000, $storage('server'));
+        self::assertSame(3_000_000_000, (new MediaLimits($direct, $ini))->maxBytes());
+        self::assertSame(2097152, (new MediaLimits($server, $ini))->maxBytes());
     }
 
     public function test_max_pixels_follows_memory_limit(): void

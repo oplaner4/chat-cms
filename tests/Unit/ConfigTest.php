@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Unit;
 
 use ChatCms\Config;
+use ChatCms\Media\S3\StorageConfig;
 use ChatCms\Error\SchemaError;
 use ChatCms\Role;
 use ChatCms\Tests\Support\TempSite;
@@ -373,6 +374,89 @@ final class ConfigTest extends TestCase
         self::assertSame(['https://x.example.org', 'https://cdn.example.net'], $c->siteCspOrigins());
     }
 
+    /** @return array<string, string> */
+    private static function directStorage(): array
+    {
+        return ['access' => 'direct', 'public_url' => 'https://cdn.example.net/site-a'] + self::validStorage();
+    }
+
+    public function test_direct_needs_a_public_url(): void
+    {
+        $c = Config::fromFile($this->storageCfg(self::directStorage()));
+        self::assertSame('direct', $c->storage?->access);
+        self::assertTrue($c->storage?->isDirect());
+        $this->expectException(SchemaError::class);
+        $this->expectExceptionMessage("Config: media.storage.public_url is required with access 'direct': the public address of the bucket (with the prefix)");
+        Config::fromFile($this->storageCfg(['access' => 'direct'] + self::validStorage()));
+    }
+
+    public function test_private_bucket_only_with_direct(): void
+    {
+        $c = Config::fromFile($this->storageCfg(self::directStorage() + ['private_bucket' => 'my-private']));
+        self::assertSame('my-private', $c->storage?->privateBucket);
+        $this->expectException(SchemaError::class);
+        $this->expectExceptionMessage("Config: media.storage.private_bucket is only for access 'direct': with 'server' nothing in the bucket is public");
+        Config::fromFile($this->storageCfg(self::validStorage() + ['private_bucket' => 'my-private']));
+    }
+
+    public function test_private_bucket_differs_from_bucket(): void
+    {
+        $this->expectException(SchemaError::class);
+        $this->expectExceptionMessage('media.storage.private_bucket must differ from bucket');
+        Config::fromFile($this->storageCfg(self::directStorage() + ['private_bucket' => 'my-bucket']));
+    }
+
+    public function test_direct_caps_max_bytes_at_5_gb(): void
+    {
+        $ok = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['max_bytes' => 5_000_000_000, 'storage' => self::directStorage()]]));
+        self::assertSame(5_000_000_000, $ok->media['max_bytes']);
+        foreach ([self::directStorage(), ['driver' => 'local'] + self::directStorage()] as $storage) {
+            try {
+                Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['max_bytes' => 5_000_000_001, 'storage' => $storage]]));
+                self::fail('accepted');
+            } catch (SchemaError $e) {
+                self::assertSame("Config: media.max_bytes can be at most 5000000000 (5 GB) with media.storage.access 'direct'", $e->getMessage());
+            }
+        }
+        $server = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'media' => ['max_bytes' => 6_000_000_000, 'storage' => self::validStorage()]]));
+        self::assertSame(6_000_000_000, $server->media['max_bytes']);
+    }
+
+    public function test_is_direct_needs_driver_s3(): void
+    {
+        $local = Config::fromFile($this->storageCfg(['driver' => 'local'] + self::directStorage()));
+        self::assertFalse($local->storage?->isDirect());
+        self::assertSame([], $local->uploadOrigins());
+    }
+
+    public function test_object_url(): void
+    {
+        $mk = static fn (string $endpoint, bool $pathStyle): StorageConfig => new StorageConfig('s3', $endpoint, 'eu-central-1', 'b', 'k', 's', null, '', $pathStyle);
+        self::assertSame('https://s3.example.com/b/incoming/x', $mk('https://s3.example.com', true)->objectUrl('b', 'incoming/x'));
+        self::assertSame('https://b.s3.example.com/incoming/x', $mk('https://s3.example.com', false)->objectUrl('b', 'incoming/x'));
+        self::assertSame('http://127.0.0.1:19000/b/k', $mk('http://127.0.0.1:19000', true)->objectUrl('b', 'k'));
+        self::assertSame('http://b.localhost:19000/k', $mk('http://localhost:19000', false)->objectUrl('b', 'k'));
+        self::assertSame('https://s3.example.com', $mk('https://s3.example.com', true)->bucketOrigin('b'));
+        self::assertSame('https://b.s3.example.com', $mk('https://s3.example.com', false)->bucketOrigin('b'));
+    }
+
+    public function test_incoming_bucket_is_the_private_one_when_set(): void
+    {
+        $c = Config::fromFile($this->storageCfg(self::directStorage()));
+        self::assertSame('my-bucket', $c->storage?->incomingBucket());
+        $c = Config::fromFile($this->storageCfg(self::directStorage() + ['private_bucket' => 'my-private']));
+        self::assertSame('my-private', $c->storage?->incomingBucket());
+    }
+
+    public function test_upload_origins(): void
+    {
+        self::assertSame([], Config::fromFile($this->cfg(['base_url' => 'https://example.com']))->uploadOrigins());
+        self::assertSame([], Config::fromFile($this->storageCfg(self::validStorage()))->uploadOrigins());
+        self::assertSame(['https://my-bucket.s3.example.org'], Config::fromFile($this->storageCfg(self::directStorage()))->uploadOrigins());
+        self::assertSame(['https://my-private.s3.example.org'], Config::fromFile($this->storageCfg(self::directStorage() + ['private_bucket' => 'my-private']))->uploadOrigins());
+        self::assertSame(['https://s3.example.org'], Config::fromFile($this->storageCfg(self::directStorage() + ['path_style' => true]))->uploadOrigins());
+    }
+
     #[DataProvider('invalidStorage')]
     public function test_invalid_storage(mixed $storage, string $message): void
     {
@@ -391,9 +475,11 @@ final class ConfigTest extends TestCase
         $v = self::validStorage();
         yield 'not an array' => ['s3', 'media.storage must be an array'];
         yield 'unknown key' => [$v + ['bukcet' => 'x'], 'media.storage.bukcet'];
-        yield 'private_bucket' => [$v + ['private_bucket' => true], 'comes with direct access, which is not available yet'];
+        yield 'private_bucket server' => [$v + ['private_bucket' => 'my-private'], "private_bucket is only for access 'direct'"];
+        yield 'private_bucket bad' => [['access' => 'direct', 'public_url' => 'https://cdn.example.net', 'private_bucket' => 'X'] + $v, 'media.storage.private_bucket must be 3 to 63'];
+        yield 'private_bucket same' => [['access' => 'direct', 'public_url' => 'https://cdn.example.net', 'private_bucket' => 'my-bucket'] + $v, 'private_bucket must differ from bucket'];
         yield 'driver' => [['driver' => 'ftp'] + $v, 'media.storage.driver'];
-        yield 'access direct' => [['access' => 'direct'] + $v, "is not available yet; use 'server'"];
+        yield 'access direct no url' => [['access' => 'direct'] + $v, "media.storage.public_url is required with access 'direct': the public address of the bucket (with the prefix)"];
         yield 'access other' => [['access' => 'x'] + $v, 'media.storage.access'];
         yield 'endpoint missing' => [array_diff_key($v, ['endpoint' => 1]), 'media.storage.endpoint'];
         yield 'endpoint path' => [['endpoint' => 'https://s3.example.org/x'] + $v, 'media.storage.endpoint'];
@@ -432,6 +518,9 @@ final class ConfigTest extends TestCase
             ['access_key' => 123] + $v,
             ['bucket' => 'X'] + $v,
             ['access' => 'direct'] + $v,
+            ['access' => 'direct', 'public_url' => 'https://cdn.example.net', 'private_bucket' => 'my-bucket'] + $v,
+            $v + ['private_bucket' => 'my-private'],
+            ['access' => 'direct', 'public_url' => 'https://cdn.example.net', 'private_bucket' => 'X'] + $v,
             $v + ['bukcet' => 'x'],
         ];
         foreach ($cases as $storage) {
