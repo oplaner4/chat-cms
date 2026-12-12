@@ -17,6 +17,8 @@ final class AsyncAwsBucketTest extends TestCase
 {
     private const string ACCESS = 'AKTESTKEY01';
     private const string SECRET = 'sEcReT/42xyz';
+    /** A page in place of S3's XML (a captive portal or a proxy), not even well-formed XML */
+    private const string HTML = '<!DOCTYPE html><html><body>Sign in<br></body></html>';
 
     private static function config(bool $pathStyle = true, string $endpoint = 'http://127.0.0.1:9000'): StorageConfig
     {
@@ -86,6 +88,8 @@ final class AsyncAwsBucketTest extends TestCase
             '<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Error><Key>a</Key><Code>AccessDenied</Code><Message>no</Message></Error></DeleteResult>',
             ['http_code' => 200],
         ), 'AccessDenied'];
+        yield 'html page on list' => ['list', new MockResponse(self::HTML, ['http_code' => 200]), 'invalid_response'];
+        yield 'html page on delete' => ['delete', new MockResponse(self::HTML, ['http_code' => 200]), 'invalid_response'];
         yield 'network' => ['get', new MockResponse('', ['error' => 'Could not resolve host']), 'network'];
         yield 'network on put' => ['put', new MockResponse('', ['error' => 'Connection refused']), 'network'];
     }
@@ -187,8 +191,13 @@ final class AsyncAwsBucketTest extends TestCase
         self::assertStringContainsStringIgnoringCase('if-match: "b"', $headers);
     }
 
-    /** @return array{int, int} the calls of the clock during the put and of $onProgress */
-    private static function progressRun(int $step): array
+    /**
+     * A put of 100 kB through MockHttpClient, which reports progress once per upload chunk of a streamed body (counting
+     * `size_upload` when the mock's info has it) and once per response chunk (no new bytes out).
+     *
+     * @return array{int, int} the calls of the clock during the put and of $onProgress
+     */
+    private static function progressRun(int $step, bool $bytesGoOut): array
     {
         $now = 1_000_000;
         $ticks = 0;
@@ -196,12 +205,14 @@ final class AsyncAwsBucketTest extends TestCase
             $ticks++;
             return $now += $step;
         };
-        // MockResponse reports progress once per body chunk it sends and receives.
-        $http = new MockHttpClient(new MockResponse(['a', 'b', 'c'], ['http_code' => 200]));
-        $b = new AsyncAwsBucket(self::config(), $http, $clock);
+        $info = $bytesGoOut ? ['http_code' => 200, 'size_upload' => 0.0] : ['http_code' => 200];
+        $b = new AsyncAwsBucket(self::config(), new MockHttpClient(new MockResponse(['a', 'b', 'c'], $info)), $clock);
+        $body = fopen('php://temp', 'w+b');
+        self::assertIsResource($body);
+        fwrite($body, str_repeat('x', 100_000));
         $calls = 0;
         $ticks = 0;
-        $b->put('big', str_repeat('x', 100_000), 'application/octet-stream', null, static function () use (&$calls): void {
+        $b->put('big', $body, 'application/octet-stream', null, static function () use (&$calls): void {
             $calls++;
         });
         return [$ticks, $calls];
@@ -209,12 +220,16 @@ final class AsyncAwsBucketTest extends TestCase
 
     public function test_progress_is_paced(): void
     {
-        [$ticks, $calls] = self::progressRun(31);
-        self::assertGreaterThan(1, $ticks);
-        self::assertSame($ticks - 1, $calls, 'one call per progress event when 31 s pass between them');
+        [$ticks, $calls] = self::progressRun(31, true);
+        self::assertGreaterThanOrEqual(2, $calls, 'a call per upload chunk when 31 s pass between them');
+        self::assertLessThan($ticks - 1, $calls, 'no call for the progress events that sent no new bytes');
 
-        [$ticks, $calls] = self::progressRun(1);
-        self::assertGreaterThan(1, $ticks);
-        self::assertSame(0, $calls);
+        [$ticks, $calls] = self::progressRun(1, true);
+        self::assertGreaterThan(2, $ticks);
+        self::assertSame(0, $calls, 'never more often than every 30 s');
+
+        [$ticks, $calls] = self::progressRun(31, false);
+        self::assertGreaterThan(2, $ticks);
+        self::assertSame(0, $calls, 'no call while no byte goes out');
     }
 }

@@ -13,7 +13,7 @@ use ChatCms\Media\S3\StorageError;
  * A bucket in memory, answering as S3 does (tests/Support/BucketContract.php holds it to the same behaviour as the
  * real client). `$objects` shows what was written, `$requests` counts the calls (delete: one per 1000 keys), and
  * `$failOn` (called with the method name and the key, or the prefix for list) makes a call fail by returning a
- * StorageError.
+ * StorageError. A put calls its `$onProgress` once.
  */
 final class FakeBucket implements Bucket
 {
@@ -26,6 +26,9 @@ final class FakeBucket implements Bucket
     {
         $this->request('put', $key);
         if (is_resource($body)) {
+            if (!stream_get_meta_data($body)['seekable']) {
+                throw new \InvalidArgumentException('FakeBucket: the body stream must be seekable');
+            }
             rewind($body);
             $body = (string) stream_get_contents($body);
         }
@@ -39,6 +42,9 @@ final class FakeBucket implements Bucket
             'cacheControl' => self::CACHE_CONTROL,
             'modified' => time(),
         ];
+        if ($onProgress !== null) {
+            $onProgress();
+        }
     }
 
     public function head(string $key): ?ObjectInfo

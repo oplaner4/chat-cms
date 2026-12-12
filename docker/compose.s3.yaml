@@ -3,7 +3,7 @@
 # Never used for the developer's own site (compose.yaml); scripts/test-s3 sets the variables below and tears it down.
 services:
   rustfs:
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:1.0.7   # pinned; bump on purpose (scripts/test-s3 must pass)
     command: ["/data"]
     ports: ["127.0.0.1:${CHATCMS_S3_PORT:-19000}:9000"]
     environment:

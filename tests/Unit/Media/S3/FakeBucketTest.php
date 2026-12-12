@@ -57,4 +57,26 @@ final class FakeBucketTest extends TestCase
         }
         self::assertSame(['head a', 'get a'], $seen);
     }
+
+    public function test_put_reports_progress_once_and_needs_a_seekable_stream(): void
+    {
+        $b = new FakeBucket();
+        $calls = 0;
+        $b->put('a', 'a', 'text/plain', null, static function () use (&$calls): void {
+            $calls++;
+        });
+        self::assertSame(1, $calls);
+
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        try {
+            $b->put('b', $pair[0], 'text/plain');
+            self::fail('a socket should have been refused');
+        } catch (\InvalidArgumentException) {
+            self::assertArrayNotHasKey('b', $b->objects);
+        } finally {
+            fclose($pair[0]);
+            fclose($pair[1]);
+        }
+    }
 }

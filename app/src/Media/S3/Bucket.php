@@ -19,10 +19,17 @@ interface Bucket
      */
     public function put(string $key, mixed $body, string $contentType, ?string $disposition = null, ?\Closure $onProgress = null): void;
 
-    /** The object's size, time and ETag, or null when it does not exist. */
+    /**
+     * The object's size, time and ETag, or null when it does not exist. A missing bucket reads as null too (a HEAD
+     * answer has no body to tell the two apart): whether the bucket exists is checked with `list()`.
+     */
     public function head(string $key): ?ObjectInfo;
 
-    /** Reads an object, or the `bytes=` range of it, under the given conditions (`$ifModifiedSince` unix time). */
+    /**
+     * Reads an object, or the `bytes=` range of it, under the given conditions (`$ifModifiedSince` unix time).
+     * The body arrives while `Fetched::$chunks` is iterated, which can still throw `StorageError('network')`; read
+     * the chunks before the next call on the same bucket.
+     */
     public function get(string $key, ?string $range = null, ?string $ifNoneMatch = null, ?int $ifModifiedSince = null, ?string $ifMatch = null): Fetched;
 
     /** @return iterable<ObjectInfo> every object whose key starts with `$prefix`, over all pages */
