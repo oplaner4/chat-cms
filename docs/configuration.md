@@ -21,6 +21,7 @@
 | `media.allow_http_import` | `false` | Lets `import_media_from_url` use plain `http://` addresses. |
 | `media.types` | `['jpeg', 'png', 'webp', 'gif', 'pdf']` | The file types the media library accepts, by name. The names you can use are listed in [Images and files](media.md). |
 | `media.download_extensions` | `[]` | File name extensions the library accepts without checking the content, such as `['ifc', 'dwg']`: lowercase letters and digits, up to 10. Not a `media.types` name, and never one a web server runs (`php`, `phtml`, `htaccess`, …). |
+| `media.storage` | none | Keeps the media in an S3 bucket instead of on the disk; see [Media in an S3 bucket](#media-in-an-s3-bucket). |
 | `csp_origins` | `[]` | Extra `https://host[:port]` origins the live pages may load images, styles and other resources from (added to the Content-Security-Policy); never scripts: those come only from the site itself. |
 | `trusted_proxies` | `[]` | IPs or CIDR ranges of your reverse proxies. Their `X-Forwarded-For` is used for the client IP in rate limits. |
 | `export_max_media_bytes` | `200000000` | A backup includes `public_html/media/` and the listed downloads in `data/files/` (the zip's `media/` and `files/`) only while together they are at most this size; above it, copy both folders by FTP. |
@@ -141,6 +142,40 @@ token in the app registration.
 
 The list of chat-added people is `data/users.json`. It is in backups, and a restore keeps the file the site already
 has; see [Operating](operating.md#restore-with-a-shell).
+
+## Media in an S3 bucket
+
+`media.storage` keeps uploaded images and files in an S3 bucket. Without it the media stay on the disk. How it works
+is in [Storing media in an S3 bucket](media.md#storing-media-in-an-s3-bucket); this is the list of keys.
+
+```php
+'media' => [
+    'storage' => [
+        'driver' => 's3',
+        'endpoint' => 'https://<account>.r2.cloudflarestorage.com',
+        'region' => 'auto',
+        'bucket' => 'my-site-media',
+        'access_key' => getenv('CHATCMS_S3_ACCESS_KEY'),
+        'secret_key' => getenv('CHATCMS_S3_SECRET_KEY'),
+    ],
+],
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `driver` | `'s3'` | `'s3'` serves and stores the media in the bucket. `'local'` means configured, not switched: the media stay on the disk while the other keys are checked and `cms media push` can copy to the bucket (see [Moving the media to a bucket](operating.md#moving-the-media-to-a-bucket)). |
+| `access` | `'server'` | Only `'server'`: the web server alone reaches the bucket. `'direct'` and `private_bucket` come with a later access mode and are refused with a message until then. |
+| `endpoint` | (required) | `https://host[:port]` with no path, query or user. Plain `http://` only for `localhost` and `127.0.0.1`. |
+| `region` | (required) | Lower-case letters, digits and hyphens, for example `us-east-1`; `auto` for services that ask for it. |
+| `bucket` | (required) | 3 to 63 characters of `a-z`, `0-9`, dot and hyphen, starting and ending with a letter or digit. It must exist; chat-cms does not create it. |
+| `access_key`, `secret_key` | (required) | The keys of an account that may list, read, write and delete in the bucket. Read them with `getenv(…)` from the environment instead of writing them into the file, and keep `app/config.php` out of version control. |
+| `public_url` | none | `https://host[:port][/path]` of a CDN in front of the site, in lower case, with no trailing slash, query or fragment. Its host must differ from `base_url`'s. Pages then link `<public_url>/media/…`. Only used with driver `s3`. |
+| `prefix` | `''` | Empty, or one or more `segment/` parts of `a-z`, `0-9` and hyphen, such as `sites/blog/`, put before every key so a bucket can be shared. |
+| `path_style` | `false` | `true` for services that want the bucket in the path (`endpoint/bucket/key`) rather than in the host name; RustFS does. |
+
+An unknown key, or a value that breaks its rule, stops chat-cms from starting and names the key. When `media.storage` is
+set, `site_health` checks the bucket, the `/media/` route and, with a `public_url`, the address itself; see
+[Health check](operating.md#health-check). `max_bytes` stays capped by PHP's upload settings in this mode.
 
 ## Connect an AI client
 

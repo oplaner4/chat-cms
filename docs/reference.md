@@ -35,6 +35,16 @@
 - **Unchecked downloads** (`media.download_extensions`) are accepted by the end of their name only; the content is not
   checked. They use the same size limit as other files and are only served as downloads from `/_files/`; see
   [Formats you list yourself](media.md#formats-you-list-yourself).
+- **S3 media without a CDN are slower than local files.** Every first view of an image goes through PHP and the bucket
+  (the one-year cache limits it to first views). A site with real traffic should set `media.storage.public_url` to a
+  CDN; see [Storing media in an S3 bucket](media.md#storing-media-in-an-s3-bucket).
+- **A purged file can stay in a CDN's cache.** `purge_media` deletes the objects in the bucket, not the CDN's copies,
+  which stay until their cache time (one year) runs out. Purge it in the CDN as well when it must go now.
+- **File size with S3 media is still bounded by PHP.** Uploads go through PHP in this mode, so `max_bytes` is capped by
+  `upload_max_filesize` and `post_max_size` (often 2 MB on shared hosting) and by the request's time limit.
+- **S3 services:** the S3 client is tested against RustFS. Other services, such as Cloudflare R2, are not verified yet.
+  Only the mode where the web server alone reaches the bucket exists; direct browser access to the bucket is not
+  available.
 - **Your own files in the web root are not served.** Only the live release, `public_html/media/` and certificate
   challenge files in `public_html/.well-known/acme-challenge/` and `.well-known/pki-validation/` are. Other files
   uploaded there (for example a search-console verification file) answer 404.
@@ -87,3 +97,4 @@ by FTP, see [Operations](operating.md#operations).
 | `cms backup` | Writes a backup zip to `data/exports/`: content, release history, media up to the size limit |
 | `cms revoke-user <provider:id>` | Revokes every sign-in of one person (e.g. `github:1234`): tokens and browser sessions |
 | `cms restore <zip> [--replace]` | Restores a backup, then re-renders the live release; `--replace` is needed on an installed site |
+| `cms media push [--remove-local]` | Copies the local media into the S3 bucket of `media.storage`, skipping objects that are already there with the same size; exits with an error if a file failed. `--remove-local` (driver `s3` only, a separate run) deletes the local files the bucket holds, see [Moving the media to a bucket](operating.md#moving-the-media-to-a-bucket) |

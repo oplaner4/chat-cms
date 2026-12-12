@@ -15,6 +15,7 @@ shell (`php app/bin/cms help` lists them; see [Reference](reference.md#the-php-a
 | Backup | `export_site` | `cms backup`, or copy `data/` and `public_html/media/` by FTP |
 | Restore | — | upload by FTP, then `rerender`; or `cms restore` |
 | Clean-up | automatic | `cms gc` |
+| Move the media to a bucket | — | `cms media push` (see [below](#moving-the-media-to-a-bucket)) |
 | Remove a user | `remove_user` (admin; people added from the chat) | edit `users` in `app/config.php`; `cms revoke-user provider:id` |
 | Status | `describe_site`, `list_releases` | `cms status` |
 
@@ -28,6 +29,18 @@ requests the site over HTTP: whether the site is reachable, the live page and it
 The `users` check reports whether the list of people (`data/users.json`) is readable, whether `config.php` has an
 admin, and anyone listed in both places.
 `cms check` runs only the local checks (there is no HTTP request from a shell).
+
+With [S3 media storage](media.md#storing-media-in-an-s3-bucket) configured, these checks are added:
+
+| Check | What it says |
+|---|---|
+| `s3_bucket` | Writes, reads and deletes a probe object. Fails as "The bucket cannot be used (`<S3 code>`)", with the likely reason for `AccessDenied` (the keys may not write to this bucket), `NoSuchBucket` (check `bucket`, `endpoint` and `region`), `SignatureDoesNotMatch` and `InvalidAccessKeyId` (the access key or the secret key is wrong) and `network` (the endpoint does not answer). |
+| `media_leftover` | Only with driver `s3`. Warns when local media files are not in the bucket ("<n> local media files are not in the bucket; run `cms media push`"), or says they are all there and `cms media push --remove-local` can run. It warns "Not checked" when the bucket cannot be listed. |
+| `media_base` | Warns "The live pages were rendered for another media address; run `cms render`" when the live release was rendered with another `public_url`. See [Moving the media to a bucket](#moving-the-media-to-a-bucket). |
+| `media_route` | Over HTTP, with driver `s3`: the `/media/` route reaches PHP. It fails when the media rule of the shipped `public_html/.htaccess` is missing. |
+| `s3_public` | Over HTTP, with a `public_url`: a public media file is fetched from that address and must answer 200 with the right `Content-Type` and `X-Content-Type-Options: nosniff`. A failure means the CDN or its origin is set up wrong; check `public_url` and that the CDN passes the headers on. |
+
+`s3_bucket`, `media_leftover` and `media_base` also run in `cms check` (they talk to the bucket, not to the site).
 
 The `live_page` check fails when the home page is not served from the live release with its own headers. This
 happens on hosts that do not apply the rewrite rules in `.htaccess`. See [Known limitations](reference.md#known-limitations).
@@ -49,6 +62,11 @@ while together they are at most `export_max_media_bytes` (default 200 MB). Above
 `data/files/` by FTP. The download link works once, for 15 minutes, and only in a browser where the
 publisher who asked is signed in to the site. Exports are kept in `data/exports/` for 24 hours, at most the three
 newest. Without PHP's `zip` extension, copy `data/` (with `data/files/`) and `public_html/media/` by FTP instead.
+
+**With the media in an S3 bucket** the backup holds `data/` only, whatever their size, and says so: "The uploaded
+media and listed downloads are in the S3 bucket and are not part of this backup. Turn on versioning for the bucket to
+protect them." The bucket is then the only copy of the media, so turn on versioning (or a replica) at the service; a
+purge or a bad delete is otherwise final.
 
 ### Restore by FTP
 
@@ -76,13 +94,47 @@ again. On an installed site add `--replace`, which overwrites the site's content
   The error says so. Deal with it (move back what you need), then delete that folder by hand.
 - Media files are written before the data is swapped and are not rolled back when the swap fails. Only extra files
   can remain in `public_html/media/`.
+- **Restoring into a site whose media are in S3.** The backup's `media/` and `files/` files are uploaded to the bucket
+  first, before anything in `data/` changes, and nothing is written to `public_html/media/` or `data/files/`. An
+  object that is already in the bucket is skipped when its size is the same (only the size is compared). If the bucket
+  fails, the restore stops with its error and `data/` stays as it was, but the objects uploaded by then stay in the
+  bucket. In this mode an entry of the zip's `media/` that is not `media/<id>/<name>` stops the restore.
+- **Restoring a backup made with S3 media into a site that keeps them on disk.** The backup has no media; the command
+  prints "This backup was made with the media in an S3 bucket: copy them from the bucket into public_html/media/ and
+  data/files/."
+
+### Moving the media to a bucket
+
+For a site that already has media. `cms media push` copies `public_html/media/` and the listed downloads in
+`data/files/` into the bucket (an object that is already there with the same size is skipped, so a run can be
+repeated or resumed), prints a line per file and a summary, and exits with an error if any file failed. It needs a
+shell; the settings are in [Configuration](configuration.md#media-in-an-s3-bucket). In this order:
+
+1. Add `media.storage` to `app/config.php` with `'driver' => 'local'`. That means configured, not switched: the site
+   keeps serving the local files.
+2. `php app/bin/cms media push`. Run `php app/bin/cms check` or `site_health` first if it fails: `s3_bucket` says what
+   is wrong with the bucket.
+3. Set `'driver' => 's3'`. From now on new uploads go to the bucket. The local files still win where they exist.
+4. `php app/bin/cms media push` again, for the files uploaded between steps 2 and 3.
+5. `php app/bin/cms render`. Do it after the second push: a page rendered earlier would link to objects that are not
+   in the bucket yet. It also gives the pages the `public_url`, if you set one.
+6. Look at the site, and run `site_health`: `s3_bucket`, `media_route`, `s3_public` and `media_base` should be `ok`.
+7. `php app/bin/cms media push --remove-local`, when you are happy. It needs driver `s3`. It deletes each local file
+   whose object is in the bucket with the same size, and the media folders left empty. In a folder that no media entry
+   uses, it also deletes a file the bucket does not hold when it is older than 7 days. Every other local file is kept
+   and listed with the reason. Then `media_leftover` is `ok`.
+
+Changing `public_url` later does not change the pages that are already rendered: run `cms render`, and `media_base`
+warns until you do. Rolling back to the release that is live does not re-render it for a new `public_url` either; only
+`cms render` does. A rollback to another release re-renders it when its address differs.
 
 ### Clean-up
 
 Clean-up runs by itself at most once an hour, at the end of a normal request. It removes expired sign-in records,
 release folders beyond `retention`, uploads that no page has ever used after 7 days, and exports older than 24
 hours. No cron
-is needed. Failures go to `data/logs/cleanup.log`. `php app/bin/cms gc` runs it now.
+is needed. With the media in S3, the sweep of unused uploads needs a listing of the bucket, so it runs at most once a
+day; if the bucket cannot be listed it is tried again in the next hourly run. Failures go to `data/logs/cleanup.log`. `php app/bin/cms gc` runs it now.
 
 ### Remove a user
 
