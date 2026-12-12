@@ -172,10 +172,11 @@ or private tier it covers:
   variants), deleting those already written if one fails;
 - `adopt(id, tier, incomingKey, name)`: S3 only, `direct` mode: CopyObject from `incoming/` to the final key with the
   final headers, then delete the incoming object;
-- `exists(id)` and which tier holds it (for `idTaken`, `folderOf`, `findDuplicate`'s "still stored");
+- which tier holds an id (for `folderOf`, `findDuplicate`'s "still stored");
 - `remove(id)` (purge, sweep);
-- `orphans(knownIds, olderThan)`: ids stored without a media entry (local: a folder scan, as today; S3: a full
-  ListObjectsV2 of the prefix grouped by id, using each object's `LastModified`; see Purge and sweep for how often);
+- `exists(id)`: anything at all stored under the id (so a purged id is never reused);
+- `stored()`: every stored media id with its age (local: a folder scan, as today; S3: a full ListObjectsV2 of the
+  prefix grouped by id, using each object's `LastModified`; see Purge and sweep for how often);
 - `open(id, file, range, conditions)`: a readable stream with size, mtime and etag, for serving (local: the file; S3:
   one GetObject with `Range` and the request's `If-None-Match`/`If-Modified-Since` passed through, so a 304 costs
   one request and no body);
@@ -238,8 +239,9 @@ upload (same for all files)  ->  check (by type)  ->  process (by type)  ->  sto
   files. Every other type: nothing; the uploaded file is kept as it came.
 - **Image memory rule, every mode.** An image is read into memory only after two things are known to fit: its pixel
   count (from the header, within `max_pixels`) and its file size. `MediaLimits` budgets
-  `MEMORY_HEADROOM + pixels × BYTES_PER_PIXEL` today, sized for files of at most 10 MB; the file's own bytes are now
-  added to what the request needs, and the image is refused as `too_large` (naming the size that would fit) when the
+  `MEMORY_HEADROOM + pixels × BYTES_PER_PIXEL` today, sized for files of at most 10 MB; the file's bytes beyond what
+  that headroom already covers are now added to what the request needs (so nothing accepted today is refused), and
+  the image is refused as `too_large` (naming the size that would fit) when the
   request's memory cannot cover it. Independently, an image file above `max_pixels` × 4 bytes (about 100 MB with the
   defaults; my call) is refused before any of it is read: `max_pixels` bounds the decoded image but not the file,
   which can carry huge padding (oversized PNG chunks, JPEG segments) behind a small header. Whether a file is an image
@@ -254,11 +256,12 @@ upload (same for all files)  ->  check (by type)  ->  process (by type)  ->  sto
 | `POST /upload?t=…` with a file | accepted | refused with `use_direct_upload` and the three steps |
 | Where check and process read | the temp file | the object under `incoming/` (images: read into memory for GD) |
 | Store | `put` of the staged folder | images: `putFiles` from memory; others: `adopt` (copy inside S3) |
-| Duplicate key | SHA-256 and MD5, computed while streaming to disk | size + MD5, taken from the object's ETag (no full read) |
+| Duplicate key | SHA-256 and MD5, computed while streaming to disk | MD5, taken from the object's ETag (no full read) |
 | Limit | `max_bytes`, capped by PHP's upload settings | `max_bytes`, at most 5 GB |
 
 Server-side ways in are not client uploads and work the same in every mode, writing through the store:
-`import_media_from_url` (the server fetches the URL, streamed to a temp file), `cms media push` and `cms restore`.
+`import_media_from_url` (the server fetches the URL, streamed to a temp file, with a time limit that grows with
+`max_bytes`: 15 s plus 1 s per 2 MB, at most 10 minutes), `cms media push` and `cms restore`.
 
 All client paths use the existing one-time upload links (`request_upload`, `UploadTickets`, `check_upload`): the
 ticket stays the credential, with its alt text, attempts and status.
@@ -282,7 +285,7 @@ multipart temp file is used as it is. Then check, process and store as above.
    does today), HEADs the pending upload's object (it must exist with the recorded size), then:
    - **check** through the S3 reader; the content decides the type, exactly as in a PHP upload (a PDF named
      `report.docx` is stored as `report.pdf`: the copy can target any key);
-   - **duplicate:** an entry in the same tier with the same size and MD5 → the existing id is answered;
+   - **duplicate:** an entry in the same tier with the same MD5 → the existing id is answered;
    - **process**, images only, in memory, under the Image memory rule: size (from the HEAD) and pixel count (header,
      ranged read) are checked before anything else is downloaded; then the object is read into memory, decoded by GD,
      and the main file and each variant are encoded into memory;
@@ -302,9 +305,13 @@ claimed. So in every mode:
   answers "still processing" instead of starting again;
 - the upload page, on a timeout or a lost answer, polls the upload's status (`GET /upload/status?t=…`, new, returns
   what `check_upload` returns) until it is done or rejected; agents use `check_upload`, as today;
-- a run that died (the process was killed) leaves `processing` behind: after 15 minutes without an outcome the status
+- a run that died (the process was killed) leaves `processing` behind: after 15 minutes without progress the status
   becomes rejected with `server_error` and the attempt is given back; the incoming object, if any, goes with the
-  sweep.
+  sweep. "Without progress" matters for uploads through PHP: on some servers the body is still arriving after the
+  claim, so the mark is refreshed while bytes arrive (at most every 30 seconds) and the ticket lives as long as it is
+  claimed;
+- an upload through PHP whose body is shorter or longer than its `Content-Length` is refused as not arrived
+  completely: with `ignore_user_abort`, a dropped connection must never be stored as a complete file.
 
 **Duplicates: one rule on every path.** Today duplicates are found by `sha256`. A direct upload never passes through
 PHP, so its SHA-256 is unknown without reading it back whole; what S3 gives for free is the ETag, which for a single
@@ -317,9 +324,12 @@ PHP, so its SHA-256 is unknown without reading it back whole; what S3 gives for 
 - a direct upload records `md5` from the ETag when it has MD5's shape (32 hex digits, no `-`), and no `sha256`. When
   the ETag is something else (a bucket with SSE-KMS, for example), PHP reads the object once and computes both (my
   call: rare, and it keeps "at least one of the two" true);
-- two files are duplicates when their size and `sha256` match, or, when either lacks `sha256`, their size and `md5`.
+- two files are duplicates when their `sha256` match, or, when either lacks `sha256`, their `md5`. Size is not part
+  of the rule: an entry's `bytes` is the size of the stored original, which for an image is the re-encoded file, not
+  the upload.
 
-MD5 is used only to spot identical uploads by people allowed to upload, never as a safety check. Entries written
+MD5 is used only to spot identical uploads by people allowed to upload, never as a safety check: the content check
+runs before the duplicate lookup, so a crafted collision can only resolve to a file that already passed its check. Entries written
 before this change have only `sha256`, so a direct upload of a file first stored before the change is stored again
 (my call: harmless, and avoids reading whole files back through PHP).
 
@@ -437,13 +447,14 @@ removes the emptied folders.
 Same rules as today, through the store. With S3, purge deletes every object under the id's prefix in both tiers (and
 both buckets) and lists to confirm none remain. Deleting objects does not purge a CDN's cache.
 
-**Sweep works from the media entries, not from the bucket** (it runs hourly, `Cleanup::INTERVAL`, and listing a large
-bucket each time would cost hundreds of requests): the unreferenced, old-enough ids come from the entry store, as the
-"never referenced" rule already does, and each is removed through the store. What entries cannot show are **orphans**:
-objects without any entry, left by a crash between writing objects and writing the entry, and abandoned `incoming/`
-objects. Those need a full listing of the bucket's prefix, which runs at most once a day (the time of the last run is
-kept like `data/cleanup-last`), and removes orphan ids and `incoming/` objects older than 1 day. Local storage keeps
-its folder scan on every sweep, as today.
+**On S3 the sweep runs from one bucket listing, at most once a day.** The sweep needs to know which ids are stored
+and how old they are. Locally that is a folder scan, done on every run (hourly, `Cleanup::INTERVAL`), as today. On S3
+it is a full listing of the prefix, which for a large bucket costs hundreds of requests, so there the whole sweep runs
+at most once a day (the time of the last run is kept like `data/cleanup-last`). From that one listing it removes, by
+today's rules, ids that no page ever referenced and are old enough, ids without any entry (left by a crash between
+writing objects and writing the entry), and `incoming/` objects older than 1 day. The media entries cannot drive the
+sweep instead: purged and already swept media keep their entry history, so each would have to be looked up in the
+bucket again on every run.
 
 ### Backups and restore
 
@@ -544,7 +555,7 @@ One design, three plans, each shippable and useful alone:
 - Uploads, `direct`: `POST /upload` with a file refused; the same three steps for an image, a PDF, a DOCX and a listed
   download; signed PUT bound to the size; link lifetime and ticket extension follow the size; a renamed file stored
   under its content's type; a file without a name accepted by content; a missing or wrong-size object refused; a
-  second request replaces the pending upload and deletes its object; a duplicate (same size and MD5) answered with
+  second request replaces the pending upload and deletes its object; a duplicate (same MD5) answered with
   the existing id; the incoming object deleted in every outcome; an image stored with its variants; ticket attempts
   as today.
 - Completing: a disconnected client still gets its upload stored and recorded; a second `complete` during
@@ -557,7 +568,8 @@ One design, three plans, each shippable and useful alone:
   once; an entry with only `md5`, only `sha256`, or both is valid; with neither, invalid; an ETag that is not an MD5
   leads to one read of the object.
 - Library: dedupe, id allocation, purge and sweep through the store; purge with both copies present removes both;
-  sweep makes no bucket listing more than once a day; the daily run removes orphan ids and old `incoming/` objects.
+  on S3 the sweep lists the bucket at most once a day, and that run removes unreferenced ids, ids without an entry
+  and old `incoming/` objects.
 - Render: base URL for files and variants per mode; hand-written `/media/…` rewritten; listed downloads stay
   `/_files/`; the CSP holds the origin; rollback re-renders a release with another recorded base.
 - Serving: `server` mode streams `/media/…` with every header, 304 (one S3 request, no body), 206, 416; `direct` mode
