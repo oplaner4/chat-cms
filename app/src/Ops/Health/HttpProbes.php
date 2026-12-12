@@ -85,7 +85,7 @@ final class HttpProbes
         // The release's own policy: PHP's pages (setup, sign-in, errors) send a different one.
         if ($home === null || $home['status'] !== 200
             || !str_starts_with(strtolower($home['headers']['content-type'] ?? ''), 'text/html')
-            || ($home['headers']['content-security-policy'] ?? '') !== FixedRoutes::csp($this->c->cspOrigins)) {
+            || ($home['headers']['content-security-policy'] ?? '') !== FixedRoutes::csp($this->c->siteCspOrigins())) {
             return new CheckResult('live_page', 'fail', self::NOT_SERVED);
         }
         return new CheckResult('live_page', 'ok', 'The home page is served from the live release');

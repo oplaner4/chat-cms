@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Ops;
 
 use ChatCms\Config;
+use ChatCms\Media\S3\StorageConfig;
 use ChatCms\Ops\Health\HttpProbes;
 use ChatCms\Render\FixedRoutes;
 use ChatCms\Ops\Health\ProbeController;
@@ -111,6 +112,19 @@ final class HttpProbesTest extends TestCase
         self::assertSame('warn', $http['https']['status']);
         $local = ['/.well-known/oauth-protected-resource' => $this->r(200, [], '{"resource":"http://localhost:8080/mcp"}')];
         self::assertSame('ok', $this->probe($local, ['baseUrl' => 'http://localhost:8080'])['https']['status']);
+    }
+
+    public function test_csp_holds_the_media_origin(): void
+    {
+        $config = ['storage' => new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret', 'https://cdn.example.net/site-a')];
+        $based = ['/' => $this->r(200, ['Content-Security-Policy' => FixedRoutes::csp(['https://cdn.example.net'])] + self::HEADERS)];
+        $ok = $this->probe($based, $config);
+        self::assertSame('ok', $ok['live_page']['status'], $ok['live_page']['message']);
+        self::assertSame('ok', $ok['live_headers']['status'], $ok['live_headers']['message']);
+        // The policy without the media origin is not the one the release writes.
+        $plain = $this->probe([], $config);
+        self::assertSame('fail', $plain['live_page']['status']);
+        self::assertSame('warn', $plain['live_headers']['status']);
     }
 
     /** @return array<string,mixed> */

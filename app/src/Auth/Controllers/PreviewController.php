@@ -42,11 +42,14 @@ final class PreviewController
 
     private readonly Psr17Factory $http;
     private readonly ActorResolver $resolver;
+    /** The origin of the media base the preview's pages link to, '' without one. */
+    private readonly string $mediaOrigin;
 
     public function __construct(private readonly Paths $paths, Config $config, UserStore $users, private readonly BrowserSessions $sessions)
     {
         $this->http = new Psr17Factory();
         $this->resolver = new ActorResolver($config, $users);
+        $this->mediaOrigin = $config->mediaOrigin();
     }
 
     /**
@@ -95,7 +98,7 @@ final class PreviewController
         if ($file === null) {
             return SecurityHeaders::preview($this->http->createResponse(404)
                 ->withHeader('Content-Type', 'text/plain; charset=utf-8')
-                ->withBody($this->http->createStream('Not found')));
+                ->withBody($this->http->createStream('Not found')), $this->mediaOrigin);
         }
         $handle = fopen($file, 'rb');
         if ($handle === false) {
@@ -104,7 +107,7 @@ final class PreviewController
         return SecurityHeaders::preview($this->http->createResponse(200)
             ->withHeader('Content-Type', $type)
             ->withHeader('Content-Length', (string) filesize($file))
-            ->withBody($this->http->createStreamFromResource($handle)));
+            ->withBody($this->http->createStreamFromResource($handle)), $this->mediaOrigin);
     }
 
     /** A current session whose identity is on the allow-list right now. */

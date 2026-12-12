@@ -98,6 +98,23 @@ final class PreviewControllerTest extends TestCase
         self::assertSame('noindex', $res->getHeaderLine('X-Robots-Tag'));
     }
 
+    public function test_preview_csp(): void
+    {
+        $this->h->app->preview->render();
+        $this->signInDev();
+        // Without a media base: the policy as it always was, byte for byte.
+        self::assertSame("default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", $this->h->browse('GET', '/_preview/')->getHeaderLine('Content-Security-Policy'));
+        $this->h->destroy();
+
+        $storage = ['endpoint' => 'https://s3.example.org', 'region' => 'eu-central-1', 'bucket' => 'media-bucket', 'access_key' => 'AKIAEXAMPLE', 'secret_key' => 'secret', 'public_url' => 'https://cdn.example.net/site-a'];
+        $this->h = OAuthHarness::create(['signin' => ['provider' => 'dev'], 'media' => ['storage' => $storage]], true, false);
+        $this->h->app->preview->render();
+        $this->signInDev();
+        foreach (['/_preview/', '/_preview/no-such-page/'] as $path) {
+            self::assertSame("default-src 'none'; script-src 'self'; img-src 'self' https://cdn.example.net; media-src https://cdn.example.net; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", $this->h->browse('GET', $path)->getHeaderLine('Content-Security-Policy'));
+        }
+    }
+
     public function test_preview_content_types(): void
     {
         $dir = $this->h->app->paths->preview();

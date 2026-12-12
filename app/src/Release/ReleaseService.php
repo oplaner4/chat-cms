@@ -50,6 +50,8 @@ final class ReleaseService
         private AuditLog $audit,
         private Clock $clock,
         private int $retention,
+        /** Config::mediaBase(): recorded in each new release; a rollback re-renders a release made with another one */
+        private string $mediaBase = '',
     ) {
     }
 
@@ -91,10 +93,7 @@ final class ReleaseService
             // Fail fast before any rendering; checked again under the write lock below.
             $this->refuseUnpublished($discardDraft, $draftRevision);
 
-            $dir = $this->p->rendered($releaseId);
-            if (is_link($dir) || !is_dir($dir)) {
-                $this->renderPruned($target, $dir);
-            }
+            $this->prepareFolder($target);
 
             $discarded = $this->wl->run(function () use ($target, $discardDraft, $draftRevision): bool {
                 $changes = $this->refuseUnpublished($discardDraft, $draftRevision);
@@ -212,6 +211,7 @@ final class ReleaseService
         $release->at = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
         $release->status = 'rendering';
         $release->codeHash = CodeHash::current($this->p);
+        $release->mediaBase = $this->mediaBase;
         $this->m->saveRelease($release);
         return $release;
     }
@@ -260,28 +260,63 @@ final class ReleaseService
     }
 
     /**
-     * Re-renders a pruned release into a dot-prefixed temp sibling and renames it into place, so a crash never
-     * leaves a half-written r_NNNN folder that a later rollback would trust. Caller holds the publish lock, so any
-     * temp folder already there is left over from a crash and is removed.
+     * Before a rollback: renders the target again when its folder is gone (pruned) or it was rendered with another
+     * media base, whose links the site no longer uses. Only after that render succeeded does its manifest record
+     * the current base. Caller holds the publish lock.
      */
-    private function renderPruned(Manifest $target, string $dir): void
+    private function prepareFolder(Manifest $target): void
+    {
+        $dir = $this->p->rendered($target->id);
+        $rebase = $target->mediaBase !== $this->mediaBase;
+        if (!$rebase && !is_link($dir) && is_dir($dir)) {
+            return;
+        }
+        $this->renderAgain($target, $dir);
+        if ($rebase) {
+            $target->mediaBase = $this->mediaBase;
+            $this->wl->run(fn () => $this->m->saveRelease($target));
+        }
+    }
+
+    /**
+     * Re-renders a release into a dot-prefixed temp sibling and renames it into place, so a crash never leaves a
+     * half-written r_NNNN folder that a later rollback would trust. A folder already there is moved aside (also to
+     * a dot-prefixed sibling) only once the new one is rendered, moved back if the new one cannot take its place,
+     * and removed once it has. Caller holds the publish lock, so any temp folder already there is left over from a
+     * crash and is removed.
+     */
+    private function renderAgain(Manifest $target, string $dir): void
     {
         $parent = dirname($dir);
         foreach (glob($parent . '/.r_*.tmp.*', GLOB_NOSORT) ?: [] as $stale) {
             Fs::removeTree($stale);
         }
-        $tmp = $parent . '/.' . $target->id . '.tmp.' . bin2hex(random_bytes(6));
+        $suffix = '.tmp.' . bin2hex(random_bytes(6));
+        $tmp = $parent . '/.' . $target->id . $suffix;
+        $aside = $parent . '/.' . $target->id . '.old' . $suffix;
         try {
             $this->r->render($target, $tmp, RenderMode::Live);
-            if (is_link($dir)) {
-                @unlink($dir);
-            }
+            self::moveAside($dir, $aside);
             if (!@rename($tmp, $dir)) {
+                if (is_dir($aside)) {
+                    @rename($aside, $dir);
+                }
                 throw new \RuntimeException("Cannot move rendered release into $dir");
             }
         } catch (\Throwable $e) {
             self::quietly(static fn () => Fs::removeTree($tmp));
             throw $e;
+        }
+        self::quietly(static fn () => Fs::removeTree($aside));
+    }
+
+    /** Clears the way for a re-rendered folder: a symlink is removed, a real folder renamed to $aside. */
+    private static function moveAside(string $dir, string $aside): void
+    {
+        if (is_link($dir)) {
+            @unlink($dir);
+        } elseif (is_dir($dir) && !@rename($dir, $aside)) {
+            throw new \RuntimeException("Cannot move the old release folder $dir aside");
         }
     }
 

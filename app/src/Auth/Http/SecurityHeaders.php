@@ -44,12 +44,14 @@ final class SecurityHeaders
 
     /**
      * For the draft preview: the site's own pages, with their scripts, stylesheets, inline styles, images and fonts
-     * from this origin; no forms, no framing. The other headers as for system pages.
+     * from this origin; no forms, no framing. The other headers as for system pages. With $mediaOrigin (the origin
+     * of the media base), images and audio/video from there too.
      */
-    public static function preview(ResponseInterface $r): ResponseInterface
+    public static function preview(ResponseInterface $r, string $mediaOrigin = ''): ResponseInterface
     {
+        $media = $mediaOrigin === '' ? "img-src 'self'" : "img-src 'self' $mediaOrigin; media-src $mediaOrigin";
         return self::apply($r)
-            ->withHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            ->withHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; $media; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             ->withHeader('X-Robots-Tag', 'noindex');
     }
 }
