@@ -10,6 +10,7 @@ use ChatCms\Error\MediaRejected;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ActorResolver;
+use ChatCms\Media\S3\StorageError;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -99,6 +100,11 @@ final class UploadController
         } catch (ValidationFailed) {
             // The alt text comes from the ticket; request_upload checks it up front, so this is a fallback.
             return $this->rejected($ticket, $data, 'invalid_alt', 'This file needs a description (alt text) of 1 to 500 characters, and the one given in the chat does not fit. Ask the chat for a new upload link.', $html);
+        } catch (StorageError $e) {
+            // Not the file's fault either, but the bucket's: the answer names its code (502, which upload.js still
+            // reads as an answer), the log line carries only "S3: <code>".
+            error_log('S3: ' . $e->s3Code);
+            return $this->rejected($ticket, $data, 'storage_error', $e->forPeople(), $html, 502);
         } catch (\Throwable $e) {
             // Not the file's fault: count the attempt so the link stays usable, then let the front controller log it.
             try {
@@ -135,16 +141,16 @@ final class UploadController
     }
 
     /** @param array{upload_id:string, attempts_left:int} $data */
-    private function rejected(string $ticket, array $data, string $reason, string $message, bool $html): ResponseInterface
+    private function rejected(string $ticket, array $data, string $reason, string $message, bool $html, int $status = 422): ResponseInterface
     {
         $this->t->giveBack($ticket, $data, $reason);
         $left = max(0, $data['attempts_left'] - 1);
         if ($html) {
             return $this->html->page('upload-done.html.twig', [
                 'ok' => false, 'title' => 'Not uploaded', 'message' => $message, 'attempts_left' => $left, 'ticket' => $ticket,
-            ], 422);
+            ], $status);
         }
-        return $this->json(422, ['status' => 'rejected', 'reason' => $reason, 'message' => $message, 'attempts_left' => $left]);
+        return $this->json($status, ['status' => 'rejected', 'reason' => $reason, 'message' => $message, 'attempts_left' => $left]);
     }
 
     private function gone(bool $html): ResponseInterface

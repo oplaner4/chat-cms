@@ -7,8 +7,11 @@ namespace ChatCms\Tests\Integration\Ops;
 use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Config;
+use ChatCms\Media\S3\StorageConfig;
+use ChatCms\Media\S3\StorageError;
 use ChatCms\Ops\Cleanup;
 use ChatCms\Tests\Support\Actors;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\ImageFixtures;
 use ChatCms\Tests\Support\TempSite;
@@ -227,5 +230,46 @@ final class CleanupTest extends TestCase
         $result = $this->cleanup()->run();
         self::assertSame(1, $result['staging']);
         self::assertDirectoryDoesNotExist($stale);
+    }
+
+    public function test_media_sweep_runs_once_a_day_on_s3(): void
+    {
+        $bucket = new FakeBucket();
+        $lists = 0;
+        $bucket->failOn = static function (string $method, string $key) use (&$lists): ?StorageError {
+            if ($method === 'list' && $key === 'media/') {
+                $lists++;
+            }
+            return null;
+        };
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret');
+        $app = App::boot($this->site->paths, new Config('https://example.com', false, 20, [], [], null, Config::MEDIA_DEFAULTS, storage: $storage), $this->clock, null, $bucket);
+        $c = new Cleanup($app, $this->clock);
+        $stale = $this->site->paths->mediaStaging() . '/x';
+
+        foreach ([['+0 seconds', 1], ['+1 hour', 1], ['+25 hours', 2]] as [$after, $expected]) {
+            $this->clock->advance($after);
+            mkdir($stale, 0775, true);
+            touch($stale, time() - 7200);
+            $result = $c->run();
+            self::assertSame($expected, $lists, "listings after $after");
+            self::assertDirectoryDoesNotExist($stale, 'stale staging is cleared on every run');
+            self::assertSame(1, $result['staging']);
+            self::assertSame(0, $result['abandoned_media']);
+        }
+        self::assertSame((string) $this->clock->now()->getTimestamp(), file_get_contents($this->site->paths->data . '/media-sweep-last'));
+    }
+
+    public function test_local_sweep_runs_every_time(): void
+    {
+        $c = $this->cleanup();
+        $c->run();
+        $orphan = $this->site->paths->media() . '/m_bbbbbbbbbbbb';
+        mkdir($orphan, 0775, true);
+        touch($orphan, time() - 8 * 86400);
+        $this->clock->advance('+1 hour');
+        self::assertSame(1, $c->run()['abandoned_media']);
+        self::assertDirectoryDoesNotExist($orphan);
+        self::assertFileDoesNotExist($this->site->paths->data . '/media-sweep-last');
     }
 }

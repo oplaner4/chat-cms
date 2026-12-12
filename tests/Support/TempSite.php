@@ -7,6 +7,7 @@ namespace ChatCms\Tests\Support;
 use ChatCms\App;
 use ChatCms\Config;
 use ChatCms\Fs;
+use ChatCms\Media\S3\Bucket;
 use ChatCms\Paths;
 use ChatCms\Render\FixedRoutes;
 use ChatCms\Render\PageRoutes;
@@ -83,10 +84,13 @@ final class TempSite
         file_put_contents($file, $twig);
     }
 
-    /** The app on this site, for https://example.com, with the clock fixed at 2026-12-03T10:00:00Z. */
-    public function boot(): App
+    /**
+     * The app on this site, with the clock fixed at 2026-12-03T10:00:00Z: by default for https://example.com, with no
+     * users; `$bucket` stands in for the bucket of `$config`'s media.storage.
+     */
+    public function boot(?Config $config = null, ?Bucket $bucket = null): App
     {
-        return App::boot($this->paths, new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'));
+        return App::boot($this->paths, $config ?? new Config('https://example.com', false, 20, []), new FixedClock('2026-12-03T10:00:00Z'), null, $bucket);
     }
 
     /**

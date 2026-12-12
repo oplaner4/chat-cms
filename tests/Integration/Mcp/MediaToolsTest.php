@@ -19,6 +19,8 @@ use ChatCms\Mcp\ActorResolver;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
+use ChatCms\Media\S3\StorageError;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Paths;
 use ChatCms\Role;
 use ChatCms\Tests\Support\ImageFixtures;
@@ -95,6 +97,29 @@ final class MediaToolsTest extends TestCase
             self::assertStringContainsString('An identical file already in the library keeps its existing alt text; use update_media to change it.', $this->h->definition($t)->description, $t);
         }
         self::assertStringContainsString('used_in_draft', $this->h->definition('purge_media')->description);
+    }
+
+    public function test_import_into_a_refusing_bucket_is_a_tool_error(): void
+    {
+        $png = ImageFixtures::png(20, 10);
+        $bucket = new FakeBucket();
+        $bucket->failOn = static fn (string $method): ?StorageError => $method === 'put' ? new StorageError('NoSuchBucket') : null;
+        $storage = ['driver' => 's3', 'endpoint' => 'https://s3.example.com', 'region' => 'eu-central-1', 'bucket' => 'media-bucket', 'access_key' => 'AKIAEXAMPLEKEY', 'secret_key' => 'secretExampleValue'];
+        $h = McpHarness::create(
+            new SafeFetcher(static fn (string $host): array => ['93.184.216.34'], static fn (): FetchResult => new FetchResult(200, ['content-type' => 'image/png'], $png)),
+            ['media' => ['storage' => $storage]],
+            $bucket,
+        );
+        try {
+            $r = $h->call('import_media_from_url', ['url' => 'https://images.example.com/a.png', 'alt' => 'A square'], 'bob');
+            self::assertTrue($r['is_error']);
+            self::assertStringContainsString("The media storage refused the file (NoSuchBucket). Ask the site's developer to run the health check.", $r['text']);
+            self::assertStringNotContainsString('AKIAEXAMPLEKEY', $r['text']);
+            self::assertStringNotContainsString('secretExampleValue', $r['text']);
+            self::assertSame([], $bucket->objects);
+        } finally {
+            $h->destroy();
+        }
     }
 
     public function test_request_upload_reports_the_configured_types(): void
