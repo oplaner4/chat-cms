@@ -200,6 +200,25 @@ class S3StoreTest extends LocalStoreTest
         self::assertSame(['1.webp', '2.webp', '3.webp', 'original.jpg'], array_values(array_diff(scandir($staging) ?: [], ['.', '..'])));
     }
 
+    public function test_a_failing_cleanup_keeps_the_put_error(): void
+    {
+        $error = new StorageError('InternalError');
+        $puts = 0;
+        $this->fake()->failOn = static function (string $method) use ($error, &$puts): ?StorageError {
+            return match ($method) {
+                'put' => ++$puts === 2 ? $error : null,
+                'delete' => throw new \RuntimeException('the delete failed too'),   // not even a StorageError
+                default => null,
+            };
+        };
+        try {
+            $this->store()->put('m_aaaaaaaaaaaa', MediaTier::Public, $this->stagedWith(['1.webp' => '1', '2.webp' => '2', '3.webp' => '3']));
+            self::fail('Expected a StorageError');
+        } catch (StorageError $e) {
+            self::assertSame($error, $e);
+        }
+    }
+
     public function test_put_skips_dot_files_and_folders(): void
     {
         $staging = $this->stagedWith(['original.jpg' => 'o', '.incoming' => 'raw']);

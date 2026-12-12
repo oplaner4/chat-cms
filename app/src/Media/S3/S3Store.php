@@ -24,7 +24,8 @@ final class S3Store implements MediaStore
 
     /**
      * Writes one object per regular file of the staging folder (dot files and folders skipped); when one fails, the
-     * ones written are deleted and the error passed on. The staging folder is the caller's to remove.
+     * ones written are deleted and the error passed on. The staging folder is the caller's to remove. The id must not
+     * be stored yet: a failed put deletes every key it attempted, which would take an existing object of the same name.
      */
     public function put(string $id, MediaTier $tier, string $stagingDir, ?\Closure $onProgress = null): void
     {
@@ -37,7 +38,7 @@ final class S3Store implements MediaStore
         } catch (\Throwable $e) {
             try {
                 $this->bucket->delete($written);
-            } catch (StorageError) {
+            } catch (\Throwable) {
                 // the sweep finds what is left; the first error is the one to report
             }
             throw $e;
@@ -142,7 +143,7 @@ final class S3Store implements MediaStore
         } catch (StorageError $e) {
             try {
                 $this->bucket->delete([$key]);
-            } catch (StorageError) {
+            } catch (\Throwable) {
                 // the first error is the one to report
             }
             throw $e;
