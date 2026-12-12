@@ -75,7 +75,8 @@ other mode both routes answer `404` with `{"status":"refused","reason":"not_dire
 upload link, as for `POST /upload`; an unknown or used ticket gets `410` with `{"status":"expired",…}`.
 
 `POST /upload/direct?t=<ticket>` asks for a signed link. It uses no attempt. A new request replaces the ticket's earlier
-one and deletes its file.
+one and deletes its file. The ticket is checked first, then the user it was issued to, then the size. One ticket
+answers at most 10 such requests.
 
 | Header | |
 |---|---|
@@ -84,10 +85,12 @@ one and deletes its file.
 
 | Answer | Body |
 |---|---|
-| `200` | `{"status":"ready","put_url":…,"headers":{"Content-Type":"application/octet-stream"},"expires_at":…}`. `PUT` exactly that many bytes to `put_url` with that header. The link lives one second per MB of the file, at least 15 minutes, at most 12 hours. |
+| `200` | `{"status":"ready","put_url":…,"headers":{"Content-Type":"application/octet-stream"},"expires_at":…}`. `PUT` exactly that many bytes to `put_url` with that header. The link lives one second per MB of the file: at least 15 minutes, about 83 minutes for a 5 GB file. `expires_at` is when the upload link ends; requests move it on, but never more than 12 hours past its first 15 minutes. |
 | `400` | `{"status":"refused","reason":"bad_request",…}`: no usable `X-File-Size`. |
 | `422` | `{"status":"refused","reason":"empty"}` for a size of 0, or `"too_large"` above `max_bytes`. |
 | `409` | `{"status":"processing",…}`: the ticket's file is being checked already. |
+| `403` | `{"status":"refused","message":…}`: the user the link was issued to may no longer upload. The link dies, and a file it was sent is deleted. |
+| `429` | `{"status":"too_many_links","message":"This upload link has asked for too many upload addresses. Ask the chat for a new link."}` after 10 requests on one ticket. Nothing is signed and no attempt is used. |
 
 `POST /upload/complete?t=<ticket>` checks and stores the file that was `PUT`. It uses one attempt. The answers are
 those of `POST /upload`: `201` with `{"status":"done","media_id":"m_…"}`, or `422` with
