@@ -97,6 +97,11 @@ final class MediaToolsTest extends TestCase
             self::assertStringContainsString('An identical file already in the library keeps its existing alt text; use update_media to change it.', $this->h->definition($t)->description, $t);
         }
         self::assertStringContainsString('used_in_draft', $this->h->definition('purge_media')->description);
+        // The same description serves every storage mode: how to send the file is in upload_hint.
+        $upload = $this->h->definition('request_upload')->description;
+        self::assertStringContainsString('follow upload_hint', $upload);
+        self::assertStringNotContainsString('POST its bytes', $upload);
+        self::assertStringNotContainsString('X-File-Name', $upload);
     }
 
     public function test_import_into_a_refusing_bucket_is_a_tool_error(): void
