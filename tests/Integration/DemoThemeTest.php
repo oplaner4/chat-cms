@@ -189,7 +189,7 @@ final class DemoThemeTest extends TestCase
             ], new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
         }
         $schema = SchemaRegistry::fromFile($paths->schemaFile());
-        $snapshot = ContentSnapshot::load($manifest, $store, $schema, new ContentValidator($schema));
+        $snapshot = ContentSnapshot::load($manifest, $store, $schema, new ContentValidator($schema), new \ChatCms\Media\MediaUrl());
         $twig = (new TwigFactory($paths))->create($snapshot, RenderMode::Live);
 
         return $twig->render('blocks/gallery.html.twig', ['block' => ['images' => $ids]]);

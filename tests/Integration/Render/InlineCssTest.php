@@ -70,7 +70,7 @@ final class InlineCssTest extends TestCase
     {
         $p = $this->site->paths;
         $schema = SchemaRegistry::fromFile($p->schemaFile());
-        $snapshot = ContentSnapshot::load(new Manifest(), new EntryStore($p), $schema, new ContentValidator($schema));
+        $snapshot = ContentSnapshot::load(new Manifest(), new EntryStore($p), $schema, new ContentValidator($schema), new \ChatCms\Media\MediaUrl());
         $twig = (new TwigFactory($p))->create($snapshot, RenderMode::Live);
         return $twig->createTemplate('{{ inline_css(name) }}')->render(['name' => $name]);
     }

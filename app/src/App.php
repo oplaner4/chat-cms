@@ -14,6 +14,7 @@ use ChatCms\Media\MediaLibrary;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
+use ChatCms\Media\MediaUrl;
 use ChatCms\Media\S3\AsyncAwsBucket;
 use ChatCms\Media\S3\Bucket;
 use ChatCms\Media\S3\S3Store;
@@ -90,7 +91,8 @@ final class App
         $publishLock = new PublishLock($p);
         $audit = new AuditLog($p, $clock);
         $draft = new DraftService($schema, $validator, $entries, $manifests, $writeLock, $audit, $clock);
-        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes($c->cspOrigins), new AssetRoutes($p)], $c->baseUrl);
+        $mediaUrls = new MediaUrl($c->mediaBase());
+        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes($c->cspOrigins), new AssetRoutes($p)], $c->baseUrl, $mediaUrls);
         $live = new LiveSwitch($p, $manifests);
         $retention = new Retention($p, $manifests, $live);
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention);
@@ -105,7 +107,7 @@ final class App
             $store = $c->storage->isS3() ? new BothStores($s3, $store, true) : new BothStores($store, $s3, false);
         }
         $media = new MediaLibrary(
-            $p, $store, new MediaProcessor($limits), $draft, $manifests, $entries,
+            $p, $store, $mediaUrls, new MediaProcessor($limits), $draft, $manifests, $entries,
             new MediaReferences($p, $entries, $manifests), $writeLock, $audit, $clock,
         );
         return new self($p, $c, $schema, $draft, $releases, $preview, $manifests, $entries, $audit, $live, $installer, $clock, $media,

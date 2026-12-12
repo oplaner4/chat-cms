@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ChatCms\Render;
 
+use ChatCms\Media\MediaUrl;
+
 final class Links
 {
     private const int MAX_LENGTH = 2000;
@@ -32,6 +34,13 @@ final class Links
             return $href;
         }
         return rtrim($prefix, '/') . $href;
+    }
+
+    /** An allowed link as the site writes it: a media file behind the media base (never prefixed), else withPrefix(). */
+    public static function forSite(string $href, string $prefix, MediaUrl $urls): string
+    {
+        $based = $urls->rewrite($href);
+        return $based !== $href ? $based : self::withPrefix($href, $prefix);
     }
 
     /** Media files are served from /media/ and /_files/ in every mode, so they never get a prefix. */

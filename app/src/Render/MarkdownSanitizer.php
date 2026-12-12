@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Render;
 
+use ChatCms\Media\MediaUrl;
 use League\CommonMark\Event\DocumentParsedEvent;
 use League\CommonMark\Extension\CommonMark\Node\Block\BlockQuote;
 use League\CommonMark\Extension\CommonMark\Node\Block\FencedCode;
@@ -25,7 +26,7 @@ use League\CommonMark\Node\Node;
  */
 final class MarkdownSanitizer
 {
-    public function __construct(private readonly string $linkPrefix = '')
+    public function __construct(private readonly string $linkPrefix = '', private readonly MediaUrl $urls = new MediaUrl())
     {
     }
 
@@ -57,7 +58,7 @@ final class MarkdownSanitizer
             $this->unwrap($link);
             return;
         }
-        $link->setUrl(Links::withPrefix($url, $this->linkPrefix));
+        $link->setUrl(Links::forSite($url, $this->linkPrefix, $this->urls));
         $link->setTitle(null);
         $link->data->set('attributes/href', $link->getUrl()); // fixes attribute order: href before rel
         if (preg_match('#^https?:#i', $url) === 1) {

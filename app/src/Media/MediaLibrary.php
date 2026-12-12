@@ -29,7 +29,8 @@ use Psr\Http\Message\StreamInterface;
 /**
  * The media library: files live in the MediaStore (public_html/media/<id>/ and, for listed downloads, data/files/<id>/
  * on local disk, or the bucket of media.storage), their entries (built-in type `media`) in the shared draft. URLs
- * returned here are site-relative (/media/..., or /_files/<id>/<name> for a listed download).
+ * returned here are /media/... behind the public base of media.storage (site-relative without one), or
+ * /_files/<id>/<name> for a listed download.
  */
 final class MediaLibrary
 {
@@ -38,6 +39,7 @@ final class MediaLibrary
     public function __construct(
         private Paths $p,
         private MediaStore $store,
+        private MediaUrl $urls,
         private MediaProcessor $proc,
         private DraftService $draft,
         private ManifestStore $m,
@@ -204,7 +206,7 @@ final class MediaLibrary
         foreach (array_slice($rows, max(0, $offset), max(0, $limit)) as [, $id, $v]) {
             $entry = $this->e->get(self::TYPE, $id, $v);
             if ($entry !== null) {
-                $out[] = self::summary($entry);
+                $out[] = $this->summary($entry);
             }
         }
         return $out;
@@ -221,10 +223,10 @@ final class MediaLibrary
         $entry = $this->draft->get(self::TYPE, $id);
         $variants = [];
         foreach ((array) ($entry->data['variants'] ?? []) as $w => $file) {
-            $variants[(int) $w] = '/media/' . $file;
+            $variants[(int) $w] = $this->urls->variant((string) $file);
         }
         ksort($variants);
-        return self::summary($entry) + [
+        return $this->summary($entry) + [
             'variants' => $variants,
             'used_in_draft' => $this->refs->inDraft($id),
             'used_live' => $this->refs->inLive($id),
@@ -470,12 +472,12 @@ final class MediaLibrary
     }
 
     /** @return array{id:string, url:string, mime:string, width:?int, height:?int, bytes:int, alt:string, caption:?string, version:int, at:string} */
-    private static function summary(EntryVersion $e): array
+    private function summary(EntryVersion $e): array
     {
         $d = $e->data;
         return [
             'id' => $e->id,
-            'url' => MediaUrl::of($d),
+            'url' => $this->urls->of($d),
             'mime' => (string) ($d['mime'] ?? ''),
             'width' => isset($d['width']) ? (int) $d['width'] : null,
             'height' => isset($d['height']) ? (int) $d['height'] : null,
