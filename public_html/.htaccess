@@ -60,6 +60,11 @@ RewriteCond %{DOCUMENT_ROOT}/releases/.live !-f
 RewriteCond %{REQUEST_URI} !^/index\.php$
 RewriteRule ^ index.php [L]
 
+# Media that is not a file on this disk (S3 storage) is answered by PHP; with local storage that is a 404.
+RewriteCond %{REQUEST_URI} ^/media/[^/]+/[^/]+$
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L]
+
 # Everything else is the live release; uploaded media are served from media/ (locked down by media/.htaccess).
 RewriteCond %{REQUEST_URI} !^/releases/
 RewriteCond %{REQUEST_URI} !^/media/

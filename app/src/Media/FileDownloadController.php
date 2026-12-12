@@ -6,6 +6,8 @@ namespace ChatCms\Media;
 
 use ChatCms\Auth\Http\Router;
 use ChatCms\Ids;
+use ChatCms\Media\S3\BucketResponder;
+use ChatCms\Media\S3\S3Store;
 use ChatCms\Paths;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
@@ -15,14 +17,16 @@ use Psr\Http\Message\ServerRequestInterface;
  * GET /_files/<id>/<name> — a listed download stored in data/files/<id>/<name>. The file is never run or shown:
  * every response carries its own security headers (the web server adds none here). The route does not look at
  * the config: files stay served after their extension is removed from media.download_extensions.
- * Anything but exactly <media id>/<stored name> that is a regular file inside data/files/<id>/ is a 404.
+ * Anything but exactly <media id>/<stored name> that is a regular file inside data/files/<id>/ is a 404, unless
+ * `$s3` is given (S3 storage): then a name the path check accepts that is not on this disk is answered from the
+ * bucket's private tier, with the same headers. A local file still wins (a site whose media are being moved).
  */
 final class FileDownloadController
 {
     /** On every response of this controller; the site_health probe tells this route from a web-server answer. */
     public const string ROUTE_HEADER = 'X-Chat-Cms-Route';
 
-    public function __construct(private readonly Paths $p, private readonly Psr17Factory $http)
+    public function __construct(private readonly Paths $p, private readonly Psr17Factory $http, private readonly ?S3Store $s3 = null)
     {
     }
 
@@ -38,9 +42,13 @@ final class FileDownloadController
 
     public function serve(ServerRequestInterface $r): ResponseInterface
     {
-        $file = $this->locate($r->getUri()->getPath());
-        if ($file === null) {
+        $stored = self::storedName($r->getUri()->getPath());
+        if ($stored === null) {
             return $this->notFound();
+        }
+        $file = $this->locate(...$stored);
+        if ($file === null) {
+            return $this->s3 === null ? $this->notFound() : $this->fromBucket($r, $this->s3, ...$stored);
         }
         // The file can be purged between locate() and here: that is a 404, not a warning.
         $size = @filesize($file);
@@ -51,10 +59,7 @@ final class FileDownloadController
         $etag = '"' . dechex($size) . '-' . dechex($mtime) . '"';
         $modified = gmdate('D, d M Y H:i:s', $mtime) . ' GMT';
 
-        $response = $this->secured($this->http->createResponse(200))
-            ->withHeader('Content-Type', 'application/octet-stream')
-            ->withHeader('Content-Disposition', 'attachment; filename="' . basename($file) . '"')
-            ->withHeader('Cache-Control', 'public, max-age=31536000, immutable')
+        $response = $this->headersFor(basename($file))
             ->withHeader('ETag', $etag)
             ->withHeader('Last-Modified', $modified)
             ->withHeader('Accept-Ranges', 'bytes');
@@ -84,6 +89,21 @@ final class FileDownloadController
         return $response->withBody($body);
     }
 
+    private function fromBucket(ServerRequestInterface $r, S3Store $s3, string $id, string $name): ResponseInterface
+    {
+        $response = (new BucketResponder($this->http))->respond($r, $s3, MediaTier::Private, $id, $name, $this->headersFor($name));
+        return $response->getStatusCode() === 404 ? $this->notFound() : $response;
+    }
+
+    /** The 200 answer's own headers, before the ones of the file (ETag, length, range). */
+    private function headersFor(string $name): ResponseInterface
+    {
+        return $this->secured($this->http->createResponse(200))
+            ->withHeader('Content-Type', 'application/octet-stream')
+            ->withHeader('Content-Disposition', 'attachment; filename="' . $name . '"')
+            ->withHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+
     private function notFound(): ResponseInterface
     {
         return $this->secured($this->http->createResponse(404))
@@ -100,8 +120,8 @@ final class FileDownloadController
             ->withHeader(self::ROUTE_HEADER, 'files');
     }
 
-    /** The real path of the stored file, or null for anything that is not exactly <id>/<name> inside data/files/. */
-    private function locate(string $path): ?string
+    /** @return array{string, string}|null [id, name] when the path is exactly /_files/<media id>/<servable name> */
+    private static function storedName(string $path): ?array
     {
         // Raw path, never decoded: a % can only fail the name rule, and so can a dot segment.
         $parts = explode('/', $path);
@@ -109,14 +129,12 @@ final class FileDownloadController
             return null;
         }
         [, , $id, $name] = $parts;
-        try {
-            Ids::mediaId($id);
-        } catch (\Throwable) {
-            return null;
-        }
-        if (!DownloadExtensions::servableName($name)) {
-            return null;
-        }
+        return Ids::isMediaId($id) && DownloadExtensions::servableName($name) ? [$id, $name] : null;
+    }
+
+    /** The real path of the stored file, or null when <id>/<name> is not a regular file inside data/files/. */
+    private function locate(string $id, string $name): ?string
+    {
         $root = realpath($this->p->files());
         $file = $this->p->files() . "/$id/$name";
         if ($root === false || is_link($file) || !is_file($file)) {
@@ -138,12 +156,9 @@ final class FileDownloadController
             }
             return false;
         }
-        $since = $r->getHeaderLine('If-Modified-Since');
         // Only a well-formed HTTP-date counts; anything else ("tomorrow", "now") is ignored.
-        $date = \DateTimeImmutable::createFromFormat('D, d M Y H:i:s \G\M\T', $since, new \DateTimeZone('UTC'));
-        // PHP moves a day name that does not match the date to a later day; only an exact round trip is a valid date.
-        return $date !== false && \DateTimeImmutable::getLastErrors() === false
-            && $date->format('D, d M Y H:i:s \G\M\T') === $since && $mtime <= $date->getTimestamp();
+        $since = HttpConditions::httpDate($r->getHeaderLine('If-Modified-Since'));
+        return $since !== null && $mtime <= $since;
     }
 
     /**
@@ -152,26 +167,23 @@ final class FileDownloadController
      */
     private function range(ServerRequestInterface $r, string $etag, string $modified, int $size): array|false|null
     {
-        $header = $r->getHeaderLine('Range');
-        if ($header === '' || preg_match('/^bytes=(\d*)-(\d*)$/D', trim($header), $m) !== 1 || ($m[1] === '' && $m[2] === '')) {
+        $m = HttpConditions::singleRange($r->getHeaderLine('Range'));
+        if ($m === null) {
             return null;
         }
         $ifRange = trim($r->getHeaderLine('If-Range'));
         if ($ifRange !== '' && $ifRange !== $etag && $ifRange !== $modified) {
             return null;
         }
-        if ($m[1] === '') {
-            $n = (int) $m[2];
+        if ($m[0] === '') {
+            $n = (int) $m[1];
             return $n === 0 || $size === 0 ? false : [max(0, $size - $n), $size - 1];
         }
-        $first = (int) $m[1];
-        if ($m[2] !== '' && (int) $m[2] < $first) {
-            return null;   // not a valid range: ignored
-        }
+        $first = (int) $m[0];
         if ($first >= $size) {
             return false;
         }
-        $last = $m[2] === '' ? $size - 1 : min((int) $m[2], $size - 1);
+        $last = $m[1] === '' ? $size - 1 : min((int) $m[1], $size - 1);
         return [$first, $last];
     }
 }

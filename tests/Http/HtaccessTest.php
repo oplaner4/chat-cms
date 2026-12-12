@@ -24,6 +24,7 @@ final class HtaccessTest extends TestCase
         '/', '/about-us/', '/about/', '/about', '/missing', '/missing/deeper/', '/sitemap.xml', '/robots.txt', '/404.html',
         '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/_health/auth',
         '/index.php', '/setup', '/upload', '/upload/status?t=x', '/signin', '/export', '/export?t=x', '/_files/m_000000000000/probe.bin', '/_files/x',
+        '/' . self::MEDIA . '/probe.txt', '/' . self::MEDIA . '/a/b',
         '/media/', '/' . self::MEDIA . '/', '/media/.staging/', '/media/.staging/a.jpg', '/media/.htaccess',
         '/data/', '/data/installed', '/data/.htaccess', '/app/', '/app/config.php', '/app/.htaccess',
         '/app/vendor/autoload.php', '/app/bin/cms', '/app/schema.php', '/releases/../app/config.php', '/releases/../app',
@@ -319,6 +320,51 @@ final class HtaccessTest extends TestCase
         $page = $this->request('GET', '/files/x');
         self::assertArrayNotHasKey('x-chat-cms-route', $page['headers']);
         self::assertSame(404, $page['status']);
+    }
+
+    public function test_missing_media_reaches_php(): void
+    {
+        // Not on this disk: the front controller answers (with local storage, its 404), never the live release.
+        $r = $this->request('GET', '/' . self::MEDIA . '/probe.txt');
+        self::assertSame(404, $r['status']);
+        self::assertSame('media', $r['headers']['x-chat-cms-route'] ?? '');
+        self::assertSame('no-store', $r['headers']['cache-control'] ?? '');
+        self::assertSame('nosniff', $r['headers']['x-content-type-options'] ?? '');
+        self::assertSame('Not found', $r['body']);
+    }
+
+    public function test_stored_media_is_still_served_by_the_web_server(): void
+    {
+        $dir = $this->siteDir() . '/' . self::MEDIA;
+        $this->write($dir, null);
+        $this->write("$dir/doc.pdf", "%PDF-1.4\n%%EOF\n");
+        $this->write("$dir/w800.webp", 'RIFF....WEBPVP8 ');
+
+        $pdf = $this->request('GET', '/' . self::MEDIA . '/doc.pdf');
+        self::assertSame(200, $pdf['status']);
+        self::assertSame("%PDF-1.4\n%%EOF\n", $pdf['body']);
+        self::assertArrayNotHasKey('x-chat-cms-route', $pdf['headers']);
+        self::assertSame('application/pdf', $pdf['headers']['content-type'] ?? '');
+        self::assertSame('attachment', $pdf['headers']['content-disposition'] ?? '');
+        self::assertSame("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox", $pdf['headers']['content-security-policy'] ?? '');
+        self::assertSame('public, max-age=31536000, immutable', $pdf['headers']['cache-control'] ?? '');
+        self::assertSame('nosniff', $pdf['headers']['x-content-type-options'] ?? '');
+        self::assertNotSame('', $pdf['headers']['etag'] ?? '', 'Apache\'s own ETag');
+
+        $webp = $this->request('GET', '/' . self::MEDIA . '/w800.webp');
+        self::assertSame(200, $webp['status']);
+        self::assertArrayNotHasKey('x-chat-cms-route', $webp['headers']);
+        self::assertArrayNotHasKey('content-disposition', $webp['headers']);
+
+        // Staging stays the web server's 404, never PHP's.
+        $this->write($this->siteDir() . '/media/.staging', null);
+        $this->write($this->siteDir() . '/media/.staging/x', 'staged');
+        foreach (['/media/.staging/x', '/media/.staging/missing'] as $path) {
+            $r = $this->request('GET', $path);
+            self::assertSame(404, $r['status'], $path);
+            self::assertArrayNotHasKey('x-chat-cms-route', $r['headers'], $path);
+            self::assertStringNotContainsString('staged', $r['body'], $path);
+        }
     }
 
     public function test_upload_status_reaches_php(): void
