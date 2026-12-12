@@ -25,6 +25,16 @@ final class TypeSniffer
     /** finfo knows OpenDocument by its first entry only, so the rest of the archive is checked here. */
     private const array ODF = ['application/vnd.oasis.opendocument.text', 'application/vnd.oasis.opendocument.spreadsheet'];
 
+    /**
+     * The head of a file finfo looks at. libmagic itself reads no more than its bytes_max (1 MiB in older
+     * releases, 7 MiB in newer ones), so a head of 7 MiB gives the same answer as the whole file on every PHP
+     * version, without reading the whole file.
+     */
+    public const int FINFO_BYTES = 7 * 1_048_576;
+
+    /** Bytes read to tell CSV from text. */
+    private const int CSV_SAMPLE_BYTES = 1_048_576;
+
     /** Lines read to tell CSV from text. */
     private const int CSV_SAMPLE_LINES = 50;
 
@@ -32,18 +42,18 @@ final class TypeSniffer
     private const array SAME_AS = ['video/x-m4v' => 'video/mp4'];
 
     /** The catalogue type of the content, or null when it is none of them (or a ZIP that cannot be read). */
-    public static function detect(string $bytes, ?string $fileName): ?string
+    public static function detect(ByteSource $s, ?string $fileName): ?string
     {
-        $mime = self::finfo($bytes);
+        $mime = self::finfo($s);
         $mime = self::SAME_AS[$mime] ?? $mime;
-        if (self::looksLikeZip($mime) || ($mime === 'application/octet-stream' && str_starts_with($bytes, "PK\x03\x04"))) {
-            return self::zipType($bytes);
+        if (self::looksLikeZip($mime) || ($mime === 'application/octet-stream' && $s->read(0, 4) === "PK\x03\x04")) {
+            return self::zipType($s);
         }
         if (in_array($mime, self::ODF, true)) {
-            return ZipEntries::names(new StringSource($bytes)) === null ? null : $mime;
+            return ZipEntries::readable($s) ? $mime : null;
         }
         if ($mime === 'text/plain' || $mime === 'text/csv') {
-            return self::textType($bytes, $fileName);
+            return self::textType($s, $fileName);
         }
         return $mime !== null && MediaTypes::extensionOf($mime) !== null ? $mime : null;
     }
@@ -53,13 +63,13 @@ final class TypeSniffer
      * extension makes it text. Without a name (or one without an extension) the content decides: CSV when its lines
      * have the same number of commas, semicolons or tabs outside quotes.
      */
-    private static function textType(string $bytes, ?string $fileName): string
+    private static function textType(ByteSource $s, ?string $fileName): string
     {
         $base = (string) preg_replace('#^.*[/\\\\]#s', '', (string) $fileName);
         if (preg_match('/\.csv$/iD', $base) === 1) {
             return 'text/csv';
         }
-        return !str_contains($base, '.') && self::looksLikeCsv($bytes) ? 'text/csv' : 'text/plain';
+        return !str_contains($base, '.') && self::looksLikeCsv($s->read(0, self::CSV_SAMPLE_BYTES)) ? 'text/csv' : 'text/plain';
     }
 
     /**
@@ -95,9 +105,9 @@ final class TypeSniffer
         return self::looksLikeZip($mime) || in_array($mime, self::ODF, true);
     }
 
-    public static function finfo(string $bytes): ?string
+    public static function finfo(ByteSource $s): ?string
     {
-        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($s->read(0, self::FINFO_BYTES));
         return is_string($mime) ? $mime : null;
     }
 
@@ -106,13 +116,13 @@ final class TypeSniffer
      * type: macro-enabled files (.xlsm) and templates (.dotx) have the same parts under other types, and Office
      * refuses to open them under the plain extension, so they are none of ours (null). Any other ZIP is a ZIP.
      */
-    private static function zipType(string $bytes): ?string
+    private static function zipType(ByteSource $s): ?string
     {
-        $names = ZipEntries::names(new StringSource($bytes));
-        if ($names === null || !in_array('[Content_Types].xml', $names, true)) {
-            return $names === null ? null : 'application/zip';
+        $has = ZipEntries::contains($s, '[Content_Types].xml');
+        if ($has !== true) {
+            return $has === null ? null : 'application/zip';
         }
-        $types = ZipEntries::read(new StringSource($bytes), '[Content_Types].xml', self::MAX_CONTENT_TYPES);
+        $types = ZipEntries::read($s, '[Content_Types].xml', self::MAX_CONTENT_TYPES);
         if ($types === null) {
             return null;
         }
