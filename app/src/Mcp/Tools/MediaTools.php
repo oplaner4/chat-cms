@@ -32,6 +32,7 @@ final class MediaTools
         'type_mismatch' => 'the file content does not match its image type',
         'too_many_pixels' => 'the image has too many pixels',
         'not_allowed' => 'the user is no longer allowed to upload to this site',
+        'too_many_entries' => 'the archive lists too many files to check',
         'corrupt' => 'the file could not be read',
         'invalid_alt' => 'the alt text given with the link does not fit',
         'server_error' => 'the server failed while storing it',
