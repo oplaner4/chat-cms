@@ -12,6 +12,7 @@ use ChatCms\Error\InvalidId;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Error\NotFound;
 use ChatCms\Error\SlugTaken;
+use ChatCms\Error\UnknownType;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Ids;
 use ChatCms\Schema\ContentValidator;
@@ -93,11 +94,8 @@ final class DraftService
                 throw $this->conflict($type, $id, $current);
             }
             unset($draft->entries[$key]);
-            $draft->redirects = Redirects::afterDelete($draft->redirects, $this->liveSlugs($draft));
-            $draft->revision++;
-            $draft->changedAt[$key] = $draft->revision;
-            $this->manifests->saveDraft($draft);
-            $this->audit->append($a, 'entry.delete', ['key' => $key, 'version' => $current]);
+            $draft->redirects = Redirects::afterDelete($draft->redirects, $this->draftSlugs($draft));
+            $this->recordChange($draft, $key, $a, 'entry.delete', ['key' => $key, 'version' => $current]);
         });
     }
 
@@ -211,13 +209,7 @@ final class DraftService
             }
             $draft = $this->manifests->draft();
             $key = Manifest::key('media', $id);
-            $current = $draft->version('media', $id);
-            if ($current !== null && $baseVersion !== $current) {
-                throw $this->conflict('media', $id, $current);
-            }
-            if ($current === null && $baseVersion !== null) {
-                throw new NotFound("{$key} (not in the draft)");
-            }
+            $this->checkBase($draft, 'media', $id, $baseVersion, ' (not in the draft)');
             $errors = [
                 ...$this->validator->validate('media', $data, $this->mediaExists(...)),
                 ...self::mediaTextErrors((string) ($data['mime'] ?? ''), $data['alt'] ?? '', $data['caption'] ?? null),
@@ -229,12 +221,10 @@ final class DraftService
                 }
                 throw new ValidationFailed(array_values($unique));
             }
-            $version = $this->entries->append('media', $id, $data, $a === null ? new VersionMeta('system', 'system', $this->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'), '') : VersionMeta::from($a, $this->clock));
+            $meta = $a === null ? VersionMeta::system($this->clock) : VersionMeta::from($a, $this->clock);
+            $version = $this->entries->append('media', $id, $data, $meta);
             $draft->entries[$key] = $version;
-            $draft->revision++;
-            $draft->changedAt[$key] = $draft->revision;
-            $this->manifests->saveDraft($draft);
-            $this->audit->append($a, $action, ['key' => $key, 'version' => $version] + $details);
+            $this->recordChange($draft, $key, $a, $action, ['key' => $key, 'version' => $version] + $details);
             return $version;
         };
         return $locked ? $fn() : $this->lock->run($fn);
@@ -255,10 +245,7 @@ final class DraftService
                 return;
             }
             unset($draft->entries[$key]);
-            $draft->revision++;
-            $draft->changedAt[$key] = $draft->revision;
-            $this->manifests->saveDraft($draft);
-            $this->audit->append($a, $action, ['key' => $key, 'version' => $current]);
+            $this->recordChange($draft, $key, $a, $action, ['key' => $key, 'version' => $current]);
         };
         $locked ? $fn() : $this->lock->run($fn);
     }
@@ -296,7 +283,7 @@ final class DraftService
         $def = $this->writableType($a, $type, $id);
         $draft = $this->manifests->draft();
         $key = Manifest::key($type, $id);
-        $current = $this->checkBase($draft, $type, $id, $baseVersion);
+        $current = $this->checkBase($draft, $type, $id, $baseVersion, ' (not in the draft; create it without base_version)');
 
         $errors = $this->validator->validate($type, $data, $this->mediaExists(...));
         if ($errors !== []) {
@@ -308,18 +295,27 @@ final class DraftService
         $draft->entries[$key] = $version;
         if ($slug !== null) {
             $draft->redirects = $oldSlug !== null && $oldSlug !== $slug
-                ? Redirects::afterSlugChange($draft->redirects, $oldSlug, $slug, $this->liveSlugs($draft))
-                : Redirects::pruneLive($draft->redirects, $this->liveSlugs($draft));
+                ? Redirects::afterSlugChange($draft->redirects, $oldSlug, $slug, $this->draftSlugs($draft))
+                : Redirects::pruneLive($draft->redirects, $this->draftSlugs($draft));
         }
-        $draft->revision++;
-        $draft->changedAt[$key] = $draft->revision;
-        $this->manifests->saveDraft($draft);
         $details = ['key' => $key, 'version' => $version];
         if ($from !== null) {
             $details['from'] = $from;
         }
-        $this->audit->append($a, $action, $details + $extra);
+        $this->recordChange($draft, $key, $a, $action, $details + $extra);
         return $version;
+    }
+
+    /**
+     * Marks $key as changed in the draft (bumps revision and changedAt), saves the draft and audits $action.
+     * @param array<string,mixed> $details
+     */
+    private function recordChange(Manifest $draft, string $key, ?Actor $a, string $action, array $details): void
+    {
+        $draft->revision++;
+        $draft->changedAt[$key] = $draft->revision;
+        $this->manifests->saveDraft($draft);
+        $this->audit->append($a, $action, $details);
     }
 
     /** The type, when $a may write it and $id is a valid id for it. */
@@ -340,15 +336,18 @@ final class DraftService
         return $def;
     }
 
-    /** The entry's draft version, when $baseVersion matches it (null: the entry is new). */
-    private function checkBase(Manifest $draft, string $type, string $id, ?int $baseVersion): ?int
+    /**
+     * The entry's draft version, when $baseVersion matches it (null: the entry is new).
+     * $missingHint follows the key in the NotFound for a base version given for an entry the draft lacks.
+     */
+    private function checkBase(Manifest $draft, string $type, string $id, ?int $baseVersion, string $missingHint): ?int
     {
         $current = $draft->version($type, $id);
         if ($current !== null && $baseVersion !== $current) {
             throw $this->conflict($type, $id, $current);
         }
         if ($current === null && $baseVersion !== null) {
-            throw new NotFound(Manifest::key($type, $id) . ' (not in the draft; create it without base_version)');
+            throw new NotFound(Manifest::key($type, $id) . $missingHint);
         }
         return $current;
     }
@@ -420,17 +419,17 @@ final class DraftService
     {
         try {
             return $this->schema->type($type)->kind === Kind::Page;
-        } catch (\ChatCms\Error\UnknownType) {
+        } catch (UnknownType) {
             return false;
         }
     }
 
     /** @return list<string> slugs of all page entries in the draft */
-    private function liveSlugs(Manifest $draft): array
+    private function draftSlugs(Manifest $draft): array
     {
         $out = [];
         foreach ($draft->entries as $key => $v) {
-            [$t, $id] = explode((string) '/', (string) $key, 2);
+            [$t, $id] = explode('/', (string) $key, 2);
             if ($this->isPage($t)) {
                 $out[] = (string) ($this->entries->get($t, $id, $v)?->data['slug'] ?? '');
             }
