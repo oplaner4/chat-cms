@@ -44,8 +44,8 @@ Why: scalability (disk and traffic off the PHP host, large files) and CDN suppor
   `/media/<id>/<file>` on the site. Listed downloads keep `/_files/<id>/<name>`.
 - An existing site moves to S3 with one CLI command, without broken images or links, including in rollbacks and in
   external links to `/media/…`.
-- Works with any S3-compatible service through the plain S3 REST API with Signature Version 4. No AWS SDK, deployable
-  by FTP as today (Guzzle is already a dependency).
+- Works with any S3-compatible service through the S3 API with Signature Version 4. No full AWS SDK: the light
+  AsyncAws S3 client, deployable by FTP with the rest of `vendor/`, as today.
 - Backups in S3 mode hold content and settings only; the bucket protects media (its versioning or replication).
 
 ## Non-goals
@@ -87,7 +87,18 @@ Why: scalability (disk and traffic off the PHP host, large files) and CDN suppor
 - **C. A PHP stream wrapper for `s3://`.** Rename, listing and `stat` behave differently on S3, which shows up as subtle
   bugs in dedupe and sweep. Rejected.
 
-S3 is reached through **a small Signature V4 client on Guzzle**, not the AWS SDK (about 40 MB to upload by FTP).
+**S3 client:**
+
+- **AWS SDK for PHP** (`aws/aws-sdk-php`). Covers every AWS service: tens of MB to upload by FTP for six operations.
+  Rejected.
+- **A small Signature V4 client of our own on Guzzle.** No new dependency, but signing (canonical encoding of keys,
+  signed links), XML errors and paging are where hand-written S3 clients break, and the project would maintain that
+  code. Rejected after checking the alternative below.
+- **AsyncAws S3** (`async-aws/s3`). **Chosen.** An S3-only client with signing, signed links, custom endpoints,
+  path-style addresses, streamed bodies, ranged and conditional reads, copy, listing with paging and typed errors.
+  Cost: `async-aws/core`, `async-aws/s3`, `symfony/http-client`, `symfony/http-client-contracts` and `psr/cache` are
+  added (a second HTTP client next to Guzzle). Three points were not confirmed from its documentation and are
+  checked first (see S3 client).
 
 **Uploads:**
 
@@ -492,11 +503,35 @@ Upload errors caused by S3 (network, auth) are reported to the uploader as "the 
 
 ### S3 client
 
-A small class on Guzzle: SigV4 signing of headers and of presigned query strings (GET with `response-*` overrides, PUT
-with signed `content-length` and `content-type`), virtual-hosted and path-style addressing, `x-amz-content-sha256`
-computed while streaming from file (or `UNSIGNED-PAYLOAD` over HTTPS, builder's choice), ranged GetObject,
-CopyObject, ListObjectsV2 with continuation, timeouts (connect 10 s, request scaled to size; my call), and XML error
-parsing into a code and message. Region `auto` is passed through as is (R2).
+**AsyncAws S3** (`async-aws/s3` ^3.5, PHP ^8.2), wrapped in one small class of ours so the store never touches the
+library directly (and tests can fake that class):
+
+- constructed from config: `endpoint`, `region`, `pathStyleEndpoint` from `path_style`, credentials from
+  `access_key`/`secret_key`;
+- operations used: `putObject` (body as a stream resource, with `ContentType`, `CacheControl`,
+  `ContentDisposition`), `headObject`, `getObject` (with `Range`, `IfNoneMatch`, `IfModifiedSince`; body read as a
+  stream), `copyObject` (`MetadataDirective: REPLACE`), `deleteObject`, `listObjectsV2` (its own paging), and
+  `presign()` for the signed GET and PUT links;
+- errors: the library's typed exceptions (`NoSuchKeyException`, `NoSuchBucketException`, …) and its HTTP exceptions are
+  turned into our code-and-message form for uploads and `site_health`; never the keys;
+- timeouts: connect 10 s, request scaled to size (my call), set on the Symfony HTTP client it uses.
+
+**A spike is the first task of part 2**, against MinIO and Cloudflare R2, before anything is built on the library. It
+answers three things its documentation does not, and measures a fourth:
+
+1. **Region `auto`** with a custom endpoint signs correctly for R2.
+2. **R2 and MinIO in general**: put, head, ranged get, copy with replaced metadata, list, delete and a signed GET
+   work as on AWS.
+3. **A signed PUT link enforces the file size**: with `ContentLength` in the presigned request, a `PUT` of another
+   size is refused by the service. `direct` mode relies on this so a ticket holder cannot upload 5 GB against a 10 MB
+   limit.
+4. The size the new packages add to `app/vendor/`.
+
+If point 3 fails, the size check in `complete` still refuses the file afterwards; then either that is accepted (an
+oversized object can sit in `incoming/` until `complete` or the sweep removes it), or only that one link is signed by
+our own code. If point 1 or 2 fails for a service, the spike's result decides between a workaround, dropping that
+service from the supported list, or going back to a client of our own. The spike's findings are written into this
+section before part 2's plan is finished.
 
 ### Docs
 
@@ -527,7 +562,7 @@ One design, three plans, each shippable and useful alone:
 1. **Streamed uploads and the storage seam, local only.** `MediaStore` with `LocalStore`; uploads streamed to disk;
    reader-based content checks; the Image memory rule; `md5` in entries; `processing` status and status polling;
    `curl -T` in the hint. No S3. A local site gains large files and nothing else changes.
-2. **S3 in `server` mode.** The S3 client, `S3Store`, config, PHP serving of `/media/…` and `/_files/…` from the
+2. **S3 in `server` mode.** The AsyncAws spike, then the S3 client wrapper, `S3Store`, config, PHP serving of `/media/…` and `/_files/…` from the
    bucket, optional CDN `public_url` with URL, CSP and rollback handling, `cms media push`, purge and sweep on S3,
    backups, health.
 3. **`direct` mode.** Signed uploads with `incoming/`, in-memory image processing, `adopt`, the upload page's and
@@ -543,12 +578,13 @@ One design, three plans, each shippable and useful alone:
 
 ## Testing
 
-- Signer: AWS's published Signature V4 test vectors for headers and presigned URLs.
+- S3 client wrapper: config to client options (endpoint, region, path style); each library exception mapped to its
+  code and message with no key in it; signing itself is the library's and is exercised by the MinIO integration run.
 - Config: each invalid key refused with its own message; `public_url` on the site's host refused; `private_bucket` in
   `server` mode refused; `max_bytes` above 5 GB in `direct` refused; keys never in messages.
 - Reader-based checks: every catalogue type accepted and rejected as today through a local-file reader and the S3
   reader, with the same fixtures; the S3 reader makes one request for an object up to 8 MB and ranged reads above; ZIP64, a ZIP with its directory over the cap, and a 1 GB sparse file read with bounded memory.
-- Store contract tests against `LocalStore` and `S3Store` over a faked HTTP layer: put, adopt, exists, remove, ids
+- Store contract tests against `LocalStore` and `S3Store` over a fake of our S3 client wrapper: put, adopt, exists, remove, ids
   with ages, open with ranges; a failure in the middle of a put leaves no objects and no entry.
 - Uploads, local and `server`: any file (an image too) above `memory_limit` streams to disk; `too_large` above
   `max_bytes`; an image above `max_pixels` refused before decoding.
