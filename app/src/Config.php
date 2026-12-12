@@ -69,22 +69,8 @@ final readonly class Config
 
     public static function fromFile(string $file): self
     {
-        if (!is_file($file)) {
-            throw new SchemaError("Config file not found: $file");
-        }
-        $raw = require $file;
-        if (!is_array($raw)) {
-            throw new SchemaError('Config file must return an array');
-        }
-        $base = $raw['base_url'] ?? null;
-        if (!is_string($base) || $base === '') {
-            throw new SchemaError('Config: base_url is required');
-        }
-        $ok = preg_match('#^https://[^/\s]+$#D', $base) === 1
-            || preg_match('#^http://localhost(:[0-9]+)?$#D', $base) === 1;
-        if (!$ok) {
-            throw new SchemaError("Config: base_url must be https://host with no path or trailing slash (http://localhost allowed), got: $base");
-        }
+        $raw = self::load($file);
+        $base = self::baseUrl($raw);
         $retention = $raw['retention'] ?? 20;
         if (!is_int($retention) || $retention < 1) {
             throw new SchemaError('Config: retention must be a positive integer');
@@ -100,6 +86,34 @@ final readonly class Config
             unset($media['storage']);
         }
         return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), self::media($media), self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES), $storage);
+    }
+
+    /** @return array<mixed> the array the config file returns */
+    private static function load(string $file): array
+    {
+        if (!is_file($file)) {
+            throw new SchemaError("Config file not found: $file");
+        }
+        $raw = require $file;
+        if (!is_array($raw)) {
+            throw new SchemaError('Config file must return an array');
+        }
+        return $raw;
+    }
+
+    /** @param array<mixed> $raw */
+    private static function baseUrl(array $raw): string
+    {
+        $base = $raw['base_url'] ?? null;
+        if (!is_string($base) || $base === '') {
+            throw new SchemaError('Config: base_url is required');
+        }
+        $ok = preg_match('#^https://[^/\s]+$#D', $base) === 1
+            || preg_match('#^http://localhost(:[0-9]+)?$#D', $base) === 1;
+        if (!$ok) {
+            throw new SchemaError("Config: base_url must be https://host with no path or trailing slash (http://localhost allowed), got: $base");
+        }
+        return $base;
     }
 
     /**
@@ -312,28 +326,46 @@ final readonly class Config
         }
         $out = ['provider' => $provider];
         if ($provider === 'oidc') {
-            $url = $raw['discovery_url'] ?? null;
-            if (!is_string($url) || preg_match('#^https://[^\s/]+\S*$#D', $url) !== 1) {
-                throw new SchemaError('Config: signin.discovery_url must be an https:// URL');
-            }
-            $out['discovery_url'] = $url;
+            $out['discovery_url'] = self::signinDiscoveryUrl($raw);
         }
         foreach (['client_id', 'client_secret'] as $f) {
-            $v = $raw[$f] ?? null;
-            if (!is_string($v) || $v === '') {
-                throw new SchemaError("Config: signin.$f must be a non-empty string");
-            }
-            $out[$f] = $v;
+            $out[$f] = self::signinSecret($raw, $f);
         }
         if ($provider === 'oidc') {
-            $verified = $raw['require_verified_email'] ?? true;
-            if (!is_bool($verified)) {
-                throw new SchemaError('Config: signin.require_verified_email must be true or false');
-            }
-            $out['require_verified_email'] = $verified;
+            $out['require_verified_email'] = self::signinRequireVerifiedEmail($raw);
         }
         $out['trusted_email_domains'] = self::trustedEmailDomainList($raw['trusted_email_domains'] ?? []);
         return $out;
+    }
+
+    /** @param array<mixed> $raw */
+    private static function signinDiscoveryUrl(array $raw): string
+    {
+        $url = $raw['discovery_url'] ?? null;
+        if (!is_string($url) || preg_match('#^https://[^\s/]+\S*$#D', $url) !== 1) {
+            throw new SchemaError('Config: signin.discovery_url must be an https:// URL');
+        }
+        return $url;
+    }
+
+    /** @param array<mixed> $raw */
+    private static function signinSecret(array $raw, string $f): string
+    {
+        $v = $raw[$f] ?? null;
+        if (!is_string($v) || $v === '') {
+            throw new SchemaError("Config: signin.$f must be a non-empty string");
+        }
+        return $v;
+    }
+
+    /** @param array<mixed> $raw */
+    private static function signinRequireVerifiedEmail(array $raw): bool
+    {
+        $verified = $raw['require_verified_email'] ?? true;
+        if (!is_bool($verified)) {
+            throw new SchemaError('Config: signin.require_verified_email must be true or false');
+        }
+        return $verified;
     }
 
     /** @return list<string> */

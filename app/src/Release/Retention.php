@@ -23,15 +23,7 @@ class Retention
         $ready = [];
         $status = [];
         $unreadable = [];
-        $files = glob($this->p->releases() . '/r_*.json') ?: [];
-        $nums = [];
-        foreach ($files as $f) {
-            $id = basename($f, '.json');
-            if (preg_match('/^r_\d{4,}$/D', $id) === 1) {
-                $nums[Ids::releaseNumber($id)] = $id;
-            }
-        }
-        ksort($nums);
+        $nums = $this->releaseIds();
         foreach ($nums as $id) {
             try {
                 $r = $this->m->release($id);
@@ -54,14 +46,7 @@ class Retention
             }
         }
 
-        $found = [];
-        foreach (@scandir($this->p->public . '/releases') ?: [] as $name) {
-            $path = $this->p->public . '/releases/' . $name;
-            if (preg_match('/^r_\d{4,}$/D', $name) === 1 && is_dir($path) && !is_link($path)) {
-                $found[Ids::releaseNumber($name)] = $name;
-            }
-        }
-        ksort($found);
+        $found = $this->renderedIds();
 
         $deleted = [];
         foreach ($found as $id) {
@@ -74,5 +59,34 @@ class Retention
             }
         }
         return $deleted;
+    }
+
+    /** @return array<int, string> release number => id of every release manifest, in number order */
+    private function releaseIds(): array
+    {
+        $files = glob($this->p->releases() . '/r_*.json') ?: [];
+        $nums = [];
+        foreach ($files as $f) {
+            $id = basename($f, '.json');
+            if (preg_match('/^r_\d{4,}$/D', $id) === 1) {
+                $nums[Ids::releaseNumber($id)] = $id;
+            }
+        }
+        ksort($nums);
+        return $nums;
+    }
+
+    /** @return array<int, string> release number => id of every rendered release folder (no links), in number order */
+    private function renderedIds(): array
+    {
+        $found = [];
+        foreach (@scandir($this->p->public . '/releases') ?: [] as $name) {
+            $path = $this->p->public . '/releases/' . $name;
+            if (preg_match('/^r_\d{4,}$/D', $name) === 1 && is_dir($path) && !is_link($path)) {
+                $found[Ids::releaseNumber($name)] = $name;
+            }
+        }
+        ksort($found);
+        return $found;
     }
 }

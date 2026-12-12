@@ -30,6 +30,7 @@ use ChatCms\Store\AuditLog;
 use ChatCms\Users\EmailTrust;
 use ChatCms\Users\UserLinker;
 use ChatCms\Users\UserStore;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
@@ -98,15 +99,13 @@ final class CallbackController
         $state = Requests::str($q, 'state');
         $rec = $state === null || $state === '' ? null : $this->store->take(AuthorizeController::STATE_KIND, $state);
         $flowId = $this->flows->idFrom($r);
-        // The state is single use and must belong to the flow of this very browser; it carries the
-        // upstream PKCE verifier issued with it.
-        if ($rec === null || $flowId === null || !is_string($rec['flow_ref'] ?? null) || !hash_equals($rec['flow_ref'], Flows::ref($flowId))
-            || !is_string($rec['verifier'] ?? null)) {
+        $verifier = self::stateVerifier($rec, $flowId);
+        if ($verifier === null || $flowId === null) {
             return $this->errors->badRequest(self::EXPIRED, 'callback: unknown state or state of another flow');
         }
         $flow = $this->flows->get($flowId);
         $kind = $flow['kind'] ?? null;
-        if ($flow === null || !in_array($kind, ['oauth', 'browser'], true) || ($flow['upstream_started'] ?? null) !== true || isset($flow['identity'])) {
+        if ($flow === null || !self::awaitsCallback($flow)) {
             return $this->errors->badRequest(self::EXPIRED, 'callback: flow missing, not approved or already signed in');
         }
 
@@ -116,7 +115,7 @@ final class CallbackController
             return $this->deny($flowId, new UpstreamFailed('The sign-in at ' . self::providerLabel($provider->name()) . ' was cancelled or did not complete. Go back to the application and try again.'), $provider->name());
         }
         try {
-            $who = $provider->identity($code, $rec['verifier'], $this->config->baseUrl . '/oauth/callback');
+            $who = $provider->identity($code, $verifier, $this->config->baseUrl . '/oauth/callback');
         } catch (UpstreamFailed $e) {
             return $this->deny($flowId, $e, $provider->name());
         }
@@ -128,14 +127,7 @@ final class CallbackController
             return $this->deny($flowId, null, $who->provider, $who, $this->untrustedPending($who));
         }
         if ($kind === 'browser') {
-            // Browser sign-in: the flow ends here; a session, then back to the page that asked.
-            if ($this->flows->take($flowId) === null) {
-                return $this->errors->badRequest(self::EXPIRED, 'callback: browser flow already used');
-            }
-            $this->audit->append($actor, 'signin', ['provider' => $who->provider, 'uid' => $who->uid, 'client_id' => null]);
-            $return = BrowserSignInController::safeReturn(is_string($flow['return'] ?? null) ? $flow['return'] : null) ?? '/';
-            $res = $this->http->createResponse(302)->withHeader('Location', $return)->withHeader('Cache-Control', 'no-store');
-            return $this->sessions->start($this->flows->clearCookie($res), $who, $r);
+            return $this->finishBrowserSignIn($r, $flowId, $flow, $actor, $who);
         }
         $client = $this->clients->find($clientId);
         if ($client === null) {
@@ -162,6 +154,49 @@ final class CallbackController
             'csrf' => $csrf,
         ], 200, AuthorizeController::origin((string) $flow['redirect_uri']));
         return $this->sessions->start($res, $who, $r);
+    }
+
+    /**
+     * The upstream PKCE verifier the state carries, or null when the state is unknown or not of this flow.
+     *
+     * @param array<string, mixed>|null $rec
+     */
+    private static function stateVerifier(?array $rec, ?string $flowId): ?string
+    {
+        // The state is single use and must belong to the flow of this very browser; it carries the
+        // upstream PKCE verifier issued with it.
+        if ($rec === null || $flowId === null || !is_string($rec['flow_ref'] ?? null) || !hash_equals($rec['flow_ref'], Flows::ref($flowId))
+            || !is_string($rec['verifier'] ?? null)) {
+            return null;
+        }
+        return $rec['verifier'];
+    }
+
+    /**
+     * An OAuth or browser flow that was approved, sent to the upstream sign-in and is not signed in yet.
+     *
+     * @param array<string, mixed> $flow
+     */
+    private static function awaitsCallback(array $flow): bool
+    {
+        $kind = $flow['kind'] ?? null;
+        return in_array($kind, ['oauth', 'browser'], true) && ($flow['upstream_started'] ?? null) === true && !isset($flow['identity']);
+    }
+
+    /**
+     * Browser sign-in: the flow ends here; a session, then back to the page that asked.
+     *
+     * @param array<string, mixed> $flow
+     */
+    private function finishBrowserSignIn(ServerRequestInterface $r, string $flowId, array $flow, Actor $actor, Identity $who): ResponseInterface
+    {
+        if ($this->flows->take($flowId) === null) {
+            return $this->errors->badRequest(self::EXPIRED, 'callback: browser flow already used');
+        }
+        $this->audit->append($actor, 'signin', ['provider' => $who->provider, 'uid' => $who->uid, 'client_id' => null]);
+        $return = BrowserSignInController::safeReturn(is_string($flow['return'] ?? null) ? $flow['return'] : null) ?? '/';
+        $res = $this->http->createResponse(302)->withHeader('Location', $return)->withHeader('Cache-Control', 'no-store');
+        return $this->sessions->start($this->flows->clearCookie($res), $who, $r);
     }
 
     /** @throws NotAllowed */
@@ -193,7 +228,7 @@ final class CallbackController
     {
         $flowId = $this->flows->idFrom($r);
         $flow = $flowId === null ? null : $this->flows->get($flowId);
-        if ($flowId === null || $flow === null || ($flow['kind'] ?? null) !== 'oauth' || !is_array($flow['identity'] ?? null)) {
+        if ($flowId === null || $flow === null || !self::signedInOAuthFlow($flow)) {
             return $this->errors->badRequest(self::EXPIRED, 'continue: no signed-in flow');
         }
         if (!Csrf::matches(is_string($flow['csrf'] ?? null) ? $flow['csrf'] : null, Requests::str(Requests::form($r), 'csrf'))) {
@@ -213,15 +248,7 @@ final class CallbackController
         try {
             $this->resolver->resolve(['provider' => $provider, 'uid' => $uid, 'client' => $clientId]);
         } catch (NotAllowed) {
-            // Removed from the allow-list since the callback: audited, and the browser session ends too.
-            $this->audit->append(null, 'signin.denied', [
-                'provider' => $provider,
-                'uid' => $uid,
-                'display_name' => is_string($identity['name'] ?? null) ? $identity['name'] : null,
-                'client_id' => $clientId,
-            ]);
-            $res = $this->html->page('denied.html.twig', ['title' => 'Access denied', 'message' => self::NOT_ALLOWED], 403);
-            return $this->sessions->end($r, $this->flows->clearCookie($res));
+            return $this->denyRemoved($r, $identity, $provider, $uid, $clientId);
         }
         $client = $this->clients->find($clientId);
         $entity = (new ClientRepository($this->clients))->getClientEntity($clientId);
@@ -229,6 +256,53 @@ final class CallbackController
             return $this->flows->clearCookie($this->errors->badRequest(self::EXPIRED, 'continue: client or redirect no longer registered'));
         }
 
+        $request = self::approvedRequest($entity, $redirect, $flow, $provider, $uid);
+
+        $res = $this->server->authorizationServer((string) $flow['resource'])
+            ->completeAuthorizationRequest($request, $this->http->createResponse());
+        $location = $res->getHeaderLine('Location');
+        $location .= (str_contains($location, '?') ? '&' : '?') . 'iss=' . rawurlencode($this->config->baseUrl);
+        $this->clients->markUsed($clientId);
+
+        return $this->flows->clearCookie(
+            $this->http->createResponse(302)->withHeader('Location', $location)->withHeader('Cache-Control', 'no-store'),
+        );
+    }
+
+    /**
+     * A flow of the OAuth kind that holds a signed-in identity.
+     *
+     * @param array<string, mixed> $flow
+     */
+    private static function signedInOAuthFlow(array $flow): bool
+    {
+        return ($flow['kind'] ?? null) === 'oauth' && is_array($flow['identity'] ?? null);
+    }
+
+    /**
+     * Removed from the allow-list since the callback: audited, and the browser session ends too.
+     *
+     * @param array<mixed> $identity
+     */
+    private function denyRemoved(ServerRequestInterface $r, array $identity, string $provider, string $uid, string $clientId): ResponseInterface
+    {
+        $this->audit->append(null, 'signin.denied', [
+            'provider' => $provider,
+            'uid' => $uid,
+            'display_name' => is_string($identity['name'] ?? null) ? $identity['name'] : null,
+            'client_id' => $clientId,
+        ]);
+        $res = $this->html->page('denied.html.twig', ['title' => 'Access denied', 'message' => self::NOT_ALLOWED], 403);
+        return $this->sessions->end($r, $this->flows->clearCookie($res));
+    }
+
+    /**
+     * The approved authorization request the code is issued for.
+     *
+     * @param array<string, mixed> $flow
+     */
+    private static function approvedRequest(ClientEntityInterface $entity, string $redirect, array $flow, string $provider, string $uid): AuthorizationRequest
+    {
         $request = new AuthorizationRequest();
         $request->setGrantTypeId('authorization_code');
         $request->setClient($entity);
@@ -241,16 +315,7 @@ final class CallbackController
         $request->setCodeChallengeMethod('S256');
         $request->setUser(UserEntity::of($provider, $uid));
         $request->setAuthorizationApproved(true);
-
-        $res = $this->server->authorizationServer((string) $flow['resource'])
-            ->completeAuthorizationRequest($request, $this->http->createResponse());
-        $location = $res->getHeaderLine('Location');
-        $location .= (str_contains($location, '?') ? '&' : '?') . 'iss=' . rawurlencode($this->config->baseUrl);
-        $this->clients->markUsed($clientId);
-
-        return $this->flows->clearCookie(
-            $this->http->createResponse(302)->withHeader('Location', $location)->withHeader('Cache-Control', 'no-store'),
-        );
+        return $request;
     }
 
     /** Ends the flow with the denied page; audit signin.denied (no actor); the cause of a failure goes to the auth error log. */
