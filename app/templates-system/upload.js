@@ -2,7 +2,8 @@
 // it changes the hash: nothing to update by hand). It only adds to the form, which works without it: dropping a
 // file anywhere on the page, pasting an image, a preview, type and size checks before sending (a refused file costs
 // no attempt), a progress bar, and the server's answer on the same page. The file goes as the raw request body,
-// for which UploadController answers JSON.
+// for which UploadController answers JSON. In `direct` mode (data-direct) the form comes hidden and only works with
+// this script: the file goes straight to the media storage in three steps (DirectUploadController).
 (() => {
   'use strict';
   const form = document.getElementById('upload');
@@ -28,6 +29,7 @@
   const imageTypes = input.accept.split(',').filter((t) => !t.startsWith('.'));
   const extensions = JSON.parse(form.dataset.extensions);
   const typesText = form.dataset.types;
+  const direct = Boolean(form.dataset.direct);
 
   let file = null;
   let preview = null;
@@ -35,6 +37,7 @@
   let closed = false;
 
   document.getElementById('hint').hidden = false;
+  form.hidden = false;
   // The chosen file is kept in `file`; a refused choice empties the input, whose own `required` check would
   // then get in the way of the messages below. Submit checks instead.
   form.noValidate = true;
@@ -115,6 +118,7 @@
     }
     name.textContent = (f.name || 'Pasted image') + ' (' + human(f.size) + ')';
     chosen.hidden = false;
+    button.textContent = 'Upload';
     say('Ready to upload. Check that this is the right file, then press Upload.', false);
   };
 
@@ -160,6 +164,7 @@
     storage_error: 'The media storage refused the file.',
     invalid_alt: 'The description for this file does not fit.',
     not_allowed: 'Your account is no longer allowed to upload to this site.',
+    not_uploaded: 'The file did not reach the media storage.',
   };
   const reasonText = (reason) => (Object.prototype.hasOwnProperty.call(reasons, reason) ? reasons[reason] : 'The file was not accepted.');
 
@@ -264,6 +269,107 @@
     status.appendChild(again);
   };
 
+  // `direct` mode, steps 1 and 2: a failure there used no attempt, so the file stays chosen and the button starts
+  // again at step 1.
+  const tryAgain = (text) => {
+    busy = false;
+    progress.hidden = true;
+    button.disabled = false;
+    button.textContent = 'Try again';
+    say(text, true);
+  };
+
+  // Step 1 refused the file itself (empty, too large): no attempt used, another file is needed.
+  const refusedUnsent = (text) => {
+    busy = false;
+    progress.hidden = true;
+    button.disabled = false;
+    clear();
+    say(text, true);
+  };
+
+  const UNREACHABLE = 'The server could not be reached. Check your connection and try again.';
+  const NOT_SENT = "The file could not be sent to the media storage. Check your connection and try again; if it keeps failing, ask the site's developer to run the health check.";
+
+  // Step 3: the server checks the file in the bucket and answers as a POST /upload does; a lost answer is polled.
+  const completeDirect = () => {
+    progress.value = 100;
+    say('Checking the file…', false);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/upload/complete' + window.location.search);
+    xhr.addEventListener('load', () => answered(xhr));
+    xhr.addEventListener('error', pollOutcome);
+    xhr.addEventListener('abort', pollOutcome);
+    xhr.addEventListener('timeout', pollOutcome);
+    xhr.send();
+  };
+
+  // Step 2: the file itself, to the signed link, with exactly the headers it was signed for.
+  const putDirect = (link) => {
+    say('Uploading…', false);
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', link.put_url);
+    const headers = link.headers || {};
+    Object.keys(headers).forEach((h) => xhr.setRequestHeader(h, headers[h]));
+    xhr.upload.addEventListener('progress', (p) => {
+      if (p.lengthComputable) {
+        progress.value = Math.round((p.loaded / p.total) * 100);
+      }
+    });
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        completeDirect();
+      } else if (xhr.status === 403) {
+        tryAgain('The media storage refused the file: its upload link expired or does not fit this file. Try again.');
+      } else {
+        tryAgain('The media storage did not take the file (HTTP ' + xhr.status + "). Try again; if it keeps failing, ask the site's developer to run the health check.");
+      }
+    });
+    // Without a status (a CORS refusal, the network): the browser does not say which.
+    const notSent = () => tryAgain(NOT_SENT);
+    xhr.addEventListener('error', notSent);
+    xhr.addEventListener('abort', notSent);
+    xhr.addEventListener('timeout', notSent);
+    xhr.send(file);
+  };
+
+  // Step 1: a link to PUT this file to. 409 (a file still being checked), 410 and 403 are answered as today.
+  const linkAnswered = (xhr) => {
+    let body = null;
+    try {
+      body = JSON.parse(xhr.responseText);
+    } catch (e) {
+      body = null;
+    }
+    if (xhr.status === 200 && body && body.status === 'ready' && body.put_url) {
+      putDirect(body);
+    } else if (xhr.status === 422 && body && body.message) {
+      refusedUnsent(body.message + ' Nothing was sent.');
+    } else if (xhr.status === 409 || xhr.status === 410 || xhr.status === 403) {
+      answered(xhr);
+    } else if (lost(xhr.status)) {
+      tryAgain(UNREACHABLE);
+    } else {
+      failed();
+    }
+  };
+
+  const sendDirect = () => {
+    say('Preparing the upload…', false);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/upload/direct' + window.location.search);
+    xhr.setRequestHeader('X-File-Size', String(file.size));
+    if (file.name) {
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    }
+    xhr.addEventListener('load', () => linkAnswered(xhr));
+    const unreachable = () => tryAgain(UNREACHABLE);
+    xhr.addEventListener('error', unreachable);
+    xhr.addEventListener('abort', unreachable);
+    xhr.addEventListener('timeout', unreachable);
+    xhr.send();
+  };
+
   // Opened while a file sent with this link is still being checked (the page was closed or the answer lost).
   if (form.dataset.processing) {
     busy = true;
@@ -284,6 +390,10 @@
     button.disabled = true;
     progress.value = 0;
     progress.hidden = false;
+    if (direct) {
+      sendDirect();
+      return;
+    }
     say('Uploading…', false);
     const xhr = new XMLHttpRequest();
     xhr.open('POST', form.action);

@@ -551,7 +551,10 @@ final class UploadControllerTest extends TestCase
         $r = $c->receive($this->multipart($t, new UploadedFile($this->f->createStream($png), strlen($png), UPLOAD_ERR_OK, 'a.png', 'image/png')));
         self::assertSame(400, $r->getStatusCode());
         self::assertStringStartsWith('text/html', $r->getHeaderLine('Content-Type'));
-        self::assertStringContainsString(htmlspecialchars($body['message'], ENT_QUOTES), (string) $r->getBody());
+        // A person gets a plain sentence, not the agents' steps.
+        $page = (string) $r->getBody();
+        self::assertStringContainsString(htmlspecialchars(UploadController::USE_THE_PAGE, ENT_QUOTES), $page);
+        self::assertStringNotContainsString('/upload/direct', $page);
 
         self::assertSame(0, $this->mediaCount());
         self::assertSame(['status' => 'waiting', 'attempts_left' => 3], $this->tickets->status($issued['upload_id']));
@@ -594,5 +597,51 @@ final class UploadControllerTest extends TestCase
         self::assertSame('expired', self::json($r)['status']);
         self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
         self::assertSame(410, $this->c->status($this->statusRequest('nope'))->getStatusCode());
+    }
+
+    /** A controller for a site whose media storage is $storage, wired as public_html/index.php does. */
+    private function controllerFor(?StorageConfig $storage): UploadController
+    {
+        $config = new Config('https://cms.example.com', false, 20, [
+            ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
+        ], [], null, Config::MEDIA_DEFAULTS, storage: $storage);
+        $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
+        return new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $this->app->media, new MediaLimits($config), $html,
+            $config->storage?->isDirect() === true, $config->baseUrl, $config->uploadOrigins());
+    }
+
+    private static function directStorage(): StorageConfig
+    {
+        return new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'b', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789',
+            publicUrl: 'https://cdn.example.com', access: 'direct');
+    }
+
+    public function test_the_direct_page_needs_javascript(): void
+    {
+        $t = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image')['url_token'];
+        $page = (string) $this->controllerFor(self::directStorage())->show($this->get($t))->getBody();
+        self::assertStringContainsString('<noscript><p>This site needs JavaScript to upload a file. Turn it on for this page, or ask the chat to upload the file for you.</p></noscript>', $page);
+        self::assertMatchesRegularExpression('#<form id="upload" [^>]* data-direct="1" hidden>#', $page);
+
+        // Every other page is as before: no noscript, a visible form.
+        foreach ([$this->c, $this->controllerFor(new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'b', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789'))] as $c) {
+            $page = (string) $c->show($this->get($t))->getBody();
+            self::assertStringNotContainsString('noscript', $page);
+            self::assertDoesNotMatchRegularExpression('#<form [^>]*data-direct#', $page);
+            self::assertMatchesRegularExpression('#<form id="upload" [^>]*data-types="[^"]*">#', $page);
+        }
+    }
+
+    public function test_the_direct_page_may_connect_to_the_bucket(): void
+    {
+        $t = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image')['url_token'];
+        $csp = $this->controllerFor(self::directStorage())->show($this->get($t))->getHeaderLine('Content-Security-Policy');
+        self::assertStringContainsString("; connect-src 'self' https://b.s3.example.com; img-src blob:;", $csp);
+
+        $server = $this->controllerFor(new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'b', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789'));
+        self::assertStringContainsString("; connect-src 'self'; img-src blob:;", $server->show($this->get($t))->getHeaderLine('Content-Security-Policy'));
+        // Pages other than the upload form never get the bucket, also in direct mode.
+        $gone = $this->controllerFor(self::directStorage())->show($this->get(str_repeat('a', 32)));
+        self::assertStringNotContainsString('s3.example.com', $gone->getHeaderLine('Content-Security-Policy'));
     }
 }

@@ -116,7 +116,7 @@ final class MediaTools
         $t = $this->tickets->issue($a->claims(), $alt, $purpose);
         $url = $this->config->baseUrl . '/upload?t=' . $t['url_token'];
         $downloads = $this->limits->downloads()->list();
-        $hint = sprintf('If you can read the file yourself: curl -T <file> -X POST -H "Content-Type: application/octet-stream" -H "X-File-Name: <the file\'s name, percent-encoded>" "%s". The answer is JSON; if the connection drops, call check_upload. Otherwise give the user the url.', $url);
+        $hint = $this->uploadHint($url, $t['url_token']);
         if ($downloads !== []) {
             $hint .= ' Always send X-File-Name: files ending in .' . implode(' or .', $downloads) . ' are accepted by their name only.';
         }
@@ -129,6 +129,20 @@ final class MediaTools
             'types' => $this->limits->types()->names(),
             'download_extensions' => $downloads,
         ];
+    }
+
+    /** How an agent that can read the file sends it itself: one POST, or in `direct` mode three steps. */
+    private function uploadHint(string $url, string $ticket): string
+    {
+        if ($this->config->storage?->isDirect() !== true) {
+            return sprintf('If you can read the file yourself: curl -T <file> -X POST -H "Content-Type: application/octet-stream" -H "X-File-Name: <the file\'s name, percent-encoded>" "%s". The answer is JSON; if the connection drops, call check_upload. Otherwise give the user the url.', $url);
+        }
+        $base = $this->config->baseUrl;
+        return 'If you can read the file yourself, three steps: '
+            . sprintf('1) curl -X POST -H "X-File-Size: <bytes>" -H "X-File-Name: <the file\'s name, percent-encoded>" "%s/upload/direct?t=%s" answers JSON with put_url; ', $base, $ticket)
+            . '2) curl -T <file> -H "Content-Type: application/octet-stream" "<put_url>"; '
+            . sprintf('3) curl -X POST "%s/upload/complete?t=%s" answers JSON with the media id or a reason. ', $base, $ticket)
+            . "If step 3's connection drops, call check_upload. Otherwise give the user the url.";
     }
 
     /** @return array<string,mixed> */

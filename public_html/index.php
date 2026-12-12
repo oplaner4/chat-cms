@@ -111,6 +111,7 @@ try {
             $html,
             $app->directStore() !== null,
             $config->baseUrl,
+            $config->uploadOrigins(),
         );
         $direct = static function () use ($tickets, $app, $config, $html): DirectUploadController {
             $t = $tickets();
