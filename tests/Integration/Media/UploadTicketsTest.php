@@ -222,4 +222,36 @@ final class UploadTicketsTest extends TestCase
         self::assertSame(['status' => 'rejected', 'reason' => 'corrupt', 'attempts_left' => 2], $this->t->status($i['upload_id']));
         self::assertIsArray($this->t->claim($i['url_token']));
     }
+
+    public function test_expired_link_cannot_be_claimed_after_a_stale_claim(): void
+    {
+        $i = $this->issued();
+        self::assertIsArray($this->t->claim($i['url_token']));
+        $this->clock->advance('+500 seconds');
+        self::assertSame('processing', $this->t->claim($i['url_token']));
+        $this->clock->advance('+401 seconds');
+        self::assertNull($this->t->claim($i['url_token']));
+        $this->clock->advance('+1 seconds');
+        self::assertNull($this->t->claim($i['url_token']));
+        self::assertNull($this->t->peek($i['url_token']));
+        self::assertNotSame('processing', $this->t->status($i['upload_id'])['status']);
+    }
+
+    public function test_rejection_on_the_last_attempt_stays_readable(): void
+    {
+        $i = $this->longLink(1);
+        $data = $this->t->claim($i['url_token']);
+        self::assertIsArray($data);
+        $this->t->giveBack($i['url_token'], $data, 'corrupt');
+        self::assertSame($i['upload_id'], $this->t->uploadIdOf($i['url_token']));
+        self::assertSame(['status' => 'rejected', 'reason' => 'corrupt', 'attempts_left' => 0], $this->t->status($i['upload_id']));
+        self::assertNull($this->t->claim($i['url_token']));
+
+        $j = $this->issued();
+        $d = $this->t->claim($j['url_token']);
+        self::assertIsArray($d);
+        $this->t->refuse($d, 'not_allowed', $j['url_token']);
+        self::assertSame($j['upload_id'], $this->t->uploadIdOf($j['url_token']));
+        self::assertSame('not_allowed', $this->t->status($j['upload_id'])['reason'] ?? null);
+    }
 }
