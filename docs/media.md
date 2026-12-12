@@ -60,12 +60,12 @@ number of commas, semicolons or tabs. A Word file on a site that accepts ZIP but
   `{"status":"done","media_id":"m_…"}`, or `{"status":"rejected","reason":…,"message":…,"attempts_left":…}` with
   HTTP 422. The same rules apply as on the page. If the connection drops before the answer arrives, the agent calls
   `check_upload`, which still reports the outcome. A body shorter than its `Content-Length` is refused as not having
-  arrived completely. Send `X-File-Name` (the name,
-  percent-encoded): without it a file is stored as `file.<ext>`, and a CSV is told from text by its content only.
+  arrived completely. Send `X-File-Name` (the name, percent-encoded): without it a file is stored as `file.<ext>`,
+  and a CSV is told from text by its content only.
 - **Import from a URL.** `import_media_from_url` downloads a file from a public `https://` address
   (plain `http://` only with `'media' => ['allow_http_import' => true]`). Addresses inside your network are refused,
-  at most 3 redirects are followed, and the download stops at the size limit or when its time is up: 15 seconds plus 1 second per 2 MB of `max_bytes`,
-  at most 10 minutes.
+  at most 3 redirects are followed, and the download stops at the size limit or when its time is up:
+  15 seconds plus 1 second per 2 MB of `max_bytes`, at most 10 minutes.
 - **Alt text.** Every image needs alt text (1–500 characters) describing it; for a file for download it is optional and
   serves as its description. Captions are optional (≤ 1000).
 - **Processing.** Images are re-encoded (metadata dropped) and get smaller variants (`variant_widths`, default
