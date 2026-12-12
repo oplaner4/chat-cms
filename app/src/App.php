@@ -152,6 +152,12 @@ final class App
         return new MediaPush($this->paths, $this->s3, $this->entries, $this->manifests, $this->config->storage?->isS3() === true);
     }
 
+    /** The store direct uploads go to: only with media.storage.driver 's3' and access 'direct', else null. */
+    public function directStore(): ?S3Store
+    {
+        return $this->config->storage?->isDirect() === true ? $this->s3 : null;
+    }
+
     /** cms restore: with media.storage.driver 's3' the backup's media go to the bucket. */
     public function restorer(): SiteRestorer
     {

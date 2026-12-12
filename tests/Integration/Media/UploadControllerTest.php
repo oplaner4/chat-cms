@@ -15,10 +15,14 @@ use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Media\MediaReferences;
 use ChatCms\Media\MediaTypes;
+use ChatCms\Media\DirectUploadController;
+use ChatCms\Media\S3\StorageConfig;
+use ChatCms\Media\UploadAnswers;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Paths;
 use ChatCms\Store\WriteLock;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\ImageFixtures;
 use ChatCms\Tests\Support\TempSite;
@@ -519,6 +523,68 @@ final class UploadControllerTest extends TestCase
         $done = self::json($this->c->status($this->statusRequest($t)));
         self::assertSame('done', $done['status']);
         self::assertMatchesRegularExpression('/^m_/', $done['media_id']);
+    }
+
+    public function test_post_upload_is_refused_in_direct_mode(): void
+    {
+        $config = new Config('https://cms.example.com', false, 20, [
+            ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
+        ]);
+        $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
+        $limits = new MediaLimits($config, static fn (string $n): string => '-1');
+        $c = new UploadController($this->tickets, new ActorResolver($config, $this->app->users), $this->app->media, $limits, $html, direct: true, baseUrl: 'https://cms.example.com');
+        $issued = $this->tickets->issue(self::ALICE, 'A red and blue square', 'hero image');
+        $t = $issued['url_token'];
+
+        $r = $c->receive($this->raw($t, ImageFixtures::jpeg(40, 20)));
+        self::assertSame(400, $r->getStatusCode());
+        $body = self::json($r);
+        self::assertSame(['refused', 'use_direct_upload'], [$body['status'], $body['reason']]);
+        self::assertNotSame('', $body['message']);
+        self::assertSame([
+            "POST https://cms.example.com/upload/direct?t=$t",
+            'PUT the file to put_url',
+            "POST https://cms.example.com/upload/complete?t=$t",
+        ], $body['steps']);
+
+        $png = ImageFixtures::png(10, 10);
+        $r = $c->receive($this->multipart($t, new UploadedFile($this->f->createStream($png), strlen($png), UPLOAD_ERR_OK, 'a.png', 'image/png')));
+        self::assertSame(400, $r->getStatusCode());
+        self::assertStringStartsWith('text/html', $r->getHeaderLine('Content-Type'));
+        self::assertStringContainsString(htmlspecialchars($body['message'], ENT_QUOTES), (string) $r->getBody());
+
+        self::assertSame(0, $this->mediaCount());
+        self::assertSame(['status' => 'waiting', 'attempts_left' => 3], $this->tickets->status($issued['upload_id']));
+        self::assertSame(3, $this->tickets->peek($t)['attempts_left'] ?? null, 'not claimed');
+    }
+
+    public function test_direct_routes_do_not_exist_otherwise(): void
+    {
+        $html = new Html(new Paths(dirname(__DIR__, 3) . '/app', '/nonexistent', '/nonexistent'));
+        $storages = [
+            'no storage' => null,
+            'local storage, direct access' => new StorageConfig('local', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789', access: 'direct'),
+            'server mode' => new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789'),
+        ];
+        foreach ($storages as $label => $storage) {
+            $bucket = new FakeBucket();
+            $config = new Config('https://cms.example.com', false, 20, [
+                ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'editor'],
+            ], [], null, Config::MEDIA_DEFAULTS, storage: $storage);
+            $app = App::boot($this->site->paths, $config, $this->clock, null, $bucket);
+            $c = new DirectUploadController($this->tickets, new ActorResolver($config, $app->users), $app->media, new MediaLimits($config),
+                $app->directStore(), new UploadAnswers($this->tickets, $html), $this->clock);
+            $issued = $this->tickets->issue(self::ALICE, 'A file', 'test');
+            $t = $issued['url_token'];
+            $request = $this->f->createServerRequest('POST', 'https://cms.example.com/upload/direct?t=' . $t)->withQueryParams(['t' => $t])->withHeader('X-File-Size', '100');
+            $complete = $this->f->createServerRequest('POST', 'https://cms.example.com/upload/complete?t=' . $t)->withQueryParams(['t' => $t]);
+            foreach ([$c->request($request), $c->complete($complete)] as $r) {
+                self::assertSame(404, $r->getStatusCode(), $label);
+                self::assertSame(['status' => 'refused', 'reason' => 'not_direct'], self::json($r), $label);
+            }
+            self::assertSame([], $bucket->signed, "$label: no link is signed");
+            self::assertSame(['status' => 'waiting', 'attempts_left' => 3], $this->tickets->status($issued['upload_id']), $label);
+        }
     }
 
     public function test_status_unknown_ticket_is_410(): void

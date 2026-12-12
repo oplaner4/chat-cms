@@ -5,13 +5,11 @@ declare(strict_types=1);
 namespace ChatCms\Media;
 
 use ChatCms\Auth\Http\Html;
-use ChatCms\Auth\Http\SecurityHeaders;
 use ChatCms\Error\MediaRejected;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Media\S3\StorageError;
-use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamInterface;
@@ -23,24 +21,31 @@ use Psr\Http\Message\UploadedFileInterface;
  * either as the `file` part of a multipart form (answered with HTML) or as the raw request body (answered
  * with JSON, for agents with a shell). No sign-in: the ticket is the credential, and the allow-list is
  * checked again for the user it was issued to. Messages are for people and never name a path.
+ *
+ * In `direct` mode ($direct) a file never comes through here: POST answers with the three steps of
+ * DirectUploadController instead, without claiming the ticket.
  */
 final class UploadController
 {
-    private const string GONE = 'This upload link has expired or was already used. Ask the chat for a new one.';
+    private UploadAnswers $answers;
 
+    /** @param string $baseUrl the site's base URL, for the steps a POST is told in `direct` mode */
     public function __construct(
         private UploadTickets $t,
         private ActorResolver $actors,
         private MediaLibrary $lib,
         private MediaLimits $limits,
         private Html $html,
+        private bool $direct = false,
+        private string $baseUrl = '',
     ) {
+        $this->answers = new UploadAnswers($t, $html);
     }
 
     /** GET /upload?t= */
     public function show(ServerRequestInterface $r): ResponseInterface
     {
-        $ticket = self::ticket($r);
+        $ticket = UploadAnswers::ticket($r);
         $data = $ticket === null ? null : $this->t->peek($ticket);
         $processing = false;
         if ($ticket !== null && $data === null) {
@@ -48,7 +53,7 @@ final class UploadController
             $processing = $data !== null;
         }
         if ($ticket === null || $data === null) {
-            return $this->gone(true);
+            return $this->answers->gone(true);
         }
         $types = $this->limits->types();
         return $this->html->page('upload.html.twig', [
@@ -70,13 +75,16 @@ final class UploadController
     public function receive(ServerRequestInterface $r): ResponseInterface
     {
         $html = self::isMultipart($r);
-        $ticket = self::ticket($r);
+        $ticket = UploadAnswers::ticket($r);
+        if ($this->direct) {
+            return $this->useDirectUpload($ticket, $html);
+        }
         $data = $ticket === null ? null : $this->t->claim($ticket);
         if ($data === 'processing') {
-            return $this->stillProcessing($html);
+            return $this->answers->stillProcessing($html);
         }
         if ($ticket === null || $data === null) {
-            return $this->gone($html);
+            return $this->answers->gone($html);
         }
         // The check may take minutes: it runs on and records its outcome even when the browser gives up waiting.
         ignore_user_abort(true);
@@ -86,25 +94,22 @@ final class UploadController
         } catch (NotAllowed) {
             // The user was removed from the allow-list since the link was issued: the link dies with it.
             $this->t->refuse($data, 'not_allowed', $ticket);
-            $message = 'Your account is no longer allowed to upload to this site.';
-            return $html
-                ? $this->html->page('denied.html.twig', ['title' => 'Upload refused', 'message' => $message], 403)
-                : $this->json(403, ['status' => 'refused', 'message' => $message]);
+            return $this->answers->notAllowed($html);
         }
 
         try {
             [$body, $name, $declared] = $html ? $this->multipartFile($r) : $this->rawBody($r);
             $result = $this->lib->addStream($actor, $body, $name, $data['alt'], null, 'upload', null, $declared, fn () => $this->t->progress($ticket));
         } catch (MediaRejected $e) {
-            return $this->rejected($ticket, $data, $e->reason, $e->getMessage(), $html);
+            return $this->answers->rejected($ticket, $data, $e->reason, $e->getMessage(), $html);
         } catch (ValidationFailed) {
             // The alt text comes from the ticket; request_upload checks it up front, so this is a fallback.
-            return $this->rejected($ticket, $data, 'invalid_alt', 'This file needs a description (alt text) of 1 to 500 characters, and the one given in the chat does not fit. Ask the chat for a new upload link.', $html);
+            return $this->answers->rejected($ticket, $data, 'invalid_alt', UploadAnswers::INVALID_ALT, $html);
         } catch (StorageError $e) {
             // Not the file's fault either, but the bucket's: the answer names its code (502, which upload.js still
             // reads as an answer), the log line carries only "S3: <code>".
             error_log('S3: ' . $e->s3Code);
-            return $this->rejected($ticket, $data, 'storage_error', $e->forPeople(), $html, 502);
+            return $this->answers->rejected($ticket, $data, 'storage_error', $e->forPeople(), $html, 502);
         } catch (\Throwable $e) {
             // Not the file's fault: count the attempt so the link stays usable, then let the front controller log it.
             try {
@@ -118,46 +123,35 @@ final class UploadController
         $this->t->complete($ticket, $data['upload_id'], $result->id, $result->warnings);
         return $html
             ? $this->html->page('upload-done.html.twig', ['ok' => true, 'title' => 'Uploaded', 'message' => 'Uploaded. You can go back to the chat.', 'attempts_left' => 0], 201)
-            : $this->json(201, ['status' => 'done', 'media_id' => $result->id]);
+            : $this->answers->json(201, ['status' => 'done', 'media_id' => $result->id]);
+    }
+
+    /** `direct` mode: the file goes straight to the bucket in three steps; the ticket is left as it is. */
+    private function useDirectUpload(?string $ticket, bool $html): ResponseInterface
+    {
+        $message = 'This site takes files straight into its storage: ask for an upload link with POST /upload/direct, PUT the file to it, then POST /upload/complete.';
+        if ($html) {
+            // The upload page, opened again, takes the file the direct way; this POST used no attempt.
+            $left = $ticket === null ? 0 : $this->t->peek($ticket)['attempts_left'] ?? 0;
+            return $this->html->page('upload-done.html.twig', ['ok' => false, 'title' => 'Not uploaded', 'message' => $message, 'attempts_left' => $left, 'ticket' => $ticket], 400);
+        }
+        $query = '?t=' . ($ticket ?? '…');
+        return $this->answers->json(400, ['status' => 'refused', 'reason' => 'use_direct_upload', 'message' => $message, 'steps' => [
+            'POST ' . $this->baseUrl . '/upload/direct' . $query,
+            'PUT the file to put_url',
+            'POST ' . $this->baseUrl . '/upload/complete' . $query,
+        ]]);
     }
 
     /** GET /upload/status?t=: the outcome of the upload behind a ticket, for a page or agent that lost the POST's answer. */
     public function status(ServerRequestInterface $r): ResponseInterface
     {
-        $ticket = self::ticket($r);
+        $ticket = UploadAnswers::ticket($r);
         $uploadId = $ticket === null ? null : $this->t->uploadIdOf($ticket);
         $response = $uploadId === null
-            ? $this->json(410, ['status' => 'expired', 'message' => self::GONE])
-            : $this->json(200, $this->t->status($uploadId));
+            ? $this->answers->json(410, ['status' => 'expired', 'message' => UploadAnswers::GONE])
+            : $this->answers->json(200, $this->t->status($uploadId));
         return $response->withHeader('Cache-Control', 'no-store');
-    }
-
-    private function stillProcessing(bool $html): ResponseInterface
-    {
-        $message = 'This file is still being checked.';
-        return $html
-            ? $this->html->page('upload-done.html.twig', ['ok' => true, 'title' => 'Still checking', 'message' => $message, 'attempts_left' => 0], 409)
-            : $this->json(409, ['status' => 'processing', 'message' => $message]);
-    }
-
-    /** @param array{upload_id:string, attempts_left:int} $data */
-    private function rejected(string $ticket, array $data, string $reason, string $message, bool $html, int $status = 422): ResponseInterface
-    {
-        $this->t->giveBack($ticket, $data, $reason);
-        $left = max(0, $data['attempts_left'] - 1);
-        if ($html) {
-            return $this->html->page('upload-done.html.twig', [
-                'ok' => false, 'title' => 'Not uploaded', 'message' => $message, 'attempts_left' => $left, 'ticket' => $ticket,
-            ], $status);
-        }
-        return $this->json($status, ['status' => 'rejected', 'reason' => $reason, 'message' => $message, 'attempts_left' => $left]);
-    }
-
-    private function gone(bool $html): ResponseInterface
-    {
-        return $html
-            ? $this->html->page('error.html.twig', ['title' => 'Upload link not valid', 'message' => self::GONE], 410)
-            : $this->json(410, ['status' => 'expired', 'message' => self::GONE]);
     }
 
     /**
@@ -204,7 +198,7 @@ final class UploadController
 
     private function tooLarge(): MediaRejected
     {
-        return new MediaRejected('too_large', sprintf('This file is too large; the limit is %s. Please upload a smaller file.', MediaProcessor::humanBytes($this->limits->maxBytes())));
+        return UploadAnswers::tooLarge($this->limits->maxBytes());
     }
 
     private function declaredLength(ServerRequestInterface $r): ?int
@@ -216,20 +210,5 @@ final class UploadController
     private static function isMultipart(ServerRequestInterface $r): bool
     {
         return str_starts_with(strtolower(trim($r->getHeaderLine('Content-Type'))), 'multipart/form-data');
-    }
-
-    private static function ticket(ServerRequestInterface $r): ?string
-    {
-        $t = $r->getQueryParams()['t'] ?? null;
-        return is_string($t) && preg_match('/^[0-9a-f]{32}$/D', $t) === 1 ? $t : null;
-    }
-
-    /** @param array<string, mixed> $body */
-    private function json(int $status, array $body): ResponseInterface
-    {
-        $f = new Psr17Factory();
-        return SecurityHeaders::apply($f->createResponse($status)
-            ->withHeader('Content-Type', 'application/json')
-            ->withBody($f->createStream(json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))));
     }
 }

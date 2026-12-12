@@ -22,9 +22,11 @@ use ChatCms\Auth\Http\Html;
 use ChatCms\Auth\Http\Router;
 use ChatCms\Config;
 use ChatCms\Mcp\ActorResolver;
+use ChatCms\Media\DirectUploadController;
 use ChatCms\Media\FileDownloadController;
 use ChatCms\Media\MediaController;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Media\UploadAnswers;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
 use ChatCms\Ops\CanonicalHost;
@@ -97,17 +99,29 @@ try {
             // Backup downloads need the browser session of the publisher who asked (HEAD never uses the link up).
             $router->add('GET', '/export', static fn ($request) => (new ExportController($app->exporter(), $auth->sessions, $config, $app->users))->download($request));
         }
-        // Upload links work without sign-in (the ticket is the credential), so these routes always exist.
+        // Upload links work without sign-in (the ticket is the credential), so these routes always exist. In direct
+        // mode a file goes straight to the bucket (/upload/direct, then /upload/complete) and POST /upload takes none;
+        // in every other mode the two direct routes answer 404.
+        $tickets = static fn (): UploadTickets => new UploadTickets(new AuthStore($paths, $app->clock), $app->clock);
         $upload = static fn (): UploadController => new UploadController(
-            new UploadTickets(new AuthStore($paths, $app->clock), $app->clock),
+            $tickets(),
             new ActorResolver($config, $app->users),
             $app->media,
             new MediaLimits($config),
             $html,
+            $app->directStore() !== null,
+            $config->baseUrl,
         );
+        $direct = static function () use ($tickets, $app, $config, $html): DirectUploadController {
+            $t = $tickets();
+            return new DirectUploadController($t, new ActorResolver($config, $app->users), $app->media, new MediaLimits($config),
+                $app->directStore(), new UploadAnswers($t, $html), $app->clock);
+        };
         $router->add('GET', '/upload', static fn ($request) => $upload()->show($request));
         $router->add('POST', '/upload', static fn ($request) => $upload()->receive($request));
         $router->add('GET', '/upload/status', static fn ($request) => $upload()->status($request));
+        $router->add('POST', '/upload/direct', static fn ($request) => $direct()->request($request));
+        $router->add('POST', '/upload/complete', static fn ($request) => $direct()->complete($request));
         // Listed downloads: stored outside the web root, served only here with every security header set by PHP.
         // With S3 storage, media not on this disk come from the bucket (a local file still wins).
         $fromBucket = $config->storage?->isS3() ?? false;
