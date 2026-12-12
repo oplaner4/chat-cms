@@ -372,4 +372,18 @@ final class MediaPushTest extends TestCase
         self::assertSame('late', $this->bucket->objects['media/m_eeeeeeeeeeee/late.jpg']['body']);
         self::assertSame(['removed' => 6, 'kept' => 0, 'folders' => 5], $push->removeLocal());
     }
+
+    public function test_push_and_restore_follow_the_tier(): void
+    {
+        $private = new FakeBucket('media-private');
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789', privateBucket: 'media-private');
+        $push = $this->site->boot(new Config('https://example.com', false, 20, [], storage: $storage), $this->bucket, $private)->mediaPush();
+
+        self::assertSame(['uploaded' => 5, 'skipped' => 0, 'failed' => []], $push->push());
+        self::assertSame(array_values(array_filter(self::ALL, static fn (string $k): bool => str_starts_with($k, 'media/'))), $this->keys());
+        self::assertSame(['files/m_dddddddddddd/model.ifc'], array_keys($private->objects));
+        self::assertSame('attachment; filename="model.ifc"', $private->objects['files/m_dddddddddddd/model.ifc']['disposition']);
+        self::assertSame(['uploaded' => 0, 'skipped' => 5, 'failed' => []], $push->push());
+        self::assertSame(['removed' => 5, 'kept' => 0, 'folders' => 4], $push->removeLocal());
+    }
 }

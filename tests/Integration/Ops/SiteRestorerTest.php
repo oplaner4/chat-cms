@@ -465,6 +465,23 @@ final class SiteRestorerTest extends TestCase
         self::assertNothingLocal($site);
     }
 
+    public function test_restore_into_s3_follows_the_tier(): void
+    {
+        $bucket = new FakeBucket('media-bucket');
+        $private = new FakeBucket('media-private');
+        $site = $this->demoSite();
+        $storage = new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLEACCESS1', 'secretExampleKey0123456789', prefix: 'site/', privateBucket: 'media-private');
+        $restorer = $site->boot(new Config('https://example.com', false, 20, [], storage: $storage), $bucket, $private)->restorer();
+
+        $restorer->restore($this->localBackup());
+
+        self::assertSame(['site/media/' . self::A . '/original.png', 'site/media/' . self::A . '/report.pdf'], self::keys($bucket));
+        self::assertSame(['site/files/' . self::D . '/model.ifc'], self::keys($private));
+        $ifc = $private->objects['site/files/' . self::D . '/model.ifc'];
+        self::assertSame(['ifc bytes', 'application/octet-stream', 'attachment; filename="model.ifc"'], [$ifc['body'], $ifc['contentType'], $ifc['disposition']]);
+        self::assertNothingLocal($site);
+    }
+
     public function test_restore_into_s3_skips_objects_of_the_same_size(): void
     {
         $bucket = new FakeBucket();

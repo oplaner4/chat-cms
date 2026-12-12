@@ -15,7 +15,7 @@ use ChatCms\Media\S3\StorageError;
  * `$failOn` (called with the method name and the key, or the prefix for list) makes a call fail by returning a
  * StorageError. A put calls its `$onProgress` once. `copy` reads from this bucket and from `$peers`; signing a link is
  * no request, only recorded in `$signed` (a GET with size 0). The ETag is the quoted MD5 of the body unless
- * `$etagOverride` is set.
+ * `$etagOverride` is set. `$bytesSent` counts the body bytes `get` handed out.
  */
 final class FakeBucket implements Bucket
 {
@@ -28,6 +28,7 @@ final class FakeBucket implements Bucket
     /** @var list<array{method: string, key: string, size: int, ttl: int}> */
     public array $signed = [];
     public ?string $etagOverride = null;
+    public int $bytesSent = 0;
 
     public function __construct(private readonly string $name = 'fake')
     {
@@ -133,11 +134,11 @@ final class FakeBucket implements Bucket
             return new Fetched(416);
         }
         if ($slice === null) {
-            return new Fetched(200, strlen($body), null, $info->etag, $info->modified, self::chunks($body));
+            return new Fetched(200, strlen($body), null, $info->etag, $info->modified, $this->chunks($body));
         }
         [$start, $end] = $slice;
         $part = substr($body, $start, $end - $start + 1);
-        return new Fetched(206, strlen($part), "bytes $start-$end/" . strlen($body), $info->etag, $info->modified, self::chunks($part));
+        return new Fetched(206, strlen($part), "bytes $start-$end/" . strlen($body), $info->etag, $info->modified, $this->chunks($part));
     }
 
     public function list(string $prefix): iterable
@@ -215,10 +216,12 @@ final class FakeBucket implements Bucket
     }
 
     /** @return \Generator<string> */
-    private static function chunks(string $body): \Generator
+    private function chunks(string $body): \Generator
     {
         for ($at = 0; $at < strlen($body); $at += 65536) {
-            yield substr($body, $at, 65536);
+            $chunk = substr($body, $at, 65536);
+            $this->bytesSent += strlen($chunk);
+            yield $chunk;
         }
     }
 }
