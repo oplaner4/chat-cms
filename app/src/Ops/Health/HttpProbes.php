@@ -175,7 +175,7 @@ final class HttpProbes
         };
         return $wrong === null
             ? new CheckResult('s3_public', 'ok', 'Public media are served from the public media address')
-            : new CheckResult('s3_public', 'fail', "The public media file $url $wrong; check the bucket's public access and media.storage.public_url");
+            : new CheckResult('s3_public', 'fail', "The public media file $url $wrong; check that the CDN at media.storage.public_url uses this site as its origin and passes the response headers on");
     }
 
     private function filesRoute(): CheckResult
