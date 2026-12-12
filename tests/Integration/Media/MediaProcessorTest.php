@@ -6,12 +6,15 @@ namespace ChatCms\Tests\Integration\Media;
 
 use ChatCms\Config;
 use ChatCms\Error\MediaRejected;
+use ChatCms\Media\ByteSource;
 use ChatCms\Media\IncomingFile;
 use ChatCms\Media\JpegOrientation;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Tests\Support\FileFixtures;
 use ChatCms\Media\MediaTypes;
+use ChatCms\Media\Upload;
+use ChatCms\Tests\Support\MemorySink;
 use ChatCms\Tests\Support\ImageFixtures;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -694,5 +697,174 @@ final class MediaProcessorTest extends TestCase
         $e = $this->reason($this->proc(), $bytes);
         self::assertSame('too_many_pixels', $e->reason);
         self::assertStringContainsString('smaller image', $e->getMessage());
+    }
+
+    /**
+     * An upload that counts how often its whole file is read; $noHeader: getimagesize() finds nothing.
+     * @return Upload&object{reads:int}
+     */
+    private function counted(IncomingFile $file, bool $noHeader = false): Upload
+    {
+        return new class ($file, $noHeader) implements Upload {
+            public int $reads = 0;
+
+            public function __construct(private readonly IncomingFile $file, private readonly bool $noHeader)
+            {
+            }
+
+            public function name(): ?string
+            {
+                return $this->file->name();
+            }
+
+            public function size(): int
+            {
+                return $this->file->size();
+            }
+
+            public function sha256(): ?string
+            {
+                return $this->file->sha256();
+            }
+
+            public function md5(): string
+            {
+                return $this->file->md5();
+            }
+
+            public function source(): ByteSource
+            {
+                return $this->file->source();
+            }
+
+            public function imageInfo(): array|false
+            {
+                return $this->noHeader ? false : $this->file->imageInfo();
+            }
+
+            public function bytes(): string
+            {
+                $this->reads++;
+                return $this->file->bytes();
+            }
+        };
+    }
+
+    /** @return array<string,array{string}> */
+    public static function reencodedImages(): array
+    {
+        return [
+            'jpeg' => [ImageFixtures::jpeg(2000, 1000)],
+            'png' => [ImageFixtures::png(1000, 500, true)],
+            'webp' => [ImageFixtures::webp(1000, 500)],
+        ];
+    }
+
+    #[DataProvider('reencodedImages')]
+    public function test_a_staged_and_a_memory_sink_get_the_same_files(string $bytes): void
+    {
+        $proc = $this->proc();
+        $staged = $proc->process($this->incoming($bytes), $this->dir);
+        $sink = new MemorySink();
+        $inMemory = $proc->finish($proc->check($this->incoming($bytes)), $sink);
+
+        $names = array_values(array_diff(scandir($this->dir), ['.', '..']));
+        self::assertNotSame([], $names);
+        $files = [];
+        foreach ($names as $n) {
+            $files[$n] = file_get_contents("$this->dir/$n");
+        }
+        ksort($sink->files);
+        self::assertSame($files, $sink->files);
+        self::assertSame([], $sink->kept);
+        self::assertEquals($staged, $inMemory);
+    }
+
+    public function test_check_never_reads_the_whole_file(): void
+    {
+        $proc = $this->proc(['download_extensions' => ['ifc']]);
+        $jpeg = $this->counted($this->incoming(ImageFixtures::jpeg(400, 300)));
+        $checked = $proc->check($jpeg);
+        self::assertSame(0, $jpeg->reads);
+        $proc->finish($checked, new MemorySink());
+        self::assertSame(1, $jpeg->reads);
+
+        $cases = [
+            'report.pdf' => [ImageFixtures::pdf(), 'report.pdf', 0],
+            'model.ifc' => ['ISO-10303-21;', 'model.ifc', 0],
+            // An animated GIF is stored as it came, but finding out that it is animated reads it.
+            'anim.gif' => [ImageFixtures::animatedGif(40, 30), 'original.gif', 1],
+        ];
+        foreach ($cases as $name => [$bytes, $kept, $reads]) {
+            $in = $this->counted($this->incoming($bytes, $name));
+            $checked = $proc->check($in);
+            self::assertSame(0, $in->reads, $name);
+            $sink = new MemorySink();
+            $proc->finish($checked, $sink);
+            self::assertSame($reads, $in->reads, $name);
+            self::assertSame([$kept], $sink->kept, $name);
+            self::assertSame([], $sink->files, $name);
+        }
+    }
+
+    public function test_an_image_with_padding_is_refused_before_it_is_read(): void
+    {
+        $in = $this->counted($this->paddedPng(10, 10, 5_000_000));
+        try {
+            $this->proc(['max_pixels' => 1_000_000])->check($in);
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('too_large', $e->reason);
+        }
+        self::assertSame(0, $in->reads);
+    }
+
+    public function test_a_pixel_bomb_is_refused_from_the_header(): void
+    {
+        $in = $this->counted($this->incoming(ImageFixtures::pngHeaderClaiming(20000, 20000)));
+        try {
+            $this->proc()->check($in);
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('too_many_pixels', $e->reason);
+        }
+        self::assertSame(0, $in->reads);
+    }
+
+    public function test_an_image_without_a_readable_header_is_corrupt(): void
+    {
+        $in = $this->counted($this->incoming(ImageFixtures::jpeg(40, 30)), noHeader: true);
+        try {
+            $this->proc()->check($in);
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('corrupt', $e->reason);
+        }
+        self::assertSame(0, $in->reads);
+    }
+
+    public function test_an_image_named_pdf_falls_under_the_image_rule(): void
+    {
+        $proc = $this->proc();
+        $checked = $proc->check($this->incoming(ImageFixtures::jpeg(400, 300), 'photo.pdf'));
+        self::assertTrue($checked->image);
+        self::assertSame(['image/jpeg', 'jpg', false, 400, 300], [$checked->mime, $checked->ext, $checked->private, $checked->width, $checked->height]);
+        $sink = new MemorySink();
+        $p = $proc->finish($checked, $sink);
+        self::assertSame('original.jpg', $p->file);
+        self::assertArrayHasKey('original.jpg', $sink->files);
+    }
+
+    public function test_a_listed_extension_is_private_whatever_the_content(): void
+    {
+        $proc = $this->proc(['download_extensions' => ['ifc']]);
+        $checked = $proc->check($this->incoming(ImageFixtures::jpeg(400, 300), 'photo.ifc'));
+        self::assertSame(['application/octet-stream', 'ifc', true, false], [$checked->mime, $checked->ext, $checked->private, $checked->image]);
+        $sink = new MemorySink();
+        $p = $proc->finish($checked, $sink);
+        self::assertSame(['photo.ifc'], $sink->kept);
+        self::assertSame([], $sink->files);
+        self::assertTrue($p->private);
+        self::assertSame('application/octet-stream', $p->mime);
     }
 }

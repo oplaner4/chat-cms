@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace ChatCms\Media;
 
-/** The result of MediaProcessor::process(); file names are relative to the staging dir. */
+/** The result of MediaProcessor::finish(); file names are the names given to the MediaSink. */
 final readonly class ProcessedMedia
 {
     /**
-     * @param string $sha256 of the received bytes
+     * @param ?string $sha256 of the received bytes; null when they never passed through PHP
      * @param string $md5 of the received bytes
      * @param int $bytes size of the stored original
      * @param string $file the stored original's name inside the staging dir, e.g. 'original.jpg' or 'price-list.pdf'
@@ -22,7 +22,7 @@ final readonly class ProcessedMedia
         public string $file,
         public ?int $width,
         public ?int $height,
-        public string $sha256,
+        public ?string $sha256,
         public string $md5,
         public int $bytes,
         public array $variants,

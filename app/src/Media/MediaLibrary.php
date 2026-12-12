@@ -427,7 +427,7 @@ final class MediaLibrary
      * A stored media entry in the same tier (checked or private) with these hashes whose folder still exists (a purged id is never reused);
      * one in the draft wins. Caller holds the write lock.
      */
-    private function findDuplicate(string $sha256, string $md5, bool $private): ?EntryVersion
+    private function findDuplicate(?string $sha256, string $md5, bool $private): ?EntryVersion
     {
         $dir = $this->p->entries() . '/' . self::TYPE;
         $found = null;
@@ -450,10 +450,17 @@ final class MediaLibrary
         return $found;
     }
 
-    /** One rule on every path: the sha256 when the entry has one, else the md5 (direct uploads only know that). */
-    private static function matches(array $data, string $sha256, string $md5): bool
+    /**
+     * One rule on every path: when both the entry and the upload have a sha256, those decide; otherwise both must
+     * have an md5 and those must match (a direct upload only knows its md5).
+     * @param array<string,mixed> $data the entry's data
+     */
+    public static function matches(array $data, ?string $sha256, string $md5): bool
     {
-        return isset($data['sha256']) ? $data['sha256'] === $sha256 : ($data['md5'] ?? null) === $md5;
+        if (isset($data['sha256']) && $sha256 !== null) {
+            return $data['sha256'] === $sha256;
+        }
+        return isset($data['md5']) && $data['md5'] === $md5;
     }
 
     /** Caller holds the write lock. */
@@ -496,7 +503,11 @@ final class MediaLibrary
             $data['width'] = $pm->width;
             $data['height'] = $pm->height;
         }
-        $data += ['bytes' => $pm->bytes, 'sha256' => $pm->sha256, 'md5' => $pm->md5, 'alt' => $alt];
+        $data['bytes'] = $pm->bytes;
+        if ($pm->sha256 !== null) {
+            $data['sha256'] = $pm->sha256;
+        }
+        $data += ['md5' => $pm->md5, 'alt' => $alt];
         if ($caption !== null) {
             $data['caption'] = $caption;
         }
