@@ -7,11 +7,14 @@ namespace ChatCms\Tests\Unit\Media;
 use ChatCms\Media\ByteSource;
 use ChatCms\Media\FileSource;
 use ChatCms\Media\StringSource;
+use ChatCms\Tests\Support\ByteSourceCases;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class ByteSourceTest extends TestCase
 {
+    use ByteSourceCases;
+
     /** @var list<string> */
     private array $temp = [];
 
@@ -42,39 +45,34 @@ final class ByteSourceTest extends TestCase
         return new FileSource($path);
     }
 
+    /** @return \Closure(string): ByteSource */
+    private function maker(string $kind): \Closure
+    {
+        return fn (string $bytes): ByteSource => $this->source($kind, $bytes);
+    }
+
     #[DataProvider('kinds')]
     public function test_size(string $kind): void
     {
-        self::assertSame(6, $this->source($kind, 'abcdef')->size());
-        self::assertSame(0, $this->source($kind, '')->size());
+        $this->caseSize($this->maker($kind));
     }
 
     #[DataProvider('kinds')]
     public function test_reads_a_range(string $kind): void
     {
-        self::assertSame('cde', $this->source($kind, 'abcdef')->read(2, 3));
+        $this->caseReadsARange($this->maker($kind));
     }
 
     #[DataProvider('kinds')]
     public function test_short_read_at_the_end(string $kind): void
     {
-        $source = $this->source($kind, 'abcdef');
-        self::assertSame('ef', $source->read(4, 10));
-        self::assertSame('', $source->read(6, 1));
-        self::assertSame('', $source->read(100, 1));
+        $this->caseShortReadAtTheEnd($this->maker($kind));
     }
 
     #[DataProvider('kinds')]
     public function test_negative_is_refused(string $kind): void
     {
-        $source = $this->source($kind, 'abcdef');
-        try {
-            $source->read(-1, 1);
-            self::fail('negative offset accepted');
-        } catch (\InvalidArgumentException) {
-        }
-        $this->expectException(\InvalidArgumentException::class);
-        $source->read(0, -1);
+        $this->caseNegativeIsRefused($this->maker($kind));
     }
 
     public function test_missing_file_is_refused(): void
