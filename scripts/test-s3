@@ -107,12 +107,17 @@ if [ -z "${CHATCMS_S3_ENDPOINT:-}" ]; then
         *) echo "== the bucket policy for public media was refused (HTTP $code): those tests skip" ;;
     esac
     cors='<CORSConfiguration><CORSRule><AllowedOrigin>https://site.example</AllowedOrigin><AllowedMethod>PUT</AllowedMethod><AllowedHeader>content-type</AllowedHeader><MaxAgeSeconds>600</MaxAgeSeconds></CORSRule></CORSConfiguration>'
-    md5="$(printf '%s' "$cors" | openssl dgst -md5 -binary | base64)"
-    code="$(s3_curl -X PUT -H 'Content-Type: application/xml' -H "Content-MD5: $md5" --data-binary "$cors" "$CHATCMS_S3_ENDPOINT/$CHATCMS_S3_PRIVATE_BUCKET?cors" || true)"
-    case "$code" in
-        2??) export CHATCMS_S3_CORS=1 ;;
-        *) echo "== the CORS rule for the upload page was refused (HTTP $code): those tests skip" ;;
-    esac
+    # The rule needs its Content-MD5, from openssl; without openssl the rule is not set and its tests skip.
+    if ! command -v openssl >/dev/null 2>&1; then
+        echo "== openssl is missing, so the CORS rule for the upload page is not set: those tests skip"
+    else
+        md5="$(printf '%s' "$cors" | openssl dgst -md5 -binary | base64)"
+        code="$(s3_curl -X PUT -H 'Content-Type: application/xml' -H "Content-MD5: $md5" --data-binary "$cors" "$CHATCMS_S3_ENDPOINT/$CHATCMS_S3_PRIVATE_BUCKET?cors" || true)"
+        case "$code" in
+            2??) export CHATCMS_S3_CORS=1 ;;
+            *) echo "== the CORS rule for the upload page was refused (HTTP $code): those tests skip" ;;
+        esac
+    fi
     echo "== flags: CHATCMS_S3_PUBLIC_MEDIA=${CHATCMS_S3_PUBLIC_MEDIA:-unset} CHATCMS_S3_CORS=${CHATCMS_S3_CORS:-unset}"
 else
     echo "== using the S3 service at $CHATCMS_S3_ENDPOINT (bucket ${CHATCMS_S3_BUCKET:-chatcms-test}${CHATCMS_S3_PRIVATE_BUCKET:+, private bucket $CHATCMS_S3_PRIVATE_BUCKET})"
