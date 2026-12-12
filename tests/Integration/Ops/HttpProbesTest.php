@@ -48,12 +48,12 @@ final class HttpProbesTest extends TestCase
     }
 
     /** @return array<string,array{status:string,message:string}> by id */
-    private function probe(array $override = [], array $config = [], ?string $probeBase = null, ?string $liveId = 'r_0001', ?\Closure $privateFile = null): array
+    private function probe(array $override = [], array $config = [], ?string $probeBase = null, ?string $liveId = 'r_0001', ?\Closure $privateFile = null, ?\Closure $publicMedia = null): array
     {
         $c = new Config(...($config + ['baseUrl' => self::BASE, 'allowSetup' => false, 'retention' => 5, 'users' => []]));
         // Always an explicit probe base: the environment's CHATCMS_PROBE_BASE must not leak into a test.
         $out = [];
-        foreach ((new HttpProbes($c, $this->http($override), $probeBase ?? $c->baseUrl, static fn (): ?string => $liveId, $privateFile))->run() as $r) {
+        foreach ((new HttpProbes($c, $this->http($override), $probeBase ?? $c->baseUrl, static fn (): ?string => $liveId, $privateFile, $publicMedia))->run() as $r) {
             $out[$r->id] = ['status' => $r->status, 'message' => $r->message];
         }
         return $out;
@@ -151,6 +151,110 @@ final class HttpProbesTest extends TestCase
         $down = $this->probe(['/.well-known/oauth-protected-resource' => new \RuntimeException('refused')], self::withDownloads());
         self::assertSame('warn', $down['files_route']['status']);
         self::assertStringContainsString('skipped', $down['files_route']['message']);
+    }
+
+    private const string ROUTE = '/media/m_000000000000/probe.txt';
+    private const string CDN_FILE = 'https://cdn.example.net/site-a/media/m_aaaaaaaaaaaa/a.jpg';
+
+    /** @return array<string,mixed> the S3 driver, with the CDN base when $based */
+    private static function s3(bool $based = false): array
+    {
+        return ['storage' => new StorageConfig('s3', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret', $based ? 'https://cdn.example.net/site-a' : null)];
+    }
+
+    /** The home page with the media origin in its policy, and the /media/ route reaching PHP. */
+    private function s3Site(array $override = []): array
+    {
+        return $override + [
+            '/' => $this->r(200, ['Content-Security-Policy' => FixedRoutes::csp(['https://cdn.example.net'])] + self::HEADERS),
+            self::ROUTE => $this->r(404, ['X-Chat-Cms-Route' => 'media']),
+        ];
+    }
+
+    private static function newest(): \Closure
+    {
+        return static fn (): ?array => ['url' => self::CDN_FILE, 'mime' => 'image/jpeg'];
+    }
+
+    public function test_media_route_ok(): void
+    {
+        $r = $this->probe([self::ROUTE => $this->r(404, ['X-Chat-Cms-Route' => 'media'])], self::s3());
+        self::assertSame(['reachable', 'live_page', 'https', 'private_dirs', 'media_route', 'live_headers', 'authorization_header', 'upstream'], array_keys($r));
+        self::assertSame('ok', $r['media_route']['status'], $r['media_route']['message']);
+    }
+
+    public function test_media_route_fail_without_the_header(): void
+    {
+        $r = $this->probe([self::ROUTE => $this->r(404)], self::s3());
+        self::assertSame('fail', $r['media_route']['status']);
+        self::assertSame('The /media/ route does not reach PHP; add the media rule from the shipped public_html/.htaccess', $r['media_route']['message']);
+        self::assertSame('fail', $this->probe([self::ROUTE => $this->r(200, ['X-Chat-Cms-Route' => 'media'])], self::s3())['media_route']['status']);
+        self::assertSame('fail', $this->probe([self::ROUTE => new \RuntimeException('reset')], self::s3())['media_route']['status']);
+    }
+
+    public function test_media_folder_still_checked_with_local_storage(): void
+    {
+        $local = ['storage' => new StorageConfig('local', 'https://s3.example.com', 'eu-central-1', 'media-bucket', 'AKIAEXAMPLE', 'secret')];
+        $r = $this->probe([], $local);
+        self::assertSame(self::IDS, array_keys($r));
+        self::assertSame('ok', $r['media_folder']['status']);
+    }
+
+    public function test_s3_public_ok(): void
+    {
+        $file = (string) parse_url(self::CDN_FILE, PHP_URL_PATH);
+        $r = $this->probe($this->s3Site([$file => $this->r(200, ['Content-Type' => 'image/jpeg', 'X-Content-Type-Options' => 'nosniff'])]), self::s3(true), publicMedia: self::newest());
+        self::assertSame(['reachable', 'live_page', 'https', 'private_dirs', 'media_route', 's3_public', 'live_headers', 'authorization_header', 'upstream'], array_keys($r));
+        foreach ($r as $id => $x) {
+            self::assertSame('ok', $x['status'], "$id: {$x['message']}");
+        }
+        $cdn = array_values(array_filter($this->calls, static fn (array $c): bool => $c[1] === self::CDN_FILE));
+        self::assertCount(1, $cdn, 'the file is fetched at its absolute address');
+        self::assertArrayNotHasKey('Host', $cdn[0][2]);
+        // Without the CDN base there is nothing to check at another address.
+        self::assertArrayNotHasKey('s3_public', $this->probe($this->s3Site(), self::s3(), publicMedia: self::newest()));
+    }
+
+    public function test_s3_public_fail_wrong_type(): void
+    {
+        $file = (string) parse_url(self::CDN_FILE, PHP_URL_PATH);
+        $r = $this->probe($this->s3Site([$file => $this->r(200, ['Content-Type' => 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff'])]), self::s3(true), publicMedia: self::newest());
+        self::assertSame('fail', $r['s3_public']['status']);
+        self::assertStringContainsString(self::CDN_FILE, $r['s3_public']['message']);
+        self::assertStringContainsString('application/octet-stream', $r['s3_public']['message']);
+        self::assertStringContainsString('image/jpeg', $r['s3_public']['message']);
+
+        $denied = $this->probe($this->s3Site([$file => $this->r(403, ['Content-Type' => 'application/xml'])]), self::s3(true), publicMedia: self::newest());
+        self::assertSame('fail', $denied['s3_public']['status']);
+        self::assertStringContainsString('403', $denied['s3_public']['message']);
+        $down = $this->probe($this->s3Site([$file => new \RuntimeException('dns')]), self::s3(true), publicMedia: self::newest());
+        self::assertSame('fail', $down['s3_public']['status']);
+        self::assertStringContainsString(self::CDN_FILE, $down['s3_public']['message']);
+    }
+
+    public function test_s3_public_fail_without_nosniff(): void
+    {
+        $file = (string) parse_url(self::CDN_FILE, PHP_URL_PATH);
+        $r = $this->probe($this->s3Site([$file => $this->r(200, ['Content-Type' => 'image/jpeg'])]), self::s3(true), publicMedia: self::newest());
+        self::assertSame('fail', $r['s3_public']['status']);
+        self::assertStringContainsString(self::CDN_FILE, $r['s3_public']['message']);
+        self::assertStringContainsString('X-Content-Type-Options: nosniff', $r['s3_public']['message']);
+    }
+
+    public function test_s3_public_ok_when_nothing_is_stored(): void
+    {
+        $r = $this->probe($this->s3Site(), self::s3(true), publicMedia: static fn (): ?array => null);
+        self::assertSame('ok', $r['s3_public']['status']);
+        self::assertSame('No public media to check yet', $r['s3_public']['message']);
+        // Unreachable: skipped like the rest.
+        $down = $this->probe(['/.well-known/oauth-protected-resource' => new \RuntimeException('refused')], self::s3(true), publicMedia: self::newest());
+        self::assertSame(['reachable', 'live_page', 'https', 'private_dirs', 'media_route', 's3_public', 'live_headers', 'authorization_header', 'upstream'], array_keys($down));
+    }
+
+    public function test_no_storage_checks_without_storage(): void
+    {
+        self::assertSame(self::IDS, array_keys($this->probe(publicMedia: self::newest())));
+        self::assertSame(['reachable', 'live_page', 'https', 'private_dirs', 'media_folder', 'files_route', 'live_headers', 'authorization_header', 'upstream'], array_keys($this->probe([], self::withDownloads())));
     }
 
     public function test_private_file_probe(): void

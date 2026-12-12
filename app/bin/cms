@@ -110,7 +110,7 @@ try {
             break;
         case 'check':
             $failed = false;
-            foreach ((new HealthCheck($app->localChecks()))->run() as $r) {
+            foreach ((new HealthCheck($app->localChecks(), null, $app->storageChecks()))->run() as $r) {
                 echo sprintf("%-4s %s: %s\n", strtoupper($r->status), $r->id, $r->message);
                 $failed = $failed || $r->status === 'fail';
             }

@@ -343,6 +343,24 @@ final class CliTest extends TestCase
         }
     }
 
+    public function test_check_includes_the_storage_checks(): void
+    {
+        $this->cms('init');
+        $this->storageConfig('s3', 'http://127.0.0.1:1');
+        [$code, $out, $err] = $this->cms('check');
+        self::assertSame(1, $code, $out . $err);
+        self::assertStringContainsString("FAIL s3_bucket: The bucket cannot be used (network): the endpoint does not answer\n", $out);
+        self::assertStringContainsString('OK   media_base:', $out);
+        self::assertStringNotContainsString('AKIAEXAMPLEACCESS1', $out . $err);
+        // The storage checks come after the local ones.
+        self::assertGreaterThan(strpos($out, ' pointer:'), strpos($out, ' s3_bucket:'));
+
+        $this->storageConfig('local', 'http://127.0.0.1:1');
+        [, $out] = $this->cms('check');
+        self::assertStringNotContainsString('media_leftover', $out);
+        self::assertStringContainsString('FAIL s3_bucket:', $out);
+    }
+
     public function test_unknown_media_subcommand_is_usage(): void
     {
         foreach ([['media'], ['media', 'pull'], ['media', 'push', '--force'], ['media', 'push', '--remove-local', 'x']] as $args) {
