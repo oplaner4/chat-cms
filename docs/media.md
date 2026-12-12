@@ -152,10 +152,12 @@ Cloudflare R2 among them, are not verified yet (see Testing below).
   storage lets the web server send a file. The long cache time keeps it to first views, but a site with real traffic
   should have a CDN. Set `public_url` to the CDN's address (`https://cdn.example.com`, optionally with a path) and
   pages link `<public_url>/media/<id>/<file>`. The CDN's origin is the site itself, not the bucket: the CDN asks
-  `{base_url}/media/…` and PHP answers it. The CDN must pass the response headers on, and `public_url` must not be
-  on the site's own host (it is refused then). The address is added to the Content-Security-Policy of the live pages
-  and of the preview. Downloads from `/_files/` always stay on the site. Pages already rendered keep their old
-  address when `public_url` changes: run `cms render` (see [Operating](operating.md#moving-the-media-to-a-bucket)).
+  `{base_url}/media/…` and PHP answers it. With a path in `public_url`, the CDN must map `<public_url>/media/…` to
+  `{base_url}/media/…`, dropping the path when it forwards the request. The CDN must pass the response headers on,
+  and `public_url` must not be on the site's own host (it is refused then). The address is added to the
+  Content-Security-Policy of the live pages and of the preview. Downloads from `/_files/` always stay on the site.
+  Pages already rendered keep their old address when `public_url` changes: run `cms render` (see
+  [Operating](operating.md#moving-the-media-to-a-bucket)).
 - **Size limit.** Uploads still go through PHP in this mode, so `max_bytes` is capped by PHP's `upload_max_filesize`
   and `post_max_size` (often 2 MB on shared hosting), and by the request's time limit. Images are also bounded by
   `max_pixels` and `memory_limit`, as before.
@@ -163,8 +165,9 @@ Cloudflare R2 among them, are not verified yet (see Testing below).
   example "The media storage refused the file (AccessDenied). Ask the site's developer to run the health check."
 - **Removing files.** `purge_media` deletes every object of the file, then lists to check that none are left. The
   clean-up sweep of abandoned uploads needs a listing of the bucket, so on S3 it runs at most once a day (and is tried
-  again in the next hourly run if the bucket cannot be listed). A purged file can stay in a CDN's cache until its cache
-  time (one year) runs out; purge it in the CDN as well if it must go now.
+  again in the next hourly run if the bucket cannot be listed). With driver `s3` the sweep looks at the bucket only:
+  an abandoned upload that is still only on the local disk is swept once `cms media push` has moved it. A purged file
+  can stay in a CDN's cache until its cache time (one year) runs out; purge it in the CDN as well if it must go now.
 - **Backups do not hold the media** that are in the bucket; turn on versioning for the bucket. See
   [Operating](operating.md#backup).
 
@@ -174,8 +177,7 @@ Settings are in [Configuration](configuration.md#media-in-an-s3-bucket). To move
 **Testing.** `scripts/test-s3` runs the S3 tests against a throw-away RustFS. To try another service, set
 `CHATCMS_S3_ENDPOINT` and the other `CHATCMS_S3_*` variables before running it (see
 [CONTRIBUTING.md](https://github.com/oplaner4/chat-cms/blob/main/CONTRIBUTING.md)), for example
-`CHATCMS_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com scripts/test-s3`. A passing run is not yet a claim of
-support.
+`CHATCMS_S3_ENDPOINT=https://s3.example.com scripts/test-s3`. A passing run is not yet a claim of support.
 
 ## Not supported
 

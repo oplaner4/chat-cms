@@ -152,7 +152,7 @@ is in [Storing media in an S3 bucket](media.md#storing-media-in-an-s3-bucket); t
 'media' => [
     'storage' => [
         'driver' => 's3',
-        'endpoint' => 'https://<account>.r2.cloudflarestorage.com',
+        'endpoint' => 'https://s3.example.com',
         'region' => 'auto',
         'bucket' => 'my-site-media',
         'access_key' => getenv('CHATCMS_S3_ACCESS_KEY'),
