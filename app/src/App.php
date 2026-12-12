@@ -143,7 +143,7 @@ final class App
         if ($this->s3 === null) {
             throw new SchemaError('Config: media.storage is not set');
         }
-        return new MediaPush($this->paths, $this->s3, $this->entries);
+        return new MediaPush($this->paths, $this->s3, $this->entries, $this->manifests, $this->config->storage?->isS3() === true);
     }
 
     /** cms restore. */

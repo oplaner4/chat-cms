@@ -22,6 +22,7 @@ use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\Tools\OpsTools;
 use ChatCms\Ops\Health\HealthCheck;
+use ChatCms\Ops\MediaPush;
 use ChatCms\Ops\SetupFailed;
 use ChatCms\Paths;
 use ChatCms\Role;
@@ -161,7 +162,7 @@ try {
             if (($argv[3] ?? null) === '--remove-local') {
                 // With driver local the site still serves the local files: the bucket copies are not in use yet.
                 if ($app->config->storage?->isS3() !== true) {
-                    throw new \RuntimeException("--remove-local deletes the files the site serves while media.storage.driver is 'local'; set media.storage.driver to 's3' first");
+                    throw new \RuntimeException(MediaPush::REMOVE_NEEDS_S3);   // before the probe: no S3 request
                 }
                 $push->probe();
                 $n = $push->removeLocal($print);
