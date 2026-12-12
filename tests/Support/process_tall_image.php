@@ -5,6 +5,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/app/vendor/autoload.php';
 
 use ChatCms\Config;
+use ChatCms\Media\IncomingFile;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Tests\Support\ImageFixtures;
@@ -14,7 +15,10 @@ use ChatCms\Tests\Support\ImageFixtures;
 [, $kind, $stagingDir] = $argv;
 $config = new Config('http://localhost', false, 5, [], [], null, ['variant_widths' => [100]] + Config::MEDIA_DEFAULTS);
 $bytes = $kind === 'png' ? ImageFixtures::png(200, 40000) : ImageFixtures::jpeg(200, 40000);
-$p = (new MediaProcessor(new MediaLimits($config)))->process($bytes, $stagingDir);
+$incoming = tempnam(sys_get_temp_dir(), 'img');
+file_put_contents($incoming, $bytes);
+$file = new IncomingFile($incoming, null, strlen($bytes), hash('sha256', $bytes), hash('md5', $bytes));
+$p = (new MediaProcessor(new MediaLimits($config)))->process($file, $stagingDir);
 $files = [];
 foreach ($p->variants as $w => $name) {
     $info = getimagesize("$stagingDir/$name");

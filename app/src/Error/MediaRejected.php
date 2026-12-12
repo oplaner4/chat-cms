@@ -6,7 +6,7 @@ namespace ChatCms\Error;
 
 /**
  * An uploaded file was refused. The message is written for a person.
- * reason ∈ too_large, empty, unsupported_type, type_mismatch, too_many_pixels, corrupt.
+ * reason ∈ too_large, empty, unsupported_type, type_mismatch, too_many_pixels, too_many_entries, corrupt.
  */
 final class MediaRejected extends DomainError
 {

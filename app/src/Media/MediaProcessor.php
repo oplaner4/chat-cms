@@ -29,66 +29,105 @@ final class MediaProcessor
     }
 
     /**
-     * Writes the original and the variants into $stagingDir (must exist, empty): an image as original.<ext>, an
-     * attachment under FileNames::slug($fileName) with its type's extension. $fileName is the name the file came
-     * with, if any; it never decides whether the file is accepted.
+     * Consumes the received file and writes the original and the variants into $stagingDir (must exist): an image as
+     * original.<ext>, an attachment under FileNames::slug($in->name) with its type's extension. The name never decides
+     * whether the file is accepted. The incoming file is renamed into its place or deleted, also when processing fails.
+     * Only an image is read into memory, and only after the image memory rule passes.
      *
      * @throws MediaRejected
      */
-    public function process(string $bytes, string $stagingDir, ?string $fileName = null): ProcessedMedia
+    public function process(IncomingFile $in, string $stagingDir): ProcessedMedia
     {
-        $size = strlen($bytes);
-        if ($size === 0) {
+        try {
+            return $this->classify($in, $stagingDir);
+        } finally {
+            if (is_file($in->path)) {
+                @unlink($in->path);
+            }
+        }
+    }
+
+    private function classify(IncomingFile $in, string $stagingDir): ProcessedMedia
+    {
+        if ($in->size === 0) {
             throw new MediaRejected('empty', 'The file is empty.');
         }
         $max = $this->limits->maxBytes();
-        if ($size > $max) {
-            throw new MediaRejected('too_large', sprintf('This file is %s; the limit is %s. Please upload a smaller file.', self::humanBytes($size), self::humanBytes($max)));
+        if ($in->size > $max) {
+            throw new MediaRejected('too_large', self::tooLargeMessage($in->size, $max));
+        }
+        if ($this->isListedDownload($in->name)) {
+            return $this->storeDownload($in, $stagingDir);
         }
 
-        if ($this->isListedDownload($fileName)) {
-            return $this->storeDownload($bytes, $stagingDir, (string) $fileName, $size);
-        }
-
-        $mime = $this->detect($bytes, $fileName);
+        $mime = $this->detect($in);
         $ext = (string) MediaTypes::extensionOf($mime);
-        if ($mime === 'image/webp' && self::webpHasChunk($bytes, 'ANIM')) {
-            throw new MediaRejected('unsupported_type', 'Animated WebP is not supported; upload a GIF or a still image.');
-        }
-        $sha256 = hash('sha256', $bytes);
-
         if (MediaTypes::kindOf($mime) === MediaKind::Attachment) {
-            $file = FileNames::slug($fileName) . ".$ext";
-            $this->write("$stagingDir/$file", $bytes);
-            return new ProcessedMedia($mime, $ext, $file, null, null, $sha256, $size, [], []);
+            $file = FileNames::slug($in->name) . ".$ext";
+            $this->move($in->path, "$stagingDir/$file");
+            return new ProcessedMedia($mime, $ext, $file, null, null, $in->sha256, $in->md5, $in->size, [], []);
         }
+        return $this->processImage($in, $mime, $ext, $stagingDir);
+    }
 
-        $info = @getimagesizefromstring($bytes);
-        if ($info === false || ($info[0] ?? 0) < 1 || ($info[1] ?? 0) < 1) {
-            throw self::corrupt();
+    public static function tooLargeMessage(int $size, int $max): string
+    {
+        return sprintf('This file is %s; the limit is %s. Please upload a smaller file.', self::humanBytes($size), self::humanBytes($max));
+    }
+
+    /** @throws MediaRejected */
+    private function processImage(IncomingFile $in, string $mime, string $ext, string $stagingDir): ProcessedMedia
+    {
+        $cap = $this->limits->imageByteCap();
+        if ($in->size > $cap) {
+            throw new MediaRejected('too_large', sprintf('This image file is %s; images can be at most %s.', self::humanBytes($in->size), self::humanBytes($cap)));
         }
-        if (($info['mime'] ?? '') !== $mime) {
-            throw new MediaRejected('type_mismatch', 'The contents of this file do not match its image type, so it was not accepted.');
-        }
-        [$w, $h] = [(int) $info[0], (int) $info[1]];
+        [$w, $h] = $this->readHeader($in->path, $mime);
         $this->checkPixels($w, $h);
         if ($mime === 'image/webp' && max($w, $h) > self::WEBP_MAX_SIDE) {
             // the original is re-encoded as WebP, which GD cannot do at this size
             throw new MediaRejected('too_many_pixels', sprintf('This image is %d × %d pixels; WebP images can be at most %d pixels on a side. Please upload a smaller image.', $w, $h, self::WEBP_MAX_SIDE));
         }
+        if (!$this->limits->imageFits($in->size, $w * $h)) {
+            throw new MediaRejected('too_large', sprintf('This image needs more memory than the server allows; the largest image file that fits is about %s.', self::humanBytes($this->limits->largestImageFile($w * $h))));
+        }
 
+        $bytes = (string) file_get_contents($in->path);
+        if (strlen($bytes) !== $in->size) {
+            throw new \RuntimeException('Could not read the received file');
+        }
+        if ($mime === 'image/webp' && self::webpHasChunk($bytes, 'ANIM')) {
+            throw new MediaRejected('unsupported_type', 'Animated WebP is not supported; upload a GIF or a still image.');
+        }
         if ($mime === 'image/gif' && $this->isAnimatedGif($bytes)) {
             // stored as-is (re-encoding animations with GD is lossy and slow); the first frame must decode
             $first = @imagecreatefromstring($bytes);
             if ($first === false) {
                 throw self::corrupt();
             }
-            unset($first);
-            $this->write("$stagingDir/original.gif", $bytes);
-            return new ProcessedMedia($mime, $ext, 'original.gif', $w, $h, $sha256, $size, [], []);
+            unset($first, $bytes);
+            $this->move($in->path, "$stagingDir/original.gif");
+            return new ProcessedMedia($mime, $ext, 'original.gif', $w, $h, $in->sha256, $in->md5, $in->size, [], []);
         }
 
-        return $this->reencode($bytes, $mime, $ext, $sha256, $stagingDir);
+        return $this->reencode($bytes, $mime, $ext, $in, $stagingDir);
+    }
+
+    /**
+     * Width and height from the file's header.
+     * @return array{int,int}
+     * @throws MediaRejected
+     */
+    private function readHeader(string $path, string $mime): array
+    {
+        $info = @getimagesize($path);
+        if ($info === false || ($info[0] ?? 0) < 1 || ($info[1] ?? 0) < 1) {
+            throw self::corrupt();
+        }
+        if (($info['mime'] ?? '') !== $mime) {
+            throw new MediaRejected('type_mismatch', 'The contents of this file do not match its image type, so it was not accepted.');
+        }
+        return [(int) $info[0], (int) $info[1]];
     }
 
     /** Whether the name ends in an extension the site lists in media.download_extensions (no name: never). */
@@ -97,26 +136,31 @@ final class MediaProcessor
         return $this->limits->downloads()->listedExtensionOf($fileName) !== null;
     }
 
-    /** A listed download: no content check, no variants; the bytes are written unchanged. */
-    private function storeDownload(string $bytes, string $stagingDir, string $fileName, int $size): ProcessedMedia
+    /** A listed download: no content check, no variants; the file is moved unchanged. */
+    private function storeDownload(IncomingFile $in, string $stagingDir): ProcessedMedia
     {
-        $ext = (string) $this->limits->downloads()->listedExtensionOf($fileName);
-        $file = FileNames::slug($fileName) . ".$ext";
-        $this->write("$stagingDir/$file", $bytes);
-        return new ProcessedMedia('application/octet-stream', $ext, $file, null, null, hash('sha256', $bytes), $size, [], [], true);
+        $ext = (string) $this->limits->downloads()->listedExtensionOf($in->name);
+        $file = FileNames::slug($in->name) . ".$ext";
+        $this->move($in->path, "$stagingDir/$file");
+        return new ProcessedMedia('application/octet-stream', $ext, $file, null, null, $in->sha256, $in->md5, $in->size, [], [], true);
     }
 
     /**
      * The file's type when this site accepts it.
      * @throws MediaRejected
      */
-    private function detect(string $bytes, ?string $fileName): string
+    private function detect(IncomingFile $in): string
     {
-        $source = new StringSource($bytes);
-        $mime = TypeSniffer::detect($source, $fileName);
-        if ($mime === null && TypeSniffer::zipBased(TypeSniffer::finfo($source)) && !ZipEntries::readable($source)) {
-            // A ZIP whose directory cannot be read: damaged or cut short, not a type we refuse.
-            throw new MediaRejected('corrupt', 'The file could not be read; it may be damaged or incomplete.');
+        $fileName = $in->name;
+        $source = new FileSource($in->path);
+        try {
+            $mime = TypeSniffer::detect($source, $fileName);
+            if ($mime === null && TypeSniffer::zipBased(TypeSniffer::finfo($source)) && !ZipEntries::readable($source)) {
+                // A ZIP whose directory cannot be read: damaged or cut short, not a type we refuse.
+                throw new MediaRejected('corrupt', 'The file could not be read; it may be damaged or incomplete.');
+            }
+        } catch (ZipDirectoryTooLarge) {
+            throw new MediaRejected('too_many_entries', 'This archive lists too many files to check (its directory is over 32 MB).');
         }
         $types = $this->limits->types();
         if ($mime === null || !$types->accepts($mime)) {
@@ -136,7 +180,7 @@ final class MediaProcessor
      * full-size bitmaps exist at once: while GD decodes a PNG or WebP, or while a quarter-turn
      * orientation is applied. See MediaLimits::BYTES_PER_PIXEL.
      */
-    private function reencode(string $bytes, string $mime, string $ext, string $sha256, string $stagingDir): ProcessedMedia
+    private function reencode(string $bytes, string $mime, string $ext, IncomingFile $in, string $stagingDir): ProcessedMedia
     {
         $gd = $this->decode($bytes, $mime === 'image/jpeg' ? JpegOrientation::read($bytes) : 1);
         [$w, $h] = [imagesx($gd), imagesy($gd)];
@@ -177,7 +221,7 @@ final class MediaProcessor
         $warnings = $mime === 'image/webp' && self::webpHasChunk($bytes, 'EXIF') ? ['orientation_not_checked'] : [];
 
         clearstatcache(true, $file);
-        return new ProcessedMedia($mime, $ext, "original.$ext", $w, $h, $sha256, (int) filesize($file), $variants, $warnings);
+        return new ProcessedMedia($mime, $ext, "original.$ext", $w, $h, $in->sha256, $in->md5, (int) filesize($file), $variants, $warnings);
     }
 
     /** Truecolor GD image with alpha kept and this EXIF orientation (1–8) applied. */
@@ -281,10 +325,10 @@ final class MediaProcessor
         }
     }
 
-    private function write(string $file, string $data): void
+    private function move(string $from, string $to): void
     {
-        if (file_put_contents($file, $data) !== strlen($data)) {
-            throw new \RuntimeException('Could not write a staged media file');
+        if (!@rename($from, $to)) {
+            throw new \RuntimeException('Could not store a media file');
         }
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/app/vendor/autoload.php';
 
 use ChatCms\Config;
+use ChatCms\Media\IncomingFile;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
 use ChatCms\Tests\Support\ImageFixtures;
@@ -23,10 +24,14 @@ $bytes = match ($kind) {
     'webp' => ImageFixtures::webp($w, $h),
     'gif' => ImageFixtures::gif($w, $h),
 };
+$incoming = tempnam(sys_get_temp_dir(), 'img');
+file_put_contents($incoming, $bytes);
+$file = new IncomingFile($incoming, null, strlen($bytes), hash('sha256', $bytes), hash('md5', $bytes));
+unset($bytes);
 gc_collect_cycles();
 memory_reset_peak_usage();
 $before = memory_get_usage();
-$p = (new MediaProcessor($limits))->process($bytes, $stagingDir);
+$p = (new MediaProcessor($limits))->process($file, $stagingDir);
 echo json_encode([
     'max_pixels' => $max,
     'pixels' => $w * $h,
