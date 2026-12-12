@@ -14,25 +14,18 @@ final class SecurityHeaders
      * @param list<string> $inlineScripts the page's inline scripts, exactly as they stand between <script> and
      *                                    </script>: only these may run, each allowed by its SHA-256; they may
      *                                    connect to this origin and show blob: images
+     * @param list<string> $connect further origins those scripts may connect to (the bucket a page uploads into)
      */
-    public static function apply(ResponseInterface $r, string|array|null $formActionOrigin = null, array $inlineScripts = []): ResponseInterface
+    public static function apply(ResponseInterface $r, string|array|null $formActionOrigin = null, array $inlineScripts = [], array $connect = []): ResponseInterface
     {
-        $sources = ["'self'"];
-        foreach ((array) $formActionOrigin as $origin) {
-            if (!is_string($origin) || preg_match('#^https?://[A-Za-z0-9.\-\[\]:]+$#D', $origin) !== 1) {
-                throw new \InvalidArgumentException('Invalid form-action origin');
-            }
-            if (!in_array($origin, $sources, true)) {
-                $sources[] = $origin;
-            }
-        }
-        $formAction = implode(' ', $sources);
+        $formAction = implode(' ', self::origins((array) $formActionOrigin, 'form-action'));
+        $connectSrc = implode(' ', self::origins($connect, 'connect-src'));
         $scriptSrc = '';
         if ($inlineScripts !== []) {
             $hashes = array_map(static fn (string $s): string => "'sha256-" . base64_encode(hash('sha256', $s, true)) . "'", $inlineScripts);
-            // Such a script may send to this site only (connect-src), and preview a file the person chose
-            // (URL.createObjectURL, img-src blob:), which reaches no network.
-            $scriptSrc = 'script-src ' . implode(' ', array_unique($hashes)) . "; connect-src 'self'; img-src blob:; ";
+            // Such a script may send to this site and to the origins in $connect only (connect-src), and preview a
+            // file the person chose (URL.createObjectURL, img-src blob:), which reaches no network.
+            $scriptSrc = 'script-src ' . implode(' ', array_unique($hashes)) . "; connect-src $connectSrc; img-src blob:; ";
         }
         return $r
             ->withHeader('Content-Security-Policy', "default-src 'none'; {$scriptSrc}style-src 'unsafe-inline'; form-action $formAction; frame-ancestors 'none'; base-uri 'none'")
@@ -53,5 +46,25 @@ final class SecurityHeaders
         return self::apply($r)
             ->withHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; $media; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             ->withHeader('X-Robots-Tag', 'noindex');
+    }
+
+    /**
+     * 'self' and each origin once, in order; an origin is a scheme and a host (and port), nothing a policy could read
+     * as another directive.
+     * @param array<mixed> $origins
+     * @return non-empty-list<string>
+     */
+    private static function origins(array $origins, string $directive): array
+    {
+        $sources = ["'self'"];
+        foreach ($origins as $origin) {
+            if (!is_string($origin) || preg_match('#^https?://[A-Za-z0-9.\-\[\]:]+$#D', $origin) !== 1) {
+                throw new \InvalidArgumentException("Invalid $directive origin");
+            }
+            if (!in_array($origin, $sources, true)) {
+                $sources[] = $origin;
+            }
+        }
+        return $sources;
     }
 }

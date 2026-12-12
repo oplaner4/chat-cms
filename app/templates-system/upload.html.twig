@@ -7,7 +7,8 @@
 {% if processing %}<p>A file sent with this link is still being checked. This page shows the result as soon as it is known.</p>
 {% endif %}
 <p class="text-sm text-muted-foreground">Accepted: {{ types }}, up to {{ max_size }}. Attempts left: <span id="attempts">{{ attempts_left }}</span>. Uploaded files can be opened by anyone who has their link, even before the page is published.</p>
-<form id="upload" method="post" action="/upload?t={{ ticket }}" enctype="multipart/form-data" data-max-bytes="{{ max_bytes }}" data-max-size="{{ max_size }}" data-extensions="{{ extensions }}" data-types="{{ type }}"{% if processing %} data-processing="1"{% endif %}>
+{% if direct %}<noscript><p>This site needs JavaScript to upload a file. Turn it on for this page, or ask the chat to upload the file for you.</p></noscript>
+{% endif %}<form id="upload" method="post" action="/upload?t={{ ticket }}" enctype="multipart/form-data" data-max-bytes="{{ max_bytes }}" data-max-size="{{ max_size }}" data-extensions="{{ extensions }}" data-types="{{ type }}"{% if processing %} data-processing="1"{% endif %}{% if direct %} data-direct="1" hidden{% endif %}>
 <div id="drop" class="mb-3 rounded-lg border-2 border-dashed border-border px-4 py-6 text-center transition-colors data-dragging:border-primary data-dragging:bg-muted"><p class="mb-0"><input id="file" type="file" name="file" required accept="{{ accept }}"></p>
 <p class="mt-2 mb-0 text-sm text-muted-foreground" id="hint" hidden>Or drop a file anywhere on this page, or paste an image.</p></div>
 <div class="mb-3 flex items-center gap-4" id="chosen" hidden><img id="thumb" alt="" class="max-h-32 max-w-32 rounded-md border border-border" hidden><span id="name"></span></div>

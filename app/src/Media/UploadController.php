@@ -27,9 +27,15 @@ use Psr\Http\Message\UploadedFileInterface;
  */
 final class UploadController
 {
+    /** What a person who posted the form without its script is told in `direct` mode. */
+    public const string USE_THE_PAGE = 'This site takes files only through its upload page with JavaScript turned on. Turn JavaScript on for this page and try again; nothing was sent and no attempt was used.';
+
     private UploadAnswers $answers;
 
-    /** @param string $baseUrl the site's base URL, for the steps a POST is told in `direct` mode */
+    /**
+     * @param string $baseUrl the site's base URL, for the steps a POST is told in `direct` mode
+     * @param list<string> $uploadOrigins where the page's script may send the file (Config::uploadOrigins())
+     */
     public function __construct(
         private UploadTickets $t,
         private ActorResolver $actors,
@@ -38,6 +44,7 @@ final class UploadController
         private Html $html,
         private bool $direct = false,
         private string $baseUrl = '',
+        private array $uploadOrigins = [],
     ) {
         $this->answers = new UploadAnswers($t, $html);
     }
@@ -68,7 +75,8 @@ final class UploadController
             'max_bytes' => $this->limits->maxBytes(),
             'attempts_left' => $data['attempts_left'],
             'processing' => $processing,
-        ], 200, null, ['upload.js']);
+            'direct' => $this->direct,
+        ], 200, null, ['upload.js'], $this->uploadOrigins);
     }
 
     /** POST /upload?t= */
@@ -129,12 +137,12 @@ final class UploadController
     /** `direct` mode: the file goes straight to the bucket in three steps; the ticket is left as it is. */
     private function useDirectUpload(?string $ticket, bool $html): ResponseInterface
     {
-        $message = 'This site takes files straight into its storage: ask for an upload link with POST /upload/direct, PUT the file to it, then POST /upload/complete.';
         if ($html) {
-            // The upload page, opened again, takes the file the direct way; this POST used no attempt.
+            // The upload page, opened again with its script, takes the file the direct way; this POST used no attempt.
             $left = $ticket === null ? 0 : $this->t->peek($ticket)['attempts_left'] ?? 0;
-            return $this->html->page('upload-done.html.twig', ['ok' => false, 'title' => 'Not uploaded', 'message' => $message, 'attempts_left' => $left, 'ticket' => $ticket], 400);
+            return $this->html->page('upload-done.html.twig', ['ok' => false, 'title' => 'Not uploaded', 'message' => self::USE_THE_PAGE, 'attempts_left' => $left, 'ticket' => $ticket], 400);
         }
+        $message = 'This site takes files straight into its storage: ask for an upload link with POST /upload/direct, PUT the file to it, then POST /upload/complete.';
         $query = '?t=' . ($ticket ?? '…');
         return $this->answers->json(400, ['status' => 'refused', 'reason' => 'use_direct_upload', 'message' => $message, 'steps' => [
             'POST ' . $this->baseUrl . '/upload/direct' . $query,

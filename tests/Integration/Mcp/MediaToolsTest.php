@@ -428,4 +428,54 @@ final class MediaToolsTest extends TestCase
         self::assertFalse($c['can_retry']);
         self::assertSame('The file has arrived and is being checked. Call check_upload again shortly.', $c['message']);
     }
+
+    public function test_the_direct_hint_lists_three_steps(): void
+    {
+        $storage = ['driver' => 's3', 'endpoint' => 'https://s3.example.com', 'region' => 'eu-central-1', 'bucket' => 'media-bucket',
+            'access_key' => 'AKIAEXAMPLEKEY', 'secret_key' => 'secretExampleValue', 'public_url' => 'https://cdn.example.net', 'access' => 'direct'];
+        $h = McpHarness::create(null, ['media' => ['storage' => $storage, 'max_bytes' => 2_000_000_000, 'download_extensions' => ['ifc']]], new FakeBucket());
+        try {
+            $s = $h->call('request_upload', ['alt' => 'Model', 'purpose' => 'download'], 'bob')['structured'];
+            parse_str((string) parse_url($s['url'], PHP_URL_QUERY), $q);
+            $t = $q['t'];
+            self::assertSame(
+                'If you can read the file yourself, three steps: 1) curl -X POST -H "X-File-Size: <bytes>" -H "X-File-Name: <the file\'s name, percent-encoded>" '
+                . "\"http://localhost:8080/upload/direct?t=$t\" answers JSON with put_url; 2) curl -T <file> -H \"Content-Type: application/octet-stream\" \"<put_url>\"; "
+                . "3) curl -X POST \"http://localhost:8080/upload/complete?t=$t\" answers JSON with the media id or a reason. If step 3's connection drops, call check_upload. "
+                . 'Otherwise give the user the url. Always send X-File-Name: files ending in .ifc are accepted by their name only.',
+                $s['upload_hint'],
+            );
+            self::assertStringContainsString('/upload/direct?t=', $s['upload_hint']);
+            self::assertStringContainsString('curl -T', $s['upload_hint']);
+            self::assertStringContainsString('/upload/complete?t=', $s['upload_hint']);
+            self::assertStringNotContainsString('-X POST -T', $s['upload_hint']);
+            self::assertStringNotContainsString('secretExampleValue', $s['upload_hint']);
+            self::assertSame(2_000_000_000, $s['max_bytes'], 'the direct limit, not PHP\'s');
+            self::assertSame("http://localhost:8080/upload?t=$t", $s['url']);
+        } finally {
+            $h->destroy();
+        }
+    }
+
+    public function test_the_hint_is_unchanged_without_direct(): void
+    {
+        $server = ['driver' => 's3', 'endpoint' => 'https://s3.example.com', 'region' => 'eu-central-1', 'bucket' => 'media-bucket',
+            'access_key' => 'AKIAEXAMPLEKEY', 'secret_key' => 'secretExampleValue'];
+        $local = ['driver' => 'local', 'access' => 'direct', 'public_url' => 'https://cdn.example.net'] + $server;
+        foreach (['no storage' => null, 'server mode' => $server, 'local storage, direct access' => $local] as $label => $storage) {
+            $h = $storage === null ? McpHarness::create() : McpHarness::create(null, ['media' => ['storage' => $storage]], new FakeBucket());
+            try {
+                $s = $h->call('request_upload', ['alt' => 'A square', 'purpose' => 'hero image'], 'bob')['structured'];
+                self::assertSame(
+                    'If you can read the file yourself: curl -T <file> -X POST -H "Content-Type: application/octet-stream" -H "X-File-Name: <the file\'s name, percent-encoded>" "'
+                    . $s['url'] . '". The answer is JSON; if the connection drops, call check_upload. Otherwise give the user the url.',
+                    $s['upload_hint'],
+                    $label,
+                );
+                self::assertSame((new MediaLimits($h->app->config))->maxBytes(), $s['max_bytes'], $label);
+            } finally {
+                $h->destroy();
+            }
+        }
+    }
 }

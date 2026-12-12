@@ -30,8 +30,9 @@ final class Html
      * @param string|list<string>|null $formActionOrigin see SecurityHeaders::apply()
      * @param list<string> $scripts script files in templates-system/ (e.g. upload.js), inlined at the end of the
      *                              page and the only scripts its CSP lets run
+     * @param list<string> $connect origins those scripts may connect to besides this site (SecurityHeaders::apply())
      */
-    public function page(string $template, array $context, int $status = 200, string|array|null $formActionOrigin = null, array $scripts = []): ResponseInterface
+    public function page(string $template, array $context, int $status = 200, string|array|null $formActionOrigin = null, array $scripts = [], array $connect = []): ResponseInterface
     {
         $inline = array_map($this->script(...), $scripts);
         $context = ['system_css' => $this->stylesheet(), 'inline_scripts' => $inline] + $context;
@@ -39,7 +40,7 @@ final class Html
         $r = $f->createResponse($status)
             ->withHeader('Content-Type', 'text/html; charset=utf-8')
             ->withBody($f->createStream($this->twig->render($template, $context)));
-        return SecurityHeaders::apply($r, $formActionOrigin, $inline);
+        return SecurityHeaders::apply($r, $formActionOrigin, $inline, $connect);
     }
 
     /** The built stylesheet of these pages (scripts/css), inlined; without it the pages are plain but work. */
