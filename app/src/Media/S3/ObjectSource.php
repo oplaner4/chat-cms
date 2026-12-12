@@ -11,7 +11,8 @@ use ChatCms\Media\ByteSource;
  * first read, in one GET, and kept. A larger one is read in ranges of at least RANGE_MIN bytes, and the newest
  * SPANS ranges are kept, so a ZIP's end, directory and named entry cost a few requests. An answer other than
  * 200/206, or fewer bytes than asked inside the object, is `StorageError('changed')`: the object was replaced or
- * removed while it was read.
+ * removed while it was read. Given the ETag of the object that was checked, every GET carries it as `If-Match`, so
+ * an object replaced by other bytes of the same size is `changed` too (S3 answers 412).
  */
 final class ObjectSource implements ByteSource
 {
@@ -30,8 +31,12 @@ final class ObjectSource implements ByteSource
     /** @var list<array{int, string}> offset and bytes of the ranges kept of a large object, oldest first */
     private array $spans = [];
 
-    public function __construct(private readonly Bucket $bucket, private readonly string $key, private readonly int $size)
-    {
+    public function __construct(
+        private readonly Bucket $bucket,
+        private readonly string $key,
+        private readonly int $size,
+        private readonly ?string $etag = null,
+    ) {
     }
 
     public function size(): int
@@ -93,7 +98,7 @@ final class ObjectSource implements ByteSource
     /** Exactly `$expected` bytes of the object, the whole of it without a range. */
     private function fetch(?string $range, int $expected): string
     {
-        $fetched = $this->bucket->get($this->key, $range);
+        $fetched = $this->bucket->get($this->key, $range, ifMatch: $this->etag);
         if ($fetched->status !== 200 && $fetched->status !== 206) {
             throw new StorageError('changed', "The object changed while it was read (HTTP {$fetched->status})");
         }
