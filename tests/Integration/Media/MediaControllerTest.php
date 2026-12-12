@@ -294,7 +294,7 @@ final class MediaControllerTest extends TestCase
                 return 'stub';
             }
 
-            public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+            public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null, ?string $ifMatch = null): void
             {
             }
 
@@ -364,7 +364,7 @@ final class MediaControllerTest extends TestCase
                 return 'stub';
             }
 
-            public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+            public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null, ?string $ifMatch = null): void
             {
             }
 

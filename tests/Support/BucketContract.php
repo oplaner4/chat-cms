@@ -237,6 +237,24 @@ trait BucketContract
         }
     }
 
+    public function test_copy_only_while_the_source_has_the_etag(): void
+    {
+        $b = $this->bucket();
+        $b->put($this->k('src'), 'first', 'application/octet-stream');
+        $checked = (string) $b->head($this->k('src'))?->etag;
+        $b->put($this->k('src'), 'other', 'application/octet-stream');   // the same size, other bytes
+        try {
+            $b->copy($b->name(), $this->k('src'), $this->k('dst'), 5, 'text/plain', null, $checked);
+            self::fail('a copy of a source that changed should have failed');
+        } catch (StorageError $e) {
+            self::assertSame('changed', $e->s3Code);
+        }
+        self::assertNull($b->head($this->k('dst')));
+
+        $b->copy($b->name(), $this->k('src'), $this->k('dst'), 5, 'text/plain', null, (string) $b->head($this->k('src'))?->etag);
+        self::assertSame('other', self::body($b->get($this->k('dst'))));
+    }
+
     public function test_copy_from_another_bucket(): void
     {
         $peer = $this->peerBucket();

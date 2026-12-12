@@ -44,9 +44,11 @@ interface Bucket
     /**
      * Copies an object of `$fromBucket` (this one or another the keys may read) to `$key` in this bucket, inside S3,
      * with the given type and disposition and `CACHE_CONTROL` in place of the source's headers. The copy must then
-     * have `$size` bytes, else `StorageError('copy_failed')`; a missing source is `StorageError('NoSuchKey')`.
+     * have `$size` bytes, else `StorageError('copy_failed')`; a missing source is `StorageError('NoSuchKey')`. Given
+     * `$ifMatch` (an ETag, with its quotes), the copy is made only while the source has it (`CopySourceIfMatch`), else
+     * `StorageError('changed')` and nothing is written.
      */
-    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void;
+    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null, ?string $ifMatch = null): void;
 
     /** A link that reads the object for `$ttl` seconds, with the headers it was stored with. No request is sent. */
     public function signedGet(string $key, int $ttl): string;

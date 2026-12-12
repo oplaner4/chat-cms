@@ -38,7 +38,7 @@ final class FakeBucket implements Bucket
         return $this->name;
     }
 
-    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null): void
+    public function copy(string $fromBucket, string $fromKey, string $key, int $size, string $contentType, ?string $disposition = null, ?string $ifMatch = null): void
     {
         $this->request('copy', $key);
         $from = $fromBucket === $this->name ? $this : ($this->peers[$fromBucket] ?? null);
@@ -47,6 +47,9 @@ final class FakeBucket implements Bucket
         }
         if (!isset($from->objects[$fromKey])) {
             throw new StorageError('NoSuchKey');
+        }
+        if ($ifMatch !== null && !self::matches($ifMatch, $from->info($fromKey)->etag)) {
+            throw new StorageError('changed');   // S3 answers 412
         }
         $body = $from->objects[$fromKey]['body'];
         $this->objects[$key] = [
