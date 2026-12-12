@@ -9,6 +9,7 @@ final readonly class ProcessedMedia
 {
     /**
      * @param string $sha256 of the received bytes
+     * @param string $md5 of the received bytes
      * @param int $bytes size of the stored original
      * @param string $file the stored original's name inside the staging dir, e.g. 'original.jpg' or 'price-list.pdf'
      * @param array<int,string> $variants width => file name inside the staging dir, e.g. 800 => 'w800.webp'
@@ -22,6 +23,7 @@ final readonly class ProcessedMedia
         public ?int $width,
         public ?int $height,
         public string $sha256,
+        public string $md5,
         public int $bytes,
         public array $variants,
         public array $warnings,

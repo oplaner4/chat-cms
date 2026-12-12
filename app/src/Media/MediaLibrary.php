@@ -62,7 +62,11 @@ final class MediaLibrary
             throw new \RuntimeException('Cannot create a media staging folder');
         }
         try {
-            $pm = $this->proc->process($bytes, $staging, $fileName);
+            $incoming = "$staging/.incoming";
+            if (file_put_contents($incoming, $bytes) !== strlen($bytes)) {
+                throw new \RuntimeException('Could not write the upload to disk');
+            }
+            $pm = $this->proc->process(new IncomingFile($incoming, $fileName, strlen($bytes), hash('sha256', $bytes), hash('md5', $bytes)), $staging);
             $errors = DraftService::mediaTextErrors($pm->mime, $alt, $caption);
             if ($errors !== []) {
                 throw new ValidationFailed($errors);

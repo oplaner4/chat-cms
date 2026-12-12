@@ -6,6 +6,7 @@ namespace ChatCms\Tests\Integration\Media;
 
 use ChatCms\Config;
 use ChatCms\Error\MediaRejected;
+use ChatCms\Media\IncomingFile;
 use ChatCms\Media\JpegOrientation;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\MediaProcessor;
@@ -18,11 +19,14 @@ use PHPUnit\Framework\TestCase;
 final class MediaProcessorTest extends TestCase
 {
     private string $dir;
+    private string $in;
 
     protected function setUp(): void
     {
         $this->dir = sys_get_temp_dir() . '/chatcms-media-' . bin2hex(random_bytes(6));
         mkdir($this->dir);
+        $this->in = sys_get_temp_dir() . '/chatcms-incoming-' . bin2hex(random_bytes(6));
+        mkdir($this->in);
     }
 
     protected function tearDown(): void
@@ -31,6 +35,45 @@ final class MediaProcessorTest extends TestCase
             unlink($f);
         }
         rmdir($this->dir);
+        foreach (glob($this->in . '/*') ?: [] as $f) {
+            unlink($f);
+        }
+        rmdir($this->in);
+    }
+
+    /** The bytes as a received file outside the staging folder, as MediaProcessor gets it. */
+    private function incoming(string $bytes, ?string $name = null): IncomingFile
+    {
+        $path = $this->in . '/' . bin2hex(random_bytes(6));
+        file_put_contents($path, $bytes);
+        return new IncomingFile($path, $name, strlen($bytes), hash('sha256', $bytes), hash('md5', $bytes));
+    }
+
+    /** A received file of this size on disk, starting with $head, without holding it in memory. */
+    private function bigIncoming(string $head, int $size, ?string $name = null): IncomingFile
+    {
+        $path = $this->in . '/' . bin2hex(random_bytes(6));
+        file_put_contents($path, $head);
+        $h = fopen($path, 'ab');
+        ftruncate($h, $size);
+        fclose($h);
+        return new IncomingFile($path, $name, $size, 'x', 'y');
+    }
+
+    /** A valid PNG with an ancillary chunk of $pad zero bytes after the header. */
+    private function paddedPng(int $w, int $h, int $pad): IncomingFile
+    {
+        $png = ImageFixtures::png($w, $h);
+        $at = 8 + 8 + 13 + 4; // signature, IHDR chunk
+        $path = $this->in . '/' . bin2hex(random_bytes(6));
+        $out = fopen($path, 'wb');
+        fwrite($out, substr($png, 0, $at) . pack('N', $pad) . 'teXt');
+        ftruncate($out, $at + 8 + $pad);
+        fseek($out, 0, SEEK_END);
+        fwrite($out, pack('N', 0) . substr($png, $at));
+        fclose($out);
+        clearstatcache();
+        return new IncomingFile($path, null, (int) filesize($path), 'x', 'y');
     }
 
     /** @param array<string,string> $ini */
@@ -47,9 +90,10 @@ final class MediaProcessorTest extends TestCase
     private function reason(MediaProcessor $proc, string $bytes): MediaRejected
     {
         try {
-            $proc->process($bytes, $this->dir);
+            $proc->process($this->incoming($bytes), $this->dir);
         } catch (MediaRejected $e) {
             self::assertSame(['.', '..'], scandir($this->dir), 'nothing may be written for a rejected file');
+            self::assertSame([], glob($this->in . '/*'), 'the incoming file is consumed');
             return $e;
         }
         self::fail('expected MediaRejected');
@@ -79,7 +123,7 @@ final class MediaProcessorTest extends TestCase
     {
         $proc = $this->proc(['download_extensions' => ['ifc', 'svg']]);
         foreach (['model.ifc' => 'ifc', 'script.svg' => 'svg'] as $name => $ext) {
-            $p = $proc->process($bytes, $this->dir, $name);
+            $p = $proc->process($this->incoming($bytes, $name), $this->dir);
             self::assertTrue($p->private);
             self::assertSame('application/octet-stream', $p->mime);
             self::assertSame($name, $p->file);
@@ -95,7 +139,7 @@ final class MediaProcessorTest extends TestCase
 
     public function test_listed_name_with_dots_and_case(): void
     {
-        $p = $this->proc(['download_extensions' => ['ifc']])->process('data', $this->dir, 'Model.v2.IFC');
+        $p = $this->proc(['download_extensions' => ['ifc']])->process($this->incoming('data', 'Model.v2.IFC'), $this->dir);
         self::assertSame('model-v2.ifc', $p->file);
         self::assertSame('ifc', $p->ext);
         self::assertFileExists("$this->dir/model-v2.ifc");
@@ -105,7 +149,7 @@ final class MediaProcessorTest extends TestCase
     {
         $proc = $this->proc(['download_extensions' => ['ifc']]);
         try {
-            $proc->process("ISO-10303-21;\nHEADER;\n", $this->dir, null);
+            $proc->process($this->incoming("ISO-10303-21;\nHEADER;\n", null), $this->dir);
             self::fail('expected MediaRejected');
         } catch (MediaRejected $e) {
             self::assertSame('unsupported_type', $e->reason);
@@ -136,18 +180,18 @@ final class MediaProcessorTest extends TestCase
         $proc = $this->proc(['download_extensions' => ['ifc']]);
         $xml = '<?xml version="1.0"?><a/>';
         try {
-            $proc->process($xml, $this->dir, 'content.xml');
+            $proc->process($this->incoming($xml, 'content.xml'), $this->dir);
             self::fail('expected MediaRejected');
         } catch (MediaRejected $e) {
             self::assertSame('unsupported_type', $e->reason);
         }
         try {
-            $proc->process("MZ\x90\x00" . str_repeat("\0", 200), $this->dir, 'document.pdf');
+            $proc->process($this->incoming("MZ\x90\x00" . str_repeat("\0", 200), 'document.pdf'), $this->dir);
             self::fail('expected MediaRejected');
         } catch (MediaRejected $e) {
             self::assertSame('unsupported_type', $e->reason);
         }
-        $pdf = $this->proc(['download_extensions' => ['dwg']])->process(ImageFixtures::pdf(), $this->dir, 'model.ifc');
+        $pdf = $this->proc(['download_extensions' => ['dwg']])->process($this->incoming(ImageFixtures::pdf(), 'model.ifc'), $this->dir);
         self::assertSame('application/pdf', $pdf->mime);
         self::assertFalse($pdf->private);
     }
@@ -156,7 +200,7 @@ final class MediaProcessorTest extends TestCase
     {
         $proc = $this->proc(['download_extensions' => ['ifc'], 'max_bytes' => 10]);
         try {
-            $proc->process(str_repeat('a', 11), $this->dir, 'a.ifc');
+            $proc->process($this->incoming(str_repeat('a', 11), 'a.ifc'), $this->dir);
             self::fail('expected MediaRejected');
         } catch (MediaRejected $e) {
             self::assertSame('too_large', $e->reason);
@@ -166,7 +210,7 @@ final class MediaProcessorTest extends TestCase
     public function test_jpeg_is_reencoded_with_variants(): void
     {
         $bytes = ImageFixtures::jpeg(2000, 1000);
-        $p = $this->proc()->process($bytes, $this->dir);
+        $p = $this->proc()->process($this->incoming($bytes), $this->dir);
         self::assertSame(['image/jpeg', 'jpg', 2000, 1000], [$p->mime, $p->ext, $p->width, $p->height]);
         self::assertSame([800 => 'w800.webp', 1600 => 'w1600.webp'], $p->variants);
         self::assertSame([800, 400, IMAGETYPE_WEBP], array_slice(getimagesize("$this->dir/w800.webp"), 0, 3));
@@ -180,18 +224,18 @@ final class MediaProcessorTest extends TestCase
 
     public function test_no_variant_at_or_above_original_width(): void
     {
-        $p = $this->proc()->process(ImageFixtures::jpeg(800, 600), $this->dir);
+        $p = $this->proc()->process($this->incoming(ImageFixtures::jpeg(800, 600)), $this->dir);
         self::assertSame([], $p->variants);
         self::assertSame(['original.jpg'], array_values(array_diff(scandir($this->dir), ['.', '..'])));
         $this->tearDown();
         $this->setUp();
-        $p = $this->proc()->process(ImageFixtures::png(801, 10), $this->dir);
+        $p = $this->proc()->process($this->incoming(ImageFixtures::png(801, 10)), $this->dir);
         self::assertSame([800 => 'w800.webp'], $p->variants);
     }
 
     public function test_png_alpha_survives(): void
     {
-        $p = $this->proc()->process(ImageFixtures::png(1000, 10, true), $this->dir);
+        $p = $this->proc()->process($this->incoming(ImageFixtures::png(1000, 10, true)), $this->dir);
         self::assertSame(['image/png', 'png'], [$p->mime, $p->ext]);
         self::assertSame([800 => 'w800.webp'], $p->variants);
         self::assertSame(127, self::rgba(imagecreatefrompng("$this->dir/original.png"), 100, 0)[3]);
@@ -201,7 +245,7 @@ final class MediaProcessorTest extends TestCase
 
     public function test_webp_is_reencoded(): void
     {
-        $p = $this->proc()->process(ImageFixtures::webp(1000, 500), $this->dir);
+        $p = $this->proc()->process($this->incoming(ImageFixtures::webp(1000, 500)), $this->dir);
         self::assertSame(['image/webp', 'webp', 1000, 500, [800 => 'w800.webp']], [$p->mime, $p->ext, $p->width, $p->height, $p->variants]);
         self::assertFileExists("$this->dir/original.webp");
     }
@@ -212,7 +256,7 @@ final class MediaProcessorTest extends TestCase
         if (function_exists('exif_read_data')) {
             self::assertSame(6, @exif_read_data('data://image/jpeg;base64,' . base64_encode($in))['Orientation'] ?? null, 'fixture carries the tag');
         }
-        $p = $this->proc()->process($in, $this->dir);
+        $p = $this->proc()->process($this->incoming($in), $this->dir);
         self::assertSame([20, 40], [$p->width, $p->height]);
         self::assertSame([], $p->warnings);
         self::assertSame(1, JpegOrientation::read((string) file_get_contents("$this->dir/original.jpg")), 'the tag is dropped');
@@ -241,7 +285,7 @@ final class MediaProcessorTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('orientations')]
     public function test_every_exif_orientation_is_applied(int $orientation, string $red): void
     {
-        $p = $this->proc()->process(ImageFixtures::jpegWithOrientation(40, 20, $orientation), $this->dir);
+        $p = $this->proc()->process($this->incoming(ImageFixtures::jpegWithOrientation(40, 20, $orientation)), $this->dir);
         $quarterTurn = $orientation >= 5;
         self::assertSame($quarterTurn ? [20, 40] : [40, 20], [$p->width, $p->height]);
         $im = imagecreatefromjpeg("$this->dir/original.jpg");
@@ -253,20 +297,20 @@ final class MediaProcessorTest extends TestCase
 
     public function test_webp_with_exif_warns(): void
     {
-        $p = $this->proc()->process(ImageFixtures::webpWithExif(1000, 500), $this->dir);
+        $p = $this->proc()->process($this->incoming(ImageFixtures::webpWithExif(1000, 500)), $this->dir);
         self::assertSame(['image/webp', 1000, 500], [$p->mime, $p->width, $p->height]);
         self::assertSame(['orientation_not_checked'], $p->warnings);
         $this->tearDown();
         $this->setUp();
-        self::assertSame([], $this->proc()->process(ImageFixtures::webp(1000, 500), $this->dir)->warnings);
+        self::assertSame([], $this->proc()->process($this->incoming(ImageFixtures::webp(1000, 500)), $this->dir)->warnings);
     }
 
     public function test_png_and_gif_never_warn_about_orientation(): void
     {
-        self::assertSame([], $this->proc()->process(ImageFixtures::png(20, 20), $this->dir)->warnings);
+        self::assertSame([], $this->proc()->process($this->incoming(ImageFixtures::png(20, 20)), $this->dir)->warnings);
         $this->tearDown();
         $this->setUp();
-        self::assertSame([], $this->proc()->process(ImageFixtures::gif(20, 20), $this->dir)->warnings);
+        self::assertSame([], $this->proc()->process($this->incoming(ImageFixtures::gif(20, 20)), $this->dir)->warnings);
     }
 
     public function test_polyglot_jpeg_loses_payload(): void
@@ -274,7 +318,7 @@ final class MediaProcessorTest extends TestCase
         $bytes = ImageFixtures::jpeg(50, 50);
         $bytes = substr($bytes, 0, 2) . "\xFF\xFE\x00\x14<?php echo 1; ?>  " . substr($bytes, 2);
         self::assertStringContainsString('<?php', $bytes);
-        $this->proc()->process($bytes, $this->dir);
+        $this->proc()->process($this->incoming($bytes), $this->dir);
         self::assertStringNotContainsString('<?php', (string) file_get_contents("$this->dir/original.jpg"));
     }
 
@@ -375,10 +419,114 @@ final class MediaProcessorTest extends TestCase
     public function test_animated_gif_kept_as_is(): void
     {
         $b = ImageFixtures::animatedGif(2000, 30);
-        $p = $this->proc()->process($b, $this->dir);
+        $p = $this->proc()->process($this->incoming($b), $this->dir);
         self::assertSame($b, file_get_contents("$this->dir/original.gif"));
         self::assertSame(['image/gif', 'gif', 2000, 30, []], [$p->mime, $p->ext, $p->width, $p->height, $p->variants]);
         self::assertSame(strlen($b), $p->bytes);
+    }
+
+    public function test_non_image_is_moved_not_read(): void
+    {
+        $in = $this->bigIncoming("%PDF-1.4\n", 50_000_000, 'Big.pdf');
+        $proc = $this->proc(['max_bytes' => 60_000_000]);
+        gc_collect_cycles();
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $p = $proc->process($in, $this->dir);
+        $growth = memory_get_peak_usage() - $before;
+        self::assertSame('big.pdf', $p->file);
+        self::assertSame(50_000_000, filesize("$this->dir/big.pdf"));
+        self::assertFileDoesNotExist($in->path);
+        self::assertLessThan(16 * 1048576, $growth);
+    }
+
+    public function test_image_leaves_only_its_outputs(): void
+    {
+        $in = $this->incoming(ImageFixtures::jpeg(2000, 1000));
+        $this->proc()->process($in, $this->dir);
+        self::assertSame(['original.jpg', 'w1600.webp', 'w800.webp'], array_values(array_diff(scandir($this->dir), ['.', '..'])));
+        self::assertFileDoesNotExist($in->path);
+        $bad = $this->incoming(substr(ImageFixtures::jpeg(50, 50), 0, 200));
+        try {
+            $this->proc()->process($bad, $this->dir);
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected) {
+            self::assertFileDoesNotExist($bad->path);
+        }
+    }
+
+    public function test_image_above_the_byte_cap_is_refused_before_reading(): void
+    {
+        $in = $this->paddedPng(10, 10, 5_000_000);
+        try {
+            $this->proc(['max_pixels' => 1_000_000])->process($in, $this->dir);
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('too_large', $e->reason);
+            self::assertStringContainsString('4 MB', $e->getMessage());
+            self::assertFileDoesNotExist($in->path);
+        }
+    }
+
+    public function test_image_not_fitting_memory_is_refused(): void
+    {
+        $in = $this->paddedPng(100, 100, 60_000_000);
+        $c = new Config('https://example.com', false, 20, [], [], null, ['max_bytes' => 100_000_000] + Config::MEDIA_DEFAULTS);
+        $limits = new MediaLimits($c, static fn (string $n): string => $n === 'memory_limit' ? '128M' : '-1', static fn (): array => ['webp' => true], static fn (): bool => false);
+        self::assertLessThan($limits->maxPixels(), 100 * 100);
+        self::assertLessThan($limits->imageByteCap(), $in->size);
+        try {
+            (new MediaProcessor($limits))->process($in, $this->dir);
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('too_large', $e->reason);
+            self::assertStringContainsString('the largest image file that fits is about ' . MediaProcessor::humanBytes($limits->largestImageFile(10_000)), $e->getMessage());
+            self::assertFileDoesNotExist($in->path);
+        }
+    }
+
+    public function test_jpeg_named_pdf_is_an_image(): void
+    {
+        $p = $this->proc()->process($this->incoming(ImageFixtures::jpeg(2000, 1000), 'photo.pdf'), $this->dir);
+        self::assertSame(['image/jpeg', 'original.jpg'], [$p->mime, $p->file]);
+        self::assertSame([800 => 'w800.webp', 1600 => 'w1600.webp'], $p->variants);
+    }
+
+    public function test_pdf_named_jpg_is_a_pdf(): void
+    {
+        $p = $this->proc()->process($this->incoming(ImageFixtures::pdf(), 'x.jpg'), $this->dir);
+        self::assertSame(['application/pdf', 'x.pdf'], [$p->mime, $p->file]);
+        self::assertFileExists("$this->dir/x.pdf");
+    }
+
+    public function test_zip_directory_too_large(): void
+    {
+        // a sparse file whose end record points at a 40 MB central directory
+        $path = $this->in . '/zip';
+        file_put_contents($path, substr(FileFixtures::zip(), 0, 30));
+        $h = fopen($path, 'ab');
+        ftruncate($h, 40_000_000);
+        fseek($h, 40_000_000);
+        fwrite($h, "PK\x05\x06" . pack('vvvvVVv', 0, 0, 1, 1, 39_000_000, 0, 0));
+        fclose($h);
+        clearstatcache();
+        $in = new IncomingFile($path, null, (int) filesize($path), 'x', 'y');
+        try {
+            $this->proc(['types' => ['zip'], 'max_bytes' => 100_000_000])->process($in, $this->dir);
+            self::fail('expected MediaRejected');
+        } catch (MediaRejected $e) {
+            self::assertSame('too_many_entries', $e->reason);
+            self::assertSame('This archive lists too many files to check (its directory is over 32 MB).', $e->getMessage());
+            self::assertFileDoesNotExist($path);
+        }
+    }
+
+    public function test_md5_recorded(): void
+    {
+        $b = ImageFixtures::jpeg(50, 50);
+        self::assertSame(hash('md5', $b), $this->proc()->process($this->incoming($b), $this->dir)->md5);
+        $pdf = ImageFixtures::pdf();
+        self::assertSame(hash('md5', $pdf), $this->proc()->process($this->incoming($pdf), $this->dir)->md5);
     }
 
     public function test_animated_webp_is_rejected(): void
@@ -417,7 +565,7 @@ final class MediaProcessorTest extends TestCase
         // a comment extension carrying a payload, inserted before the trailer: re-encoding drops it
         $gif = ImageFixtures::gif(1000, 20);
         $b = substr($gif, 0, -1) . "\x21\xFE\x10<?php echo 1; ?>\x00\x3B";
-        $p = $this->proc()->process($b, $this->dir);
+        $p = $this->proc()->process($this->incoming($b), $this->dir);
         $out = (string) file_get_contents("$this->dir/original.gif");
         self::assertNotSame($b, $out);
         self::assertStringNotContainsString('<?php', $out);
@@ -428,7 +576,7 @@ final class MediaProcessorTest extends TestCase
     public function test_pdf_stored_as_is(): void
     {
         $b = ImageFixtures::pdf();
-        $p = $this->proc()->process($b, $this->dir, 'Annual Report.pdf');
+        $p = $this->proc()->process($this->incoming($b, 'Annual Report.pdf'), $this->dir);
         self::assertSame(['application/pdf', 'pdf', 'annual-report.pdf', null, null, []], [$p->mime, $p->ext, $p->file, $p->width, $p->height, $p->variants]);
         self::assertSame($b, file_get_contents("$this->dir/annual-report.pdf"));
         self::assertSame(['annual-report.pdf'], array_values(array_diff(scandir($this->dir), ['.', '..'])));
@@ -457,7 +605,7 @@ final class MediaProcessorTest extends TestCase
     public function test_attachment_types_are_stored_as_they_came(string $fixture, string $name, string $mime, string $file): void
     {
         $b = $fixture === 'pdf' ? ImageFixtures::pdf() : FileFixtures::{$fixture}();
-        $p = $this->proc(['types' => MediaTypes::catalogueNames()])->process($b, $this->dir, $name);
+        $p = $this->proc(['types' => MediaTypes::catalogueNames()])->process($this->incoming($b, $name), $this->dir);
         self::assertSame([$mime, $file, null, null, [], []], [$p->mime, $p->file, $p->width, $p->height, $p->variants, $p->warnings]);
         self::assertSame($b, file_get_contents("$this->dir/$file"));
         self::assertSame(strlen($b), $p->bytes);
@@ -484,26 +632,26 @@ final class MediaProcessorTest extends TestCase
 
     public function test_attachment_without_a_name_is_called_file(): void
     {
-        $p = $this->proc()->process(ImageFixtures::pdf(), $this->dir);
+        $p = $this->proc()->process($this->incoming(ImageFixtures::pdf()), $this->dir);
         self::assertSame('file.pdf', $p->file);
         self::assertFileExists("$this->dir/file.pdf");
     }
 
     public function test_images_keep_original_whatever_their_name(): void
     {
-        $p = $this->proc()->process(ImageFixtures::png(20, 20), $this->dir, 'Holiday.png');
+        $p = $this->proc()->process($this->incoming(ImageFixtures::png(20, 20), 'Holiday.png'), $this->dir);
         self::assertSame('original.png', $p->file);
         self::assertFileExists("$this->dir/original.png");
     }
 
     public function test_falls_back_to_original_format_without_webp(): void
     {
-        $p = $this->proc(webp: false)->process(ImageFixtures::jpeg(2000, 1000), $this->dir);
+        $p = $this->proc(webp: false)->process($this->incoming(ImageFixtures::jpeg(2000, 1000)), $this->dir);
         self::assertSame([800 => 'w800.jpg', 1600 => 'w1600.jpg'], $p->variants);
         self::assertSame(IMAGETYPE_JPEG, getimagesize("$this->dir/w800.jpg")[2]);
         $this->tearDown();
         $this->setUp();
-        $p = $this->proc(webp: false)->process(ImageFixtures::gif(1000, 20), $this->dir);
+        $p = $this->proc(webp: false)->process($this->incoming(ImageFixtures::gif(1000, 20)), $this->dir);
         self::assertSame([800 => 'w800.png'], $p->variants);
         self::assertSame(IMAGETYPE_PNG, getimagesize("$this->dir/w800.png")[2]);
     }
