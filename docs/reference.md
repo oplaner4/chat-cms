@@ -39,6 +39,21 @@
   challenge files in `public_html/.well-known/acme-challenge/` and `.well-known/pki-validation/` are. Other files
   uploaded there (for example a search-console verification file) answer 404.
 
+## Upload status
+
+`GET /upload/status?t=<ticket>` answers with JSON and `Cache-Control: no-store`; the ticket is the `t` of the upload
+link. An unknown ticket gets 410. The status is one of:
+
+| `status` | Meaning |
+|---|---|
+| `waiting` | No file has arrived yet |
+| `processing` | A file is being checked and stored; a second `POST` on the ticket gets `409` |
+| `done` | Stored; the answer holds `media_id` |
+| `rejected` | Refused; the answer holds `reason`, `message` and `attempts_left` |
+| `expired` | The link has run out |
+
+The `check_upload` tool reports the same statuses; for `processing` it says the upload cannot be retried yet.
+
 ## People tools (admin only)
 
 Set up in [Managing people from the chat](configuration.md#managing-people-from-the-chat). Only admins see and can use these tools.
