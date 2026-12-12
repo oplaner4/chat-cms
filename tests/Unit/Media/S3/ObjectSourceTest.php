@@ -280,6 +280,47 @@ final class ObjectSourceTest extends TestCase
         self::assertChanged(fn () => $source->all(), 'all() of a removed object');
     }
 
+    public function test_an_object_replaced_by_the_same_size_is_a_storage_error_with_an_etag(): void
+    {
+        foreach ([100_000, ObjectSource::WHOLE_MAX + 1000] as $size) {
+            $bucket = new FakeBucket();
+            $bytes = random_bytes($size);
+            self::over($bytes, $bucket);
+            $etag = '"' . md5($bytes) . '"';
+            $other = random_bytes($size);
+
+            $source = new ObjectSource($bucket, self::KEY, $size, $etag);
+            self::assertSame(substr($bytes, 0, 10), $source->read(0, 10), "size $size: read while unchanged");
+            $bucket->objects[self::KEY]['body'] = $other;
+            if ($size <= ObjectSource::WHOLE_MAX) {
+                self::assertSame($bytes, $source->all(), "size $size: the kept copy is the object that was read");
+            } else {
+                self::assertChanged(fn () => $source->read($size - 10, 10), "size $size: a later ranged read");
+                self::assertChanged(fn () => $source->all(), "size $size: all()");
+            }
+
+            $source = new ObjectSource($bucket, self::KEY, $size, $etag);
+            self::assertChanged(fn () => $source->read(0, 10), "size $size: the first read");
+            $source = new ObjectSource($bucket, self::KEY, $size, $etag);
+            self::assertChanged(fn () => $source->all(), "size $size: all() without a read");
+
+            $source = new ObjectSource($bucket, self::KEY, $size);
+            self::assertSame(substr($other, 0, 10), $source->read(0, 10), "size $size: without an etag the bytes are read as they are");
+            self::assertSame($other, $source->all(), "size $size: without an etag all() reads as before");
+        }
+    }
+
+    public function test_the_etag_is_sent_on_every_get(): void
+    {
+        $bucket = new FakeBucket();
+        $bytes = random_bytes(ObjectSource::WHOLE_MAX + 1000);
+        self::over($bytes, $bucket);
+        $source = new ObjectSource($bucket, self::KEY, strlen($bytes), '"' . md5($bytes) . '"');
+        self::assertSame(substr($bytes, 5, 10), $source->read(5, 10), 'ranged read');
+        self::assertSame($bytes, $source->all(), 'all()');
+        self::assertSame(2, $bucket->requests);
+    }
+
     private static function assertChanged(\Closure $read, string $message): void
     {
         try {
