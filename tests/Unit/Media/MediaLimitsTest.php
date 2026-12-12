@@ -75,6 +75,70 @@ final class MediaLimitsTest extends TestCase
         self::assertSame([], $set);
     }
 
+    /** @param list<string> $set records the values passed to setIni */
+    private function memory(string $limit, bool $canRaise = false, array &$set = [], int $maxPixels = 25_000_000): MediaLimits
+    {
+        $ini = ['memory_limit' => $limit];
+        $c = new Config('https://example.com', false, 20, [], [], null, ['max_bytes' => 10_000_000, 'max_pixels' => $maxPixels, 'variant_widths' => [800], 'allow_http_import' => false]);
+        return new MediaLimits(
+            $c,
+            static function (string $n) use (&$ini): string { return $ini[$n] ?? '-1'; },
+            null,
+            static function (string $n, string $v) use (&$ini, &$set, $canRaise): bool {
+                $set[] = $v;
+                if ($canRaise) {
+                    $ini[$n] = $v;
+                }
+                return $canRaise;
+            },
+        );
+    }
+
+    public function test_image_byte_cap(): void
+    {
+        self::assertSame(100_000_000, $this->memory('512M')->imageByteCap());
+    }
+
+    public function test_fits_within_memory_limit(): void
+    {
+        self::assertTrue($this->memory('512M')->imageFits(5_000_000, 1_000_000));
+    }
+
+    public function test_raises_the_limit_when_allowed(): void
+    {
+        $set = [];
+        self::assertTrue($this->memory('64M', true, $set)->imageFits(5_000_000, 4_000_000));
+        self::assertSame([(string) (MediaLimits::MEMORY_HEADROOM + 48_000_000)], $set);
+    }
+
+    public function test_does_not_fit_when_the_limit_cannot_be_raised(): void
+    {
+        self::assertFalse($this->memory('64M')->imageFits(50_000_000, 4_000_000));
+    }
+
+    public function test_unlimited(): void
+    {
+        self::assertTrue($this->memory('-1')->imageFits(90_000_000, 25_000_000));
+    }
+
+    public function test_nothing_accepted_today_is_refused(): void
+    {
+        foreach (['128M', '256M', '512M'] as $limit) {
+            $l = $this->memory($limit);
+            self::assertTrue($l->imageFits(10_000_000, $l->maxPixels()), $limit);
+        }
+    }
+
+    public function test_largest_image_file(): void
+    {
+        foreach ([1_000_000, 4_000_000] as $p) {
+            $l = $this->memory('128M');
+            $largest = $l->largestImageFile($p);
+            self::assertTrue($l->imageFits($largest, $p));
+            self::assertFalse($l->imageFits($largest + 1_000_000, $p));
+        }
+    }
+
     public function test_variant_widths_ascending_and_caps(): void
     {
         self::assertSame([800, 1600], $this->limits(media: ['variant_widths' => [1600, 800]])->variantWidths());
