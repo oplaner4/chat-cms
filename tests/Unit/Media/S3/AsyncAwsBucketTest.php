@@ -232,4 +232,27 @@ final class AsyncAwsBucketTest extends TestCase
         self::assertGreaterThan(2, $ticks);
         self::assertSame(0, $calls, 'no call while no byte goes out');
     }
+
+    public function test_an_error_of_the_progress_hook_reaches_the_caller(): void
+    {
+        $now = 0;
+        $clock = static function () use (&$now): int {
+            return $now += 31;
+        };
+        $http = new MockHttpClient(new MockResponse(['a'], ['http_code' => 200, 'size_upload' => 0.0]));
+        $b = new AsyncAwsBucket(self::config(), $http, $clock);
+        $body = fopen('php://temp', 'w+b');
+        self::assertIsResource($body);
+        fwrite($body, str_repeat('x', 100_000));
+        $stop = new \DomainException('the upload was cancelled');
+
+        try {
+            $b->put('big', $body, 'application/octet-stream', null, static function () use ($stop): void {
+                throw $stop;
+            });
+            self::fail('the hook\'s exception should have reached the caller');
+        } catch (\Throwable $e) {
+            self::assertSame($stop, $e);
+        }
+    }
 }

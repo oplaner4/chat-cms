@@ -30,6 +30,7 @@ final class AsyncAwsBucket implements Bucket
     private ?\Closure $onProgress = null;
     private int $lastProgress = 0;
     private int $uploadedAtProgress = 0;
+    private ?\Throwable $progressError = null;
 
     public function __construct(StorageConfig $c, ?HttpClientInterface $http = null, ?\Closure $clock = null)
     {
@@ -63,10 +64,20 @@ final class AsyncAwsBucket implements Bucket
         $this->onProgress = $onProgress;
         $this->lastProgress = ($this->clock)();
         $this->uploadedAtProgress = 0;
+        $this->progressError = null;
+        $failed = null;
         try {
             self::guard(fn () => $this->s3->putObject($input)->resolve());
+        } catch (\Throwable $e) {
+            $failed = $e;
         } finally {
             $this->onProgress = null;
+        }
+        // An error of the caller's own hook wins over whatever the request it aborted became.
+        $error = $this->progressError ?? $failed;
+        $this->progressError = null;
+        if ($error !== null) {
+            throw $error;
         }
     }
 
@@ -173,7 +184,13 @@ final class AsyncAwsBucket implements Bucket
         if ($uploaded > $this->uploadedAtProgress && $now - $this->lastProgress >= self::PROGRESS_EVERY) {
             $this->lastProgress = $now;
             $this->uploadedAtProgress = $uploaded;
-            ($this->onProgress)();
+            try {
+                ($this->onProgress)();
+            } catch (\Throwable $e) {
+                // Kept for put() to throw as it is; thrown here too, so the HTTP client aborts the upload.
+                $this->progressError ??= $e;
+                throw $e;
+            }
         }
     }
 
@@ -228,7 +245,9 @@ final class AsyncAwsBucket implements Bucket
             // The library's other errors (UnparsableResponse, InvalidArgument, ...) and SimpleXML's plain \Exception
             throw new StorageError('invalid_response');
         } finally {
-            libxml_clear_errors();
+            if (!$internal) {
+                libxml_clear_errors();   // the caller collected none: ours are dropped
+            }
             libxml_use_internal_errors($internal);
         }
     }
