@@ -21,6 +21,7 @@ use ChatCms\Error\RenderFailed;
 use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\Tools\OpsTools;
+use ChatCms\Ops\Export\SiteRestorer;
 use ChatCms\Ops\Health\HealthCheck;
 use ChatCms\Ops\MediaPush;
 use ChatCms\Ops\SetupFailed;
@@ -123,11 +124,16 @@ try {
                 throw new \RuntimeException(OpsTools::NO_ZIP);
             }
             $built = $exporter->build();
-            echo 'Backup: ' . $exporter->dir() . '/' . $built['file'] . " ({$built['bytes']} bytes, "
+            $file = $exporter->dir() . '/' . $built['file'];
+            if ($built['media_store'] === 's3') {
+                echo "Backup: $file ({$built['bytes']} bytes)\n" . OpsTools::MEDIA_IN_BUCKET . "\n";
+                break;
+            }
+            echo "Backup: $file ({$built['bytes']} bytes, "
                 . ($built['media_included'] ? 'media included' : "media left out: {$built['media_bytes']} bytes is above export_max_media_bytes; copy public_html/media/ and data/files/ by FTP") . ")\n";
             break;
         case 'restore':
-            $kept = $app->restorer()->restore($argv[2], ($argv[3] ?? null) === '--replace');
+            $restored = $app->restorer()->restore($argv[2], ($argv[3] ?? null) === '--replace');
             // The rendered folders went with the replaced data: render the restored live release again.
             try {
                 $release = $app->releases->rerender(new Actor('system', 'CLI', Role::Publisher, 'cli'));
@@ -136,7 +142,10 @@ try {
                 throw $e;
             }
             echo "Restored. Live release: {$release->id}\n";
-            echo ($kept ? "Kept the site's list of people (data/users.json)" : 'Took the list of people from the backup') . "\n";
+            echo ($restored->usersKept ? "Kept the site's list of people (data/users.json)" : 'Took the list of people from the backup') . "\n";
+            if ($restored->mediaInBucket && $app->config->storage?->isS3() !== true) {
+                echo SiteRestorer::MEDIA_IN_BUCKET . "\n";
+            }
             break;
         case 'revoke-user':
             $auth = AuthApp::boot($app, false);

@@ -353,6 +353,26 @@ final class CliTest extends TestCase
         }
     }
 
+    public function test_backup_of_an_s3_site_leaves_the_media_out(): void
+    {
+        $this->cms('init');
+        mkdir($this->tmpPublic . '/media/m_000000000001', 0777, true);
+        file_put_contents($this->tmpPublic . '/media/m_000000000001/original.png', 'png bytes');
+        $this->storageConfig('s3', 'http://127.0.0.1:1');   // the backup sends no request
+        [$code, $out, $err] = $this->cms('backup');
+        self::assertSame(0, $code, $err);
+        self::assertSame(1, preg_match('#^Backup: (\S+/data/exports/export-[0-9-]+-[0-9a-f]{8}\.zip) \(\d+ bytes\)\n'
+            . 'The uploaded media and listed downloads are in the S3 bucket and are not part of this backup\. Turn on versioning for the bucket to protect them\.\n$#D', $out, $m), $out);
+        self::assertStringNotContainsString('AKIAEXAMPLEACCESS1', $out . $err);
+
+        // Restored into a site with the media on the disk: the line says where they are.
+        file_put_contents($this->site->paths->app . '/config.php', "<?php return ['base_url' => 'http://localhost:8080'];\n");
+        [$code, $out, $err] = $this->cms('restore', $m[1], '--replace');
+        self::assertSame(0, $code, $err);
+        self::assertSame("Restored. Live release: r_0002\nTook the list of people from the backup\n"
+            . "This backup was made with the media in an S3 bucket: copy them from the bucket into public_html/media/ and data/files/.\n", $out);
+    }
+
     private function storageConfig(string $driver, string $endpoint): void
     {
         file_put_contents($this->site->paths->app . '/config.php', "<?php return ['base_url' => 'http://localhost:8080', 'media' => ['storage' => "

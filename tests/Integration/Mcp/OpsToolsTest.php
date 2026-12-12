@@ -12,6 +12,7 @@ use ChatCms\Mcp\ErrorPresenter;
 use ChatCms\Mcp\ToolRunner;
 use ChatCms\Mcp\Tools\OpsTools;
 use ChatCms\Ops\Export\SiteExporter;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\McpHarness;
 use PHPUnit\Framework\TestCase;
 
@@ -154,6 +155,27 @@ final class OpsToolsTest extends TestCase
         $bob = $runner->call($def, [], ['provider' => 'github', 'uid' => '8', 'client' => 'test']);
         self::assertTrue($bob['is_error']);
         self::assertSame('Forbidden', $bob['structured']['error']);
+    }
+
+    public function test_export_tool_of_an_s3_site_says_the_media_are_in_the_bucket(): void
+    {
+        $storage = ['driver' => 's3', 'endpoint' => 'https://s3.example.com', 'region' => 'eu-central-1', 'bucket' => 'media-bucket',
+            'access_key' => 'AKIAEXAMPLEACCESS1', 'secret_key' => 'secretExampleKey0123456789'];
+        $h = McpHarness::create(null, ['media' => ['storage' => $storage]], new FakeBucket());
+        try {
+            mkdir($h->app->paths->media() . '/m_000000000001', 0777, true);
+            file_put_contents($h->app->paths->media() . '/m_000000000001/original.png', 'png bytes');
+            $r = $h->call('export_site');
+            self::assertFalse($r['is_error'], $r['text']);
+            $s = $r['structured'];
+            self::assertFalse($s['media_included']);
+            self::assertStringEndsWith(' The uploaded media and listed downloads are in the S3 bucket and are not part of this backup. Turn on versioning for the bucket to protect them.', $s['message']);
+            self::assertStringNotContainsString('FTP as well', $s['message']);
+            self::assertStringNotContainsString('AKIAEXAMPLEACCESS1', $r['text']);
+            self::assertStringNotContainsString('secretExampleKey', $r['text']);
+        } finally {
+            $h->destroy();
+        }
     }
 
     private function sorted(array $a): array
