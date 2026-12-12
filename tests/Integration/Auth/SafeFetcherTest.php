@@ -215,6 +215,47 @@ final class SafeFetcherTest extends TestCase
         self::assertSame('final', stream_get_contents($sink));
     }
 
+    public function test_curl_transport_reports_an_unwritable_sink_as_a_local_failure(): void
+    {
+        $dir = sys_get_temp_dir() . '/sf-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        file_put_contents("$dir/index.php", '<?php echo str_repeat("a", 5000);');
+        $port = random_int(20000, 40000);
+        $proc = proc_open(['php', '-S', "127.0.0.1:$port", '-t', $dir], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+        try {
+            if (!is_resource($proc)) {
+                self::markTestSkipped('cannot start php -S');
+            }
+            for ($i = 0, $up = false; $i < 50 && !$up; $i++) {
+                $c = @fsockopen('127.0.0.1', $port, $e, $m, 0.1);
+                $up = $c !== false;
+                $up ? fclose($c) : usleep(100_000);
+            }
+            if (!$up) {
+                self::markTestSkipped('local server did not start');
+            }
+            $transport = new \ReflectionMethod(SafeFetcher::class, 'curlTransport');
+            $readOnly = fopen(__FILE__, 'r');
+            $thrown = null;
+            try {
+                $transport->invoke(null, "http://127.0.0.1:$port/", '127.0.0.1', $port, [
+                    'host' => '127.0.0.1', 'max_bytes' => 100_000, 'timeout_ms' => 5000, 'allow_http' => true, 'sink' => $readOnly,
+                ]);
+            } catch (\RuntimeException $e) {
+                $thrown = $e;
+            }
+            self::assertNotNull($thrown);
+            self::assertNotInstanceOf(FetchRefused::class, $thrown);
+        } finally {
+            if (is_resource($proc)) {
+                proc_terminate($proc);
+                proc_close($proc);
+            }
+            @unlink("$dir/index.php");
+            @rmdir($dir);
+        }
+    }
+
     public function test_time_budget_spans_all_redirects(): void
     {
         $slowHop = function (): FetchResult {
