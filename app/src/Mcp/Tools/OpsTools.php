@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
-use ChatCms\App;
+use ChatCms\Clock;
+use ChatCms\Config;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Ops\Export\SiteExporter;
@@ -17,7 +18,7 @@ final class OpsTools
 {
     public const string NO_ZIP = 'The zip extension is not installed; copy data/ (with data/files/) and public_html/media/ by FTP instead.';
 
-    public function __construct(private readonly App $app, private readonly ?HealthCheck $health = null, private readonly ?SiteExporter $exporter = null)
+    public function __construct(private readonly Config $config, private readonly Clock $clock, private readonly HealthCheck $health, private readonly SiteExporter $exporter)
     {
     }
 
@@ -37,25 +38,24 @@ final class OpsTools
     /** @return array<string,mixed> */
     private function export(Actor $u): array
     {
-        $exporter = $this->exporter ?? $this->app->exporter();
-        if (!$exporter->available()) {
+        if (!$this->exporter->available()) {
             return ['available' => false, 'message' => self::NO_ZIP];
         }
-        $built = $exporter->build();
+        $built = $this->exporter->build();
         $mb = static fn (int $bytes): string => number_format($bytes / 1_000_000, 1) . ' MB';
         $media = $built['media_included']
             ? 'The uploaded media and listed downloads are included.'
-            : 'The uploaded media and listed downloads (' . $mb($built['media_bytes']) . ') are above the ' . $mb($this->app->config->exportMaxMediaBytes) . ' limit and were left out: copy public_html/media/ and data/files/ by FTP as well.';
+            : 'The uploaded media and listed downloads (' . $mb($built['media_bytes']) . ') are above the ' . $mb($this->config->exportMaxMediaBytes) . ' limit and were left out: copy public_html/media/ and data/files/ by FTP as well.';
         $result = ['bytes' => $built['bytes'], 'media_included' => $built['media_included']];
-        if ($this->app->config->signin === null) {
+        if ($this->config->signin === null) {
             // No browser sign-in on this site, so nobody can be checked at /export: the zip stays on the server.
             return ['url' => null, 'expires_at' => null] + $result + [
                 'message' => 'The backup was made, but downloading it needs browser sign-in, which this site does not have. '
                     . 'Download it by FTP from data/exports/ (it is deleted after 24 hours), or run `cms backup` on the server. ' . $media,
             ];
         }
-        $link = $exporter->issueDownload($u, $built['file']);
-        return ['url' => $this->app->config->baseUrl . '/export?t=' . $link['url_token'], 'expires_at' => $link['expires_at']] + $result + [
+        $link = $this->exporter->issueDownload($u, $built['file']);
+        return ['url' => $this->config->baseUrl . '/export?t=' . $link['url_token'], 'expires_at' => $link['expires_at']] + $result + [
             'message' => 'Open the link in a browser signed in to this site as the user who asked; it works once, for 15 minutes. ' . $media,
         ];
     }
@@ -63,7 +63,7 @@ final class OpsTools
     /** @return array<string,mixed> */
     private function health(): array
     {
-        $results = ($this->health ?? $this->app->healthCheck())->run();
+        $results = $this->health->run();
         $worst = 'ok';
         $checks = [];
         foreach ($results as $r) {
@@ -72,6 +72,6 @@ final class OpsTools
                 $worst = $r->status;
             }
         }
-        return ['status' => $worst, 'checks' => $checks, 'checked_at' => $this->app->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z')];
+        return ['status' => $worst, 'checks' => $checks, 'checked_at' => $this->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z')];
     }
 }

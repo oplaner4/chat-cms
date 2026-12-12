@@ -5,16 +5,18 @@ declare(strict_types=1);
 namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
-use ChatCms\App;
+use ChatCms\Config;
 use ChatCms\Draft\Change;
+use ChatCms\Draft\DraftService;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
+use ChatCms\Release\PreviewService;
 use ChatCms\Role;
 
 /** Tools to see what changed in the draft and to render a preview of it. */
 final class DraftTools
 {
-    public function __construct(private readonly App $app)
+    public function __construct(private readonly DraftService $draft, private readonly PreviewService $preview, private readonly Config $config)
     {
     }
 
@@ -33,15 +35,15 @@ final class DraftTools
     /** @return array<string,mixed> */
     private function changes(ToolArgs $a): array
     {
-        $c = $this->app->draft->changes($a->optionalInt('since_revision'));
+        $c = $this->draft->changes($a->optionalInt('since_revision'));
         return ['draft_revision' => $c->revision, 'changes' => self::changeList($c->changes)];
     }
 
     /** @return array<string,mixed> */
     private function preview(): array
     {
-        $r = $this->app->preview->render();
-        return ['url' => $this->app->config->baseUrl . '/_preview/', 'draft_revision' => $r->revision, 'pages' => $r->pages];
+        $r = $this->preview->render();
+        return ['url' => $this->config->baseUrl . '/_preview/', 'draft_revision' => $r->revision, 'pages' => $r->pages];
     }
 
     /**

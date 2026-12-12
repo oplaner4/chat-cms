@@ -5,17 +5,19 @@ declare(strict_types=1);
 namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
-use ChatCms\App;
+use ChatCms\Config;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
+use ChatCms\Release\ReleaseService;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
+use ChatCms\Store\ManifestStore;
 
 /** Tools to publish, list, compare and roll back releases. The domain enforces who may publish. */
 final class ReleaseTools
 {
-    public function __construct(private readonly App $app)
+    public function __construct(private readonly ReleaseService $releases, private readonly ManifestStore $manifests, private readonly Config $config)
     {
     }
 
@@ -44,8 +46,8 @@ final class ReleaseTools
     /** @return array<string,mixed> */
     private function publish(ToolArgs $a, Actor $u): array
     {
-        $r = $this->app->releases->publish($u, $a->string('note'), $a->int('draft_revision'));
-        return ['release' => $r->id, 'live' => true, 'url' => $this->app->config->baseUrl . '/', 'draft_revision' => $this->revision()];
+        $r = $this->releases->publish($u, $a->string('note'), $a->int('draft_revision'));
+        return ['release' => $r->id, 'live' => true, 'url' => $this->config->baseUrl . '/', 'draft_revision' => $this->revision()];
     }
 
     /** @return array<string,mixed> */
@@ -55,8 +57,8 @@ final class ReleaseTools
         if ($limit < 1 || $limit > 100) {
             throw new ValidationFailed([new FieldError('/limit', 'must be between 1 and 100')]);
         }
-        $live = $this->app->manifests->currentId();
-        $all = $this->app->releases->list();
+        $live = $this->manifests->currentId();
+        $all = $this->releases->list();
         usort($all, static fn ($x, $y): int => strcmp($y->id, $x->id));   // release ids are zero-padded
         $out = [];
         foreach (array_slice($all, 0, $limit) as $m) {
@@ -68,26 +70,26 @@ final class ReleaseTools
     /** @return array<string,mixed> */
     private function diff(ToolArgs $a): array
     {
-        return ['changes' => DraftTools::changeList($this->app->releases->diff($a->string('from'), $a->string('to')))];
+        return ['changes' => DraftTools::changeList($this->releases->diff($a->string('from'), $a->string('to')))];
     }
 
     /** @return array<string,mixed> */
     private function rollback(ToolArgs $a, Actor $u): array
     {
-        $r = $this->app->releases->rollback($u, $a->string('release'), $a->bool('discard_draft', false), $a->optionalInt('draft_revision'));
+        $r = $this->releases->rollback($u, $a->string('release'), $a->bool('discard_draft', false), $a->optionalInt('draft_revision'));
         return ['release' => $r->id, 'live' => true, 'draft_revision' => $this->revision()];
     }
 
     /** @return array<string,mixed> */
     private function rerender(Actor $u): array
     {
-        $from = $this->app->manifests->currentId();
-        $r = $this->app->releases->rerender($u);
+        $from = $this->manifests->currentId();
+        $r = $this->releases->rerender($u);
         return ['release' => $r->id, 'from' => $from, 'live' => true];
     }
 
     private function revision(): int
     {
-        return $this->app->manifests->draft()->revision;
+        return $this->manifests->draft()->revision;
     }
 }

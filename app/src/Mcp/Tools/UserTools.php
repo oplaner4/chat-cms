@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
-use ChatCms\App;
+use ChatCms\Clock;
+use ChatCms\Config;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Error\NotFound;
 use ChatCms\Error\ValidationFailed;
@@ -14,6 +15,7 @@ use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
 use ChatCms\Role;
 use ChatCms\Schema\FieldError;
+use ChatCms\Store\AuditLog;
 use ChatCms\Users\ManagedUser;
 use ChatCms\Users\UserStore;
 
@@ -26,7 +28,14 @@ final class UserTools
 {
     private const string USER = 'An e-mail address, or provider:id as shown in list_users (such as github:8)';
 
-    public function __construct(private readonly App $app)
+    /** @param \Closure(string $user): array{families:int, sessions:int} $revokeUser App::revokeUser */
+    public function __construct(
+        private readonly UserStore $users,
+        private readonly Config $config,
+        private readonly AuditLog $audit,
+        private readonly Clock $clock,
+        private readonly \Closure $revokeUser,
+    )
     {
     }
 
@@ -54,9 +63,9 @@ final class UserTools
     /** @return array<string,mixed> */
     private function list(): array
     {
-        $managed = $this->app->users->all();
+        $managed = $this->users->all();
         $out = [];
-        foreach ($this->app->config->users as $c) {
+        foreach ($this->config->users as $c) {
             $id = $c['provider'] . ':' . $c['id'];
             $chat = null;
             foreach ($managed as $u) {
@@ -78,7 +87,7 @@ final class UserTools
     /** @return array<string,mixed> */
     private function add(ToolArgs $a, Actor $actor): array
     {
-        $signin = $this->app->config->signin;
+        $signin = $this->config->signin;
         if ($signin === null || $signin['provider'] === 'dev') {
             throw new NotAllowed('people added from the chat get access on their first sign-in with their e-mail, which needs signin in config.php with provider github or oidc (the dev sign-in reports no e-mail); see signin and trusted_email_domains in the configuration docs');
         }
@@ -87,8 +96,8 @@ final class UserTools
             throw new ValidationFailed([new FieldError('/email', 'must be an e-mail address')]);
         }
         $role = self::role($a);
-        $user = new ManagedUser($email, $role, null, null, null, $actor->id, $this->app->clock->now()->format('Y-m-d\TH:i:s\Z'), null);
-        $this->app->users->update(static function (array $all) use ($user): array {
+        $user = new ManagedUser($email, $role, null, null, null, $actor->id, $this->clock->now()->format('Y-m-d\TH:i:s\Z'), null);
+        $this->users->update(static function (array $all) use ($user): array {
             foreach ($all as $u) {
                 if ($u->email === $user->email) {
                     throw new ValidationFailed([new FieldError('/email', 'is already on the list')]);
@@ -97,18 +106,18 @@ final class UserTools
             $all[] = $user;
             return [$all, null];
         });
-        $this->app->audit->append($actor, 'user.added', ['email' => $email, 'role' => $role->value]);
+        $this->audit->append($actor, 'user.added', ['email' => $email, 'role' => $role->value]);
         return ['user' => self::entry($user), 'message' => $this->invitation($user)];
     }
 
     private function invitation(ManagedUser $u): string
     {
-        $text = "You now have {$u->role->value} access to edit the website {$this->app->config->baseUrl}. In Claude or another AI app that supports MCP connectors, add a custom connector with the URL {$this->app->config->baseUrl}/mcp, then sign in with {$u->email}.";
+        $text = "You now have {$u->role->value} access to edit the website {$this->config->baseUrl}. In Claude or another AI app that supports MCP connectors, add a custom connector with the URL {$this->config->baseUrl}/mcp, then sign in with {$u->email}.";
         $domain = substr($u->email, (int) strrpos($u->email, '@') + 1);
-        if (!in_array($domain, $this->app->config->trustedEmailDomains(), true)) {
+        if (!in_array($domain, $this->config->trustedEmailDomains(), true)) {
             $text .= ' Access starts once your sign-in provider confirms this address.';
         }
-        if (($this->app->config->signin['provider'] ?? null) === 'github') {
+        if (($this->config->signin['provider'] ?? null) === 'github') {
             $text .= ' With GitHub the address must be the primary, verified e-mail of their GitHub account.';
         }
         return $text;
@@ -120,7 +129,7 @@ final class UserTools
         $user = $a->string('user');
         $role = self::role($a);
         /** @var array{0: ManagedUser, 1: ManagedUser} $change */
-        $change = $this->app->users->update(function (array $all) use ($user, $role, $actor): array {
+        $change = $this->users->update(function (array $all) use ($user, $role, $actor): array {
             [$i, $config] = $this->find($all, $user);
             if ($i === null || $config !== null) {
                 throw self::inConfig($config);
@@ -132,7 +141,7 @@ final class UserTools
         });
         [$before, $after] = $change;
         if ($before->role !== $after->role) {
-            $this->app->audit->append($actor, 'user.role_changed', ['email' => $after->email, 'id' => $after->id(), 'from' => $before->role->value, 'to' => $after->role->value]);
+            $this->audit->append($actor, 'user.role_changed', ['email' => $after->email, 'id' => $after->id(), 'from' => $before->role->value, 'to' => $after->role->value]);
         }
         return ['user' => self::entry($after)];
     }
@@ -142,7 +151,7 @@ final class UserTools
     {
         $user = $a->string('user');
         /** @var array{0: ManagedUser, 1: bool} $removal */
-        $removal = $this->app->users->update(function (array $all) use ($user, $actor): array {
+        $removal = $this->users->update(function (array $all) use ($user, $actor): array {
             [$i, $config] = $this->find($all, $user);
             if ($i === null) {
                 throw self::inConfig($config);
@@ -156,10 +165,10 @@ final class UserTools
             return [$all, [$removed, $config !== null]];
         });
         [$removed, $inConfig] = $removal;
-        $this->app->audit->append($actor, 'user.removed', ['email' => $removed->email, 'id' => $removed->id()]);
+        $this->audit->append($actor, 'user.removed', ['email' => $removed->email, 'id' => $removed->id()]);
         // Someone also in config.php keeps their access through it: their sign-ins stay.
         $id = $removed->id();
-        $revoked = $id !== null && !$inConfig ? $this->app->revokeUser($id) : null;
+        $revoked = $id !== null && !$inConfig ? ($this->revokeUser)($id) : null;
         return ['removed' => self::entry($removed), 'revoked' => $revoked];
     }
 
@@ -202,7 +211,7 @@ final class UserTools
     /** @param list<ManagedUser> $managed config.php admins plus linked chat admins not overridden by config.php */
     private function admins(array $managed): int
     {
-        $n = count(array_filter($this->app->config->users, static fn (array $c): bool => $c['role'] === Role::Admin->value));
+        $n = count(array_filter($this->config->users, static fn (array $c): bool => $c['role'] === Role::Admin->value));
         return $n + count(array_filter($managed, $this->countsAsAdmin(...)));
     }
 
@@ -219,7 +228,7 @@ final class UserTools
 
     private function resolver(): ActorResolver
     {
-        return new ActorResolver($this->app->config, $this->app->users);
+        return new ActorResolver($this->config, $this->users);
     }
 
     /** @param array{name:string}|null $config */
