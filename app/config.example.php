@@ -59,12 +59,12 @@ return [
     //     // 'storage' => [
     //     //     'driver' => 's3',                  // 's3', or 'local' = configured, not switched (for cms media push)
     //     //     'access' => 'server',              // the only mode so far: only the web server reaches the bucket
-    //     //     'endpoint' => 'https://<account>.r2.cloudflarestorage.com',  // https://host[:port], no path
+    //     //     'endpoint' => 'https://s3.example.com',  // https://host[:port], no path
     //     //     'region' => 'auto',
     //     //     'bucket' => 'my-site-media',       // must exist
     //     //     'access_key' => getenv('CHATCMS_S3_ACCESS_KEY'),
     //     //     'secret_key' => getenv('CHATCMS_S3_SECRET_KEY'),
-    //     //     'public_url' => 'https://cdn.example.com',  // optional CDN in front of the site; not on base_url's host
+    //     //     'public_url' => 'https://cdn.example.com',  // optional CDN in front of the site, on another host
     //     //     'prefix' => '',                    // optional, e.g. 'sites/blog/'
     //     //     'path_style' => false,             // true for services that want the bucket in the path
     //     // ],

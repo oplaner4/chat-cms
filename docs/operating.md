@@ -131,10 +131,11 @@ warns until you do. Rolling back to the release that is live does not re-render 
 ### Clean-up
 
 Clean-up runs by itself at most once an hour, at the end of a normal request. It removes expired sign-in records,
-release folders beyond `retention`, uploads that no page has ever used after 7 days, and exports older than 24
-hours. No cron
-is needed. With the media in S3, the sweep of unused uploads needs a listing of the bucket, so it runs at most once a
-day; if the bucket cannot be listed it is tried again in the next hourly run. Failures go to `data/logs/cleanup.log`. `php app/bin/cms gc` runs it now.
+release folders beyond `retention`, uploads that no page has ever used after 7 days, and exports older than 24 hours.
+No cron is needed. With the media in S3, the sweep of unused uploads needs a listing of the bucket, so it runs at most
+once a day; if the bucket cannot be listed it is tried again in the next hourly run. With driver `s3` it sweeps the
+bucket only: unused uploads still only on the local disk wait until `cms media push` has moved them. Failures go to
+`data/logs/cleanup.log`. `php app/bin/cms gc` runs it now.
 
 ### Remove a user
 
