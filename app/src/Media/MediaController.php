@@ -22,8 +22,13 @@ final class MediaController
 {
     public const string ROUTE = 'media';
 
-    public function __construct(private readonly ?S3Store $s3, private readonly bool $fromBucket, private readonly Psr17Factory $http)
-    {
+    /** @param string|null $redirectBase the public_url in direct mode: a valid path is then redirected there, never read */
+    public function __construct(
+        private readonly ?S3Store $s3,
+        private readonly bool $fromBucket,
+        private readonly Psr17Factory $http,
+        private readonly ?string $redirectBase = null,
+    ) {
     }
 
     /** GET only; HEAD is the Router's fallback to GET, every other method a 405 with Allow: GET, HEAD. */
@@ -36,10 +41,15 @@ final class MediaController
     public function serve(ServerRequestInterface $r): ResponseInterface
     {
         $stored = self::storedName($r->getUri()->getPath());
-        if ($stored === null || !$this->fromBucket || $this->s3 === null) {
+        if ($stored === null || !$this->fromBucket || ($this->s3 === null && $this->redirectBase === null)) {
             return $this->notFound();
         }
         [$id, $name] = $stored;
+        if ($this->redirectBase !== null) {
+            return $this->secured($this->http->createResponse(302))
+                ->withHeader('Location', rtrim($this->redirectBase, '/') . "/media/$id/$name")
+                ->withHeader('Cache-Control', 'public, max-age=3600');
+        }
         $headers = $this->secured($this->http->createResponse(200))
             ->withHeader('Content-Type', MediaTypes::contentTypeOfFile($name))
             ->withHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox")
@@ -47,6 +57,7 @@ final class MediaController
         if (!MediaTypes::isInlineFile($name)) {
             $headers = $headers->withHeader('Content-Disposition', 'attachment');
         }
+        \assert($this->s3 !== null);
         $response = (new BucketResponder($this->http))->respond($r, $this->s3, MediaTier::Public, $id, $name, $headers);
         return $response->getStatusCode() === 404 ? $this->notFound() : $response;
     }

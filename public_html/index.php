@@ -127,8 +127,9 @@ try {
         // With S3 storage, media not on this disk come from the bucket (a local file still wins).
         $fromBucket = $config->storage?->isS3() ?? false;
         $nyholm = new \Nyholm\Psr7\Factory\Psr17Factory();
-        (new FileDownloadController($paths, $nyholm, $fromBucket ? $app->s3 : null))->routes($router);
-        (new MediaController($app->s3, $fromBucket, $nyholm))->routes($router);
+        $directStore = $app->directStore();
+        (new FileDownloadController($paths, $nyholm, $fromBucket ? $app->s3 : null, $directStore !== null))->routes($router);
+        (new MediaController($app->s3, $fromBucket, $nyholm, $directStore !== null ? $config->mediaBase() : null))->routes($router);
         // Self-probe target for site_health: is the Authorization header handed to PHP?
         $router->add('GET', '/_health/auth', static fn ($request) => (new ProbeController())->auth($request));
         // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.

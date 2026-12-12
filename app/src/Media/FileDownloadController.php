@@ -26,8 +26,13 @@ final class FileDownloadController
     /** On every response of this controller; the site_health probe tells this route from a web-server answer. */
     public const string ROUTE_HEADER = 'X-Chat-Cms-Route';
 
-    public function __construct(private readonly Paths $p, private readonly Psr17Factory $http, private readonly ?S3Store $s3 = null)
-    {
+    /** @param bool $signed direct mode: a download not on this disk is redirected to a signed link instead of streamed */
+    public function __construct(
+        private readonly Paths $p,
+        private readonly Psr17Factory $http,
+        private readonly ?S3Store $s3 = null,
+        private readonly bool $signed = false,
+    ) {
     }
 
     /**
@@ -91,6 +96,12 @@ final class FileDownloadController
 
     private function fromBucket(ServerRequestInterface $r, S3Store $s3, string $id, string $name): ResponseInterface
     {
+        if ($this->signed) {
+            // No HEAD first: a missing object is S3's own 404 at the link.
+            return $this->secured($this->http->createResponse(302))
+                ->withHeader('Location', $s3->signedGet($id, $name, 300))
+                ->withHeader('Cache-Control', 'no-store');
+        }
         $response = (new BucketResponder($this->http))->respond($r, $s3, MediaTier::Private, $id, $name, $this->headersFor($name));
         return $response->getStatusCode() === 404 ? $this->notFound() : $response;
     }
