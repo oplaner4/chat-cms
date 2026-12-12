@@ -28,6 +28,7 @@ use ChatCms\Ops\Export\SiteRestorer;
 use ChatCms\Ops\Health\HealthCheck;
 use ChatCms\Ops\Health\HttpProbes;
 use ChatCms\Ops\Health\LocalChecks;
+use ChatCms\Ops\Setup;
 use ChatCms\Release\LiveSwitch;
 use ChatCms\Release\PreviewService;
 use ChatCms\Release\ReleaseService;
@@ -105,7 +106,13 @@ final class App
     /** Backups: export_site, GET /export and cms backup. */
     public function exporter(): SiteExporter
     {
-        return new SiteExporter($this, new AuthStore($this->paths, $this->clock), $this->clock);
+        return new SiteExporter($this->paths, $this->config, $this->manifests, new AuthStore($this->paths, $this->clock), $this->clock);
+    }
+
+    /** The install gate: /setup and cms init. */
+    public function setup(): Setup
+    {
+        return new Setup($this->config, $this->installer, $this->paths, $this->clock);
     }
 
     /** cms restore. */

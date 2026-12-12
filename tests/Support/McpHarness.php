@@ -90,7 +90,7 @@ final class McpHarness
 
     private function exporter(): SiteExporter
     {
-        return new SiteExporter($this->app, new AuthStore($this->app->paths, $this->app->clock), $this->app->clock, fn (): bool => ($this->zipAvailable)());
+        return new SiteExporter($this->app->paths, $this->app->config, $this->app->manifests, new AuthStore($this->app->paths, $this->app->clock), $this->app->clock, fn (): bool => ($this->zipAvailable)());
     }
 
     /** @param array<string,mixed> $args @return array{is_error:bool, structured:array<mixed>, text:string} */

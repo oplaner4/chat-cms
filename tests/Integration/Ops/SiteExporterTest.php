@@ -30,7 +30,7 @@ final class SiteExporterTest extends TestCase
     private function exporter(?App $app = null): SiteExporter
     {
         $app ??= $this->h->app;
-        return new SiteExporter($app, new AuthStore($app->paths, $app->clock), $app->clock);
+        return new SiteExporter($app->paths, $app->config, $app->manifests, new AuthStore($app->paths, $app->clock), $app->clock);
     }
 
     /** @return list<string> */
@@ -197,7 +197,7 @@ final class SiteExporterTest extends TestCase
     public function test_unavailable_without_zip(): void
     {
         $app = $this->h->app;
-        $e = new SiteExporter($app, new AuthStore($app->paths, $app->clock), $app->clock, static fn (): bool => false);
+        $e = new SiteExporter($app->paths, $app->config, $app->manifests, new AuthStore($app->paths, $app->clock), $app->clock, static fn (): bool => false);
         self::assertFalse($e->available());
         self::assertTrue($this->exporter()->available());
         $this->expectException(\RuntimeException::class);

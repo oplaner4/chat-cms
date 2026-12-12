@@ -131,7 +131,7 @@ final class OpsToolsTest extends TestCase
         mkdir($p->media() . '/m_000000000001', 0777, true);
         file_put_contents($p->media() . '/m_000000000001/original.png', 'png bytes');
         $app = App::boot($p, Config::fromFile($p->app . '/config.php'), $this->h->app->clock);
-        $exporter = new SiteExporter($app, new AuthStore($p, $app->clock), $app->clock);
+        $exporter = new SiteExporter($app->paths, $app->config, $app->manifests, new AuthStore($p, $app->clock), $app->clock);
         $tools = array_column((new OpsTools($app->config, $app->clock, $app->healthCheck(), $exporter))->definitions(), null, 'name');
         $runner = new ToolRunner(new ActorResolver($app->config, $app->users), new ErrorPresenter($p, $app->clock));
 

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace ChatCms\Ops;
 
-use ChatCms\App;
 use ChatCms\Clock;
+use ChatCms\Config;
 use ChatCms\Error\AlreadyInstalled;
+use ChatCms\Install\Installer;
+use ChatCms\Paths;
 use ChatCms\Store\LockFile;
 use ChatCms\Store\Manifest;
 
@@ -16,19 +18,19 @@ use ChatCms\Store\Manifest;
  */
 final class Setup
 {
-    public function __construct(private App $app, private Clock $clock)
+    public function __construct(private Config $config, private Installer $installer, private Paths $paths, private Clock $clock)
     {
     }
 
     public function allowed(): bool
     {
-        return $this->app->config->allowSetup && !$this->blocked();
+        return $this->config->allowSetup && !$this->blocked();
     }
 
     /** Installer::isInstalled() is the truth; public_html/releases/.live only steers the web server. */
     public function installed(): bool
     {
-        return $this->app->installer->isInstalled();
+        return $this->installer->isInstalled();
     }
 
     /**
@@ -41,7 +43,7 @@ final class Setup
      */
     public function run(bool $fromShell = false): Manifest
     {
-        $h = LockFile::open($this->app->paths->locks() . '/setup.lock');
+        $h = LockFile::open($this->paths->locks() . '/setup.lock');
         try {
             if (!flock($h, LOCK_EX)) {
                 throw new \RuntimeException('Cannot lock setup');
@@ -50,11 +52,11 @@ final class Setup
                 if ($this->blocked()) {
                     throw new AlreadyInstalled();
                 }
-                if (!$fromShell && !$this->app->config->allowSetup) {
+                if (!$fromShell && !$this->config->allowSetup) {
                     throw new \RuntimeException('Setup is not allowed');
                 }
                 try {
-                    return $this->app->installer->install();
+                    return $this->installer->install();
                 } catch (AlreadyInstalled $e) {
                     throw $e;
                 } catch (\Throwable $e) {
@@ -70,7 +72,7 @@ final class Setup
 
     private function blocked(): bool
     {
-        return $this->installed() || $this->app->installer->hasReadyRelease();
+        return $this->installed() || $this->installer->hasReadyRelease();
     }
 
     /** One JSON line {at, incident, class, message} in data/setup.log; never throws. @return string the incident id */
@@ -84,7 +86,7 @@ final class Setup
                 'class' => get_class($e),
                 'message' => $e->getMessage(),
             ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-            @file_put_contents($this->app->paths->data . '/setup.log', $line . "\n", FILE_APPEND | LOCK_EX);
+            @file_put_contents($this->paths->data . '/setup.log', $line . "\n", FILE_APPEND | LOCK_EX);
         } catch (\Throwable) {
             // logging must never hide the failure
         }

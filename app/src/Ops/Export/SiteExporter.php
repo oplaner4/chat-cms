@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace ChatCms\Ops\Export;
 
 use ChatCms\Actor;
-use ChatCms\App;
 use ChatCms\Auth\AuthStore;
 use ChatCms\Clock;
+use ChatCms\Config;
 use ChatCms\Ids;
 use ChatCms\Media\DownloadExtensions;
+use ChatCms\Paths;
+use ChatCms\Store\ManifestStore;
 use ChatCms\Store\WriteLock;
 
 /**
@@ -55,8 +57,14 @@ final class SiteExporter
     private readonly \Closure $zipAvailable;
 
     /** @param ?\Closure(): bool $zipAvailable tests replace the ext-zip check */
-    public function __construct(private readonly App $app, private readonly AuthStore $store, private readonly Clock $clock, ?\Closure $zipAvailable = null)
-    {
+    public function __construct(
+        private readonly Paths $paths,
+        private readonly Config $config,
+        private readonly ManifestStore $manifests,
+        private readonly AuthStore $store,
+        private readonly Clock $clock,
+        ?\Closure $zipAvailable = null,
+    ) {
         $this->zipAvailable = $zipAvailable ?? static fn (): bool => class_exists(\ZipArchive::class);
     }
 
@@ -69,7 +77,7 @@ final class SiteExporter
     /** The folder exports are written to. */
     public function dir(): string
     {
-        return $this->app->paths->data . '/exports';
+        return $this->paths->data . '/exports';
     }
 
     /**
@@ -82,7 +90,7 @@ final class SiteExporter
         if (!$this->available()) {
             throw new \RuntimeException('The zip extension is not installed');
         }
-        $p = $this->app->paths;
+        $p = $this->paths;
         return (new WriteLock($p))->run(function () use ($p): array {
             $dir = $this->dir();
             if (!is_dir($dir) && !@mkdir($dir, 0770, true) && !is_dir($dir)) {
@@ -92,12 +100,12 @@ final class SiteExporter
             $media = is_dir($p->media()) ? self::files($p->media(), [], false) : [];
             $private = is_dir($p->files()) ? self::privateFiles(self::files($p->files(), [], false)) : [];
             $mediaBytes = self::bytes($media) + self::bytes($private);
-            $withMedia = $mediaBytes <= $this->app->config->exportMaxMediaBytes;
+            $withMedia = $mediaBytes <= $this->config->exportMaxMediaBytes;
 
             $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
             $name = 'export-' . $now->format('Ymd-His') . '-' . bin2hex(random_bytes(4)) . '.zip';
             $folders = ['data' => $data] + ($withMedia ? ['media' => $media, 'files' => $private] : []);
-            $manifest = ['created_at' => $now->format('Y-m-d\TH:i:s\Z'), 'release' => $this->app->manifests->currentId(), 'media_included' => $withMedia];
+            $manifest = ['created_at' => $now->format('Y-m-d\TH:i:s\Z'), 'release' => $this->manifests->currentId(), 'media_included' => $withMedia];
             self::writeZip("$dir/$name", $folders, $manifest);
             $this->pruneExports($name);
             return ['file' => $name, 'bytes' => (int) filesize("$dir/$name"), 'media_included' => $withMedia, 'media_bytes' => $mediaBytes];

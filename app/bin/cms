@@ -22,7 +22,6 @@ use ChatCms\Error\StaleDraft;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\Tools\OpsTools;
 use ChatCms\Ops\Health\HealthCheck;
-use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupFailed;
 use ChatCms\Paths;
 use ChatCms\Role;
@@ -90,7 +89,7 @@ try {
     switch ($command) {
         case 'init':
             // The setup gate without allow_setup (a shell user can install anyway); refuses when installed.
-            $release = (new Setup($app, $app->clock))->run(fromShell: true);
+            $release = $app->setup()->run(fromShell: true);
             echo "Installed. Live release: {$release->id}\n";
             break;
         case 'render':

@@ -7,7 +7,6 @@ namespace ChatCms\Tests\Integration\Ops;
 use ChatCms\App;
 use ChatCms\Auth\Http\Html;
 use ChatCms\Config;
-use ChatCms\Ops\Setup;
 use ChatCms\Ops\SetupController;
 use ChatCms\Tests\Support\FixedClock;
 use ChatCms\Tests\Support\TempSite;
@@ -34,7 +33,7 @@ final class SetupTest extends TestCase
     {
         $clock = new FixedClock('2026-12-04T10:00:00Z');
         $app = App::boot($this->site->paths, new Config('https://example.com', $allowSetup, 20, []), $clock);
-        return new SetupController(new Setup($app, $clock), new Html($this->site->paths));
+        return new SetupController($app->setup(), new Html($this->site->paths));
     }
 
     private static function get(SetupController $c): ResponseInterface
