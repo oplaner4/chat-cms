@@ -247,6 +247,51 @@ final class MediaControllerTest extends TestCase
         self::assertSame(404, $router->dispatch(new ServerRequest('GET', self::JPG))->getStatusCode());
     }
 
+    private function direct(string $path, string $method = 'GET'): ResponseInterface
+    {
+        $router = new Router();
+        (new MediaController(new S3Store($this->bucket), true, new Psr17Factory(), 'https://cdn.example.com/site-a'))->routes($router);
+        return $router->dispatch(new ServerRequest($method, $path));
+    }
+
+    public function test_direct_mode_redirects_to_the_public_address(): void
+    {
+        $r = $this->direct(self::JPG);
+        self::assertSame(302, $r->getStatusCode());
+        self::assertSame('https://cdn.example.com/site-a' . self::JPG, $r->getHeaderLine('Location'));
+        self::assertSame('public, max-age=3600', $r->getHeaderLine('Cache-Control'));
+        self::assertSame('media', $r->getHeaderLine('X-Chat-Cms-Route'));
+        self::assertSame('nosniff', $r->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame("default-src 'none'; sandbox", $r->getHeaderLine('Content-Security-Policy'));
+        self::assertSame(0, $this->bucket->requests);
+    }
+
+    public function test_head_is_redirected_too(): void
+    {
+        $r = $this->direct(self::PDF, 'HEAD');
+        self::assertSame(302, $r->getStatusCode());
+        self::assertSame('https://cdn.example.com/site-a' . self::PDF, $r->getHeaderLine('Location'));
+        self::assertSame(0, $this->bucket->requests);
+    }
+
+    #[DataProvider('badPaths')]
+    public function test_a_bad_path_is_still_a_404_in_direct_mode(string $path): void
+    {
+        $r = $this->direct($path);
+        self::assertSame(404, $r->getStatusCode());
+        self::assertFalse($r->hasHeader('Location'));
+        self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+        self::assertSame(0, $this->bucket->requests);
+    }
+
+    public function test_server_mode_still_streams(): void
+    {
+        $r = $this->get(self::JPG);
+        self::assertSame(200, $r->getStatusCode());
+        self::assertFalse($r->hasHeader('Location'));
+        self::assertSame($this->jpg, (string) $r->getBody());
+    }
+
     public function test_post_is_405(): void
     {
         foreach (['POST', 'PUT', 'DELETE', 'OPTIONS'] as $method) {

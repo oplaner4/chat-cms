@@ -290,6 +290,66 @@ final class FileDownloadControllerTest extends TestCase
         self::assertSame('files', $missing->getHeaderLine('X-Chat-Cms-Route'));
     }
 
+    private function signedRouter(FakeBucket $public, FakeBucket $private): Router
+    {
+        $router = new Router();
+        (new FileDownloadController($this->site->paths, new Psr17Factory(), new S3Store($public, '', $private), true))->routes($router);
+        return $router;
+    }
+
+    public function test_a_listed_download_redirects_to_a_signed_link(): void
+    {
+        $public = new FakeBucket('pub');
+        $private = new FakeBucket('priv');
+        $r = $this->signedRouter($public, $private)->dispatch(new ServerRequest('GET', '/_files/m_0000000000ab/model.ifc'));
+
+        self::assertSame(302, $r->getStatusCode());
+        self::assertSame('https://fake.invalid/priv/files/m_0000000000ab/model.ifc?method=GET&size=0&ttl=300', $r->getHeaderLine('Location'));
+        self::assertSame('no-store', $r->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $r->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame("default-src 'none'; sandbox", $r->getHeaderLine('Content-Security-Policy'));
+        self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'));
+        self::assertSame([['method' => 'GET', 'key' => 'files/m_0000000000ab/model.ifc', 'size' => 0, 'ttl' => 300]], $private->signed);
+        self::assertSame([], $public->signed);
+        self::assertSame(0, $public->requests + $private->requests);
+    }
+
+    public function test_head_is_redirected_too(): void
+    {
+        $private = new FakeBucket('priv');
+        $r = $this->signedRouter(new FakeBucket('pub'), $private)->dispatch(new ServerRequest('HEAD', '/_files/m_0000000000ab/model.ifc'));
+        self::assertSame(302, $r->getStatusCode());
+        self::assertNotSame('', $r->getHeaderLine('Location'));
+        self::assertSame(0, $private->requests);
+    }
+
+    public function test_a_local_file_still_wins_in_direct_mode(): void
+    {
+        $private = new FakeBucket('priv');
+        $r = $this->signedRouter(new FakeBucket('pub'), $private)->dispatch(new ServerRequest('GET', self::URL));
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame($this->bytes, (string) $r->getBody());
+        self::assertSame([], $private->signed);
+    }
+
+    public function test_a_bad_name_is_404_in_direct_mode(): void
+    {
+        $private = new FakeBucket('priv');
+        $r = $this->signedRouter(new FakeBucket('pub'), $private)->dispatch(new ServerRequest('GET', '/_files/m_0000000000ab/x.php'));
+        self::assertSame(404, $r->getStatusCode());
+        self::assertSame([], $private->signed);
+    }
+
+    public function test_server_mode_still_streams(): void
+    {
+        $bucket = new FakeBucket();
+        $bucket->put('files/m_0000000000ab/model.ifc', 'ISO-10303-21;', 'application/octet-stream', 'attachment; filename="model.ifc"');
+        $r = $this->withBucket($bucket)->dispatch(new ServerRequest('GET', '/_files/m_0000000000ab/model.ifc'));
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame('ISO-10303-21;', (string) $r->getBody());
+        self::assertSame([], $bucket->signed);
+    }
+
     public function test_local_file_wins_over_the_bucket(): void
     {
         $bucket = new FakeBucket();
