@@ -38,7 +38,7 @@ final class MediaLifecycleTest extends TestCase
             static fn (): array => ['webp' => true],
         );
         $refs = new MediaReferences($p, $this->s->entries, $this->s->manifests);
-        $this->lib = new MediaLibrary($p, new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
+        $this->lib = new MediaLibrary($p, new \ChatCms\Media\LocalStore($p), new MediaProcessor($limits), $this->s->draft, $this->s->manifests, $this->s->entries, $refs, $this->s->writeLock, $this->s->audit, $this->s->clock);
     }
 
     protected function tearDown(): void
