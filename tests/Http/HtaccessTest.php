@@ -23,7 +23,7 @@ final class HtaccessTest extends TestCase
     private const URLS = [
         '/', '/about-us/', '/about/', '/about', '/missing', '/missing/deeper/', '/sitemap.xml', '/robots.txt', '/404.html',
         '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/_health/auth',
-        '/index.php', '/setup', '/upload', '/signin', '/export', '/export?t=x', '/_files/m_000000000000/probe.bin', '/_files/x',
+        '/index.php', '/setup', '/upload', '/upload/status?t=x', '/signin', '/export', '/export?t=x', '/_files/m_000000000000/probe.bin', '/_files/x',
         '/media/', '/' . self::MEDIA . '/', '/media/.staging/', '/media/.staging/a.jpg', '/media/.htaccess',
         '/data/', '/data/installed', '/data/.htaccess', '/app/', '/app/config.php', '/app/.htaccess',
         '/app/vendor/autoload.php', '/app/bin/cms', '/app/schema.php', '/releases/../app/config.php', '/releases/../app',
@@ -319,6 +319,15 @@ final class HtaccessTest extends TestCase
         $page = $this->request('GET', '/files/x');
         self::assertArrayNotHasKey('x-chat-cms-route', $page['headers']);
         self::assertSame(404, $page['status']);
+    }
+
+    public function test_upload_status_reaches_php(): void
+    {
+        $r = $this->request('GET', '/upload/status?t=' . str_repeat('a', 32));
+        self::assertSame(410, $r['status']);
+        self::assertStringStartsWith('application/json', $r['headers']['content-type'] ?? '');
+        self::assertSame('no-store', $r['headers']['cache-control'] ?? '');
+        self::assertSame('expired', json_decode($r['body'], true)['status'] ?? null);
     }
 
     public function test_page_whose_path_contains_releases_is_served(): void

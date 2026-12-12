@@ -133,6 +133,97 @@
     say(text, error);
   };
 
+  const rejectedWith = (message, attemptsLeft) => {
+    const left = Number(attemptsLeft) || 0;
+    attempts.textContent = String(left);
+    if (left > 0) {
+      busy = false;
+      progress.hidden = true;
+      button.disabled = false;
+      clear();
+      say(message + ' Attempts left: ' + left + '. Choose another file.', true);
+    } else {
+      close('Not uploaded', message + ' This upload link cannot be used again. Ask the chat for a new one.', true);
+    }
+  };
+
+  // What the status route can say about a refusal, when the POST's own answer (with its message) was lost.
+  const reasons = {
+    unsupported_type: 'The file is not of an accepted type.',
+    too_large: 'The file is too large; the limit is ' + maxSize + '.',
+    type_mismatch: 'The file content does not match its type.',
+    too_many_pixels: 'The image has too many pixels.',
+    corrupt: 'The file is damaged or could not be read.',
+    empty: 'The file did not arrive completely.',
+    server_error: 'The server could not process the file.',
+    invalid_alt: 'The description for this file does not fit.',
+    not_allowed: 'Your account is no longer allowed to upload to this site.',
+  };
+  const reasonText = (reason) => (Object.prototype.hasOwnProperty.call(reasons, reason) ? reasons[reason] : 'The file was not accepted.');
+
+  // The POST's answer was lost (connection dropped, a gateway timeout), but the server may still be checking the
+  // file and keeps its outcome: ask for it every few seconds.
+  const POLL_MS = 3000;
+  const POLL_LIMIT_MS = 20 * 60 * 1000;
+  const pollOutcome = () => {
+    const started = Date.now();
+    let waiting = 0;
+    let errors = 0;
+    say('Uploaded, now checking the file…', false);
+    const next = () => setTimeout(ask, POLL_MS);
+    const handle = (body) => {
+      errors = 0;
+      const state = body && body.status;
+      waiting = state === 'waiting' ? waiting + 1 : 0;
+      if (state === 'done') {
+        close('Uploaded', 'Uploaded. You can go back to the chat.', false);
+      } else if (state === 'rejected') {
+        rejectedWith(reasonText(body.reason), body.attempts_left);
+      } else if (state === 'processing' && Date.now() - started < POLL_LIMIT_MS) {
+        next();
+      } else if (state === 'waiting' && waiting < 2) {
+        next();
+      } else {
+        failed();
+      }
+    };
+    const ask = () => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', '/upload/status' + window.location.search);
+      xhr.addEventListener('load', () => {
+        let body = null;
+        try {
+          body = JSON.parse(xhr.responseText);
+        } catch (e) {
+          body = null;
+        }
+        if (xhr.status === 200 && body) {
+          handle(body);
+        } else if (xhr.status === 410) {
+          failed();
+        } else {
+          retry();
+        }
+      });
+      xhr.addEventListener('error', () => retry());
+      xhr.addEventListener('timeout', () => retry());
+      xhr.timeout = 30000;
+      xhr.send();
+    };
+    const retry = () => {
+      errors++;
+      if (errors >= 3) {
+        failed();
+      } else {
+        next();
+      }
+    };
+    next();
+  };
+
+  // A lost connection, a timeout or a gateway error says nothing about the outcome.
+  const lost = (status) => status === 0 || status === 502 || status === 503 || status === 504;
+
   const answered = (xhr) => {
     let body = null;
     try {
@@ -146,17 +237,11 @@
       return;
     }
     if (xhr.status === 422 && state === 'rejected') {
-      const left = Number(body.attempts_left) || 0;
-      attempts.textContent = String(left);
-      if (left > 0) {
-        busy = false;
-        progress.hidden = true;
-        button.disabled = false;
-        clear();
-        say(body.message + ' Attempts left: ' + left + '. Choose another file.', true);
-      } else {
-        close('Not uploaded', body.message + ' This upload link cannot be used again. Ask the chat for a new one.', true);
-      }
+      rejectedWith(body.message, body.attempts_left);
+      return;
+    }
+    if (lost(xhr.status) || (xhr.status === 409 && state === 'processing')) {
+      pollOutcome();
       return;
     }
     if ((xhr.status === 410 || xhr.status === 403) && body && body.message) {
@@ -208,9 +293,9 @@
       say('Uploaded, now checking the file…', false);
     });
     xhr.addEventListener('load', () => answered(xhr));
-    xhr.addEventListener('error', failed);
-    xhr.addEventListener('abort', failed);
-    xhr.addEventListener('timeout', failed);
+    xhr.addEventListener('error', pollOutcome);
+    xhr.addEventListener('abort', pollOutcome);
+    xhr.addEventListener('timeout', pollOutcome);
     xhr.send(file);
   });
 

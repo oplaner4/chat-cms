@@ -105,6 +105,7 @@ try {
         );
         $router->add('GET', '/upload', static fn ($request) => $upload()->show($request));
         $router->add('POST', '/upload', static fn ($request) => $upload()->receive($request));
+        $router->add('GET', '/upload/status', static fn ($request) => $upload()->status($request));
         // Listed downloads: stored outside the web root, served only here with every security header set by PHP.
         (new FileDownloadController($paths, new \Nyholm\Psr7\Factory\Psr17Factory()))->routes($router);
         // Self-probe target for site_health: is the Authorization header handed to PHP?

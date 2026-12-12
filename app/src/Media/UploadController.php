@@ -65,14 +65,19 @@ final class UploadController
         $html = self::isMultipart($r);
         $ticket = self::ticket($r);
         $data = $ticket === null ? null : $this->t->claim($ticket);
+        if ($data === 'processing') {
+            return $this->stillProcessing($html);
+        }
         if ($ticket === null || $data === null) {
             return $this->gone($html);
         }
+        // The check may take minutes: it runs on and records its outcome even when the browser gives up waiting.
+        ignore_user_abort(true);
         try {
             $actor = $this->actors->resolve($data['claims']);
         } catch (NotAllowed) {
             // The user was removed from the allow-list since the link was issued: the link dies with it.
-            $this->t->refuse($data, 'not_allowed');
+            $this->t->refuse($data, 'not_allowed', $ticket);
             $message = 'Your account is no longer allowed to upload to this site.';
             return $html
                 ? $this->html->page('denied.html.twig', ['title' => 'Upload refused', 'message' => $message], 403)
@@ -81,7 +86,7 @@ final class UploadController
 
         try {
             [$body, $name, $declared] = $html ? $this->multipartFile($r) : $this->rawBody($r);
-            $result = $this->lib->addStream($actor, $body, $name, $data['alt'], null, 'upload', null, $declared);
+            $result = $this->lib->addStream($actor, $body, $name, $data['alt'], null, 'upload', null, $declared, fn () => $this->t->progress($ticket));
         } catch (MediaRejected $e) {
             return $this->rejected($ticket, $data, $e->reason, $e->getMessage(), $html);
         } catch (ValidationFailed) {
@@ -97,10 +102,29 @@ final class UploadController
             throw $e;
         }
 
-        $this->t->complete($data['upload_id'], $result->id, $result->warnings);
+        $this->t->complete($ticket, $data['upload_id'], $result->id, $result->warnings);
         return $html
             ? $this->html->page('upload-done.html.twig', ['ok' => true, 'title' => 'Uploaded', 'message' => 'Uploaded. You can go back to the chat.', 'attempts_left' => 0], 201)
             : $this->json(201, ['status' => 'done', 'media_id' => $result->id]);
+    }
+
+    /** GET /upload/status?t=: the outcome of the upload behind a ticket, for a page or agent that lost the POST's answer. */
+    public function status(ServerRequestInterface $r): ResponseInterface
+    {
+        $ticket = self::ticket($r);
+        $uploadId = $ticket === null ? null : $this->t->uploadIdOf($ticket);
+        $response = $uploadId === null
+            ? $this->json(410, ['status' => 'expired', 'message' => self::GONE])
+            : $this->json(200, $this->t->status($uploadId));
+        return $response->withHeader('Cache-Control', 'no-store');
+    }
+
+    private function stillProcessing(bool $html): ResponseInterface
+    {
+        $message = 'This file is still being checked.';
+        return $html
+            ? $this->html->page('upload-done.html.twig', ['ok' => true, 'title' => 'Still checking', 'message' => $message, 'attempts_left' => 0], 409)
+            : $this->json(409, ['status' => 'processing', 'message' => $message]);
     }
 
     /** @param array{upload_id:string, attempts_left:int} $data */

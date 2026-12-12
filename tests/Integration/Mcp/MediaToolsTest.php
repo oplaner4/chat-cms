@@ -337,4 +337,16 @@ final class MediaToolsTest extends TestCase
             $h->destroy();
         }
     }
+
+    public function test_check_upload_processing(): void
+    {
+        $s = $this->h->call('request_upload', ['alt' => 'x', 'purpose' => 'p'])['structured'];
+        parse_str((string) parse_url($s['url'], PHP_URL_QUERY), $q);
+        $app = $this->h->app;
+        (new UploadTickets(new AuthStore($app->paths, $app->clock), $app->clock))->claim((string) $q['t']);
+        $c = $this->h->call('check_upload', ['upload_id' => $s['upload_id']])['structured'];
+        self::assertSame('processing', $c['status']);
+        self::assertFalse($c['can_retry']);
+        self::assertSame('The file has arrived and is being checked. Call check_upload again shortly.', $c['message']);
+    }
 }
