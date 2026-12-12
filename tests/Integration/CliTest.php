@@ -314,6 +314,52 @@ final class CliTest extends TestCase
         self::assertStringContainsString('#0 ', $err);
     }
 
+    public function test_media_push_needs_storage(): void
+    {
+        [$code, $out, $err] = $this->cms('media', 'push');
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertSame("Error: Config: media.storage is not set\n", $err);
+    }
+
+    public function test_remove_local_refuses_local_driver(): void
+    {
+        $this->storageConfig('local', 'https://s3.example.invalid');
+        [$code, $out, $err] = $this->cms('media', 'push', '--remove-local');
+        self::assertSame(1, $code);
+        self::assertSame('', $out);
+        self::assertStringStartsWith('Error: ', $err);
+        self::assertStringContainsString("set media.storage.driver to 's3' first", $err);
+    }
+
+    public function test_media_push_stops_when_the_bucket_cannot_be_used(): void
+    {
+        $this->storageConfig('s3', 'http://127.0.0.1:1');
+        foreach ([['media', 'push'], ['media', 'push', '--remove-local']] as $args) {
+            [$code, $out, $err] = $this->cms(...$args);
+            self::assertSame(1, $code);
+            self::assertSame('', $out);
+            self::assertSame("Error: the bucket cannot be used (network)\n", $err);
+        }
+    }
+
+    public function test_unknown_media_subcommand_is_usage(): void
+    {
+        foreach ([['media'], ['media', 'pull'], ['media', 'push', '--force'], ['media', 'push', '--remove-local', 'x']] as $args) {
+            [$code, $out, $err] = $this->cms(...$args);
+            self::assertSame(2, $code, implode(' ', $args));
+            self::assertSame('', $out);
+            self::assertStringContainsString('media push [--remove-local]', $err);
+        }
+    }
+
+    private function storageConfig(string $driver, string $endpoint): void
+    {
+        file_put_contents($this->site->paths->app . '/config.php', "<?php return ['base_url' => 'http://localhost:8080', 'media' => ['storage' => "
+            . var_export(['driver' => $driver, 'endpoint' => $endpoint, 'region' => 'eu-central-1', 'bucket' => 'media-bucket',
+                'access_key' => 'AKIAEXAMPLEACCESS1', 'secret_key' => 'secretExampleKey0123456789', 'path_style' => true], true) . "]];\n");
+    }
+
     /** @return array{int, string, string} exit code, stdout, stderr */
     private function cms(string ...$args): array
     {
