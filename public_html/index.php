@@ -7,7 +7,8 @@ ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
 // Public front controller: every request it receives goes through the Router: the MCP endpoint and its
-// protected-resource metadata, the one-time upload links (/upload), the listed downloads (/_files/<id>/<name>), the first setup (/setup), and (with a
+// protected-resource metadata, the one-time upload links (/upload), the listed downloads (/_files/<id>/<name>), media
+// that is not on this disk (/media/<id>/<name>, from the bucket with S3 storage), the first setup (/setup), and (with a
 // 'signin' section in config.php) the OAuth server, the browser sign-in, the draft preview and the backup
 // downloads (/export). Anything else is 404. Until the site is installed every path but /setup answers 503
 // "not installed". (Static site files are served by the web server from releases/current/ and media/, see
@@ -22,6 +23,7 @@ use ChatCms\Auth\Http\Router;
 use ChatCms\Config;
 use ChatCms\Mcp\ActorResolver;
 use ChatCms\Media\FileDownloadController;
+use ChatCms\Media\MediaController;
 use ChatCms\Media\MediaLimits;
 use ChatCms\Media\UploadController;
 use ChatCms\Media\UploadTickets;
@@ -107,7 +109,11 @@ try {
         $router->add('POST', '/upload', static fn ($request) => $upload()->receive($request));
         $router->add('GET', '/upload/status', static fn ($request) => $upload()->status($request));
         // Listed downloads: stored outside the web root, served only here with every security header set by PHP.
-        (new FileDownloadController($paths, new \Nyholm\Psr7\Factory\Psr17Factory()))->routes($router);
+        // With S3 storage, media not on this disk come from the bucket (a local file still wins).
+        $fromBucket = $config->storage?->isS3() ?? false;
+        $nyholm = new \Nyholm\Psr7\Factory\Psr17Factory();
+        (new FileDownloadController($paths, $nyholm, $fromBucket ? $app->s3 : null))->routes($router);
+        (new MediaController($app->s3, $fromBucket, $nyholm))->routes($router);
         // Self-probe target for site_health: is the Authorization header handed to PHP?
         $router->add('GET', '/_health/auth', static fn ($request) => (new ProbeController())->auth($request));
         // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.
@@ -126,7 +132,7 @@ try {
             ->withHeader('Retry-After', '3600')
             ->withHeader('Cache-Control', 'no-store');
     }
-    // A listed download goes straight out: a host with output_buffering=On must not hold a large file in memory.
+    // A listed download or a media file goes straight out: a host with output_buffering=On must not hold a large file in memory.
     if ($response->hasHeader(FileDownloadController::ROUTE_HEADER)) {
         while (ob_get_level() > 0 && @ob_end_clean()) {
         }

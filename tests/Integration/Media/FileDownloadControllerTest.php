@@ -8,6 +8,8 @@ use ChatCms\Auth\Http\Router;
 use ChatCms\Config;
 use ChatCms\Media\FileDownloadController;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Media\S3\S3Store;
+use ChatCms\Tests\Support\FakeBucket;
 use ChatCms\Tests\Support\TempSite;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\ServerRequest;
@@ -251,5 +253,85 @@ final class FileDownloadControllerTest extends TestCase
 
         self::assertSame(200, $r->getStatusCode());
         self::assertSame($this->bytes, (string) $r->getBody());
+    }
+
+    private function withBucket(FakeBucket $bucket): Router
+    {
+        $router = new Router();
+        (new FileDownloadController($this->site->paths, new Psr17Factory(), new S3Store($bucket)))->routes($router);
+        return $router;
+    }
+
+    public function test_bucket_serves_a_download_missing_on_disk(): void
+    {
+        $bucket = new FakeBucket();
+        $bucket->put('files/m_0000000000ab/model.ifc', 'ISO-10303-21;', 'application/octet-stream', 'attachment; filename="model.ifc"');
+        $r = $this->withBucket($bucket)->dispatch(new ServerRequest('GET', '/_files/m_0000000000ab/model.ifc'));
+
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame('ISO-10303-21;', (string) $r->getBody());
+        self::assertSame('application/octet-stream', $r->getHeaderLine('Content-Type'));
+        self::assertSame('attachment; filename="model.ifc"', $r->getHeaderLine('Content-Disposition'));
+        self::assertSame('nosniff', $r->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame("default-src 'none'; sandbox", $r->getHeaderLine('Content-Security-Policy'));
+        self::assertSame('public, max-age=31536000, immutable', $r->getHeaderLine('Cache-Control'));
+        self::assertSame('"' . md5('ISO-10303-21;') . '"', $r->getHeaderLine('ETag'));
+        self::assertNotSame('', $r->getHeaderLine('Last-Modified'));
+        self::assertSame('13', $r->getHeaderLine('Content-Length'));
+        self::assertSame('bytes', $r->getHeaderLine('Accept-Ranges'));
+        self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'));
+
+        // The public tier is never served here, and a missing object is the route's own 404.
+        $bucket->put('media/m_0000000000ab/a.pdf', '%PDF', 'application/pdf', 'attachment');
+        $missing = $this->withBucket($bucket)->dispatch(new ServerRequest('GET', '/_files/m_0000000000ab/a.pdf'));
+        self::assertSame(404, $missing->getStatusCode());
+        self::assertSame('Not found', (string) $missing->getBody());
+        self::assertSame('no-store', $missing->getHeaderLine('Cache-Control'));
+        self::assertSame('files', $missing->getHeaderLine('X-Chat-Cms-Route'));
+    }
+
+    public function test_local_file_wins_over_the_bucket(): void
+    {
+        $bucket = new FakeBucket();
+        $r = $this->withBucket($bucket)->dispatch(new ServerRequest('GET', self::URL));
+        self::assertSame(200, $r->getStatusCode());
+        self::assertSame($this->bytes, (string) $r->getBody());
+        self::assertSame(0, $bucket->requests);
+
+        // A path that fails the name rule never reaches the bucket either.
+        self::assertSame(404, $this->withBucket($bucket)->dispatch(new ServerRequest('GET', '/_files/m_0000000000ab/x.php'))->getStatusCode());
+        self::assertSame(0, $bucket->requests);
+    }
+
+    public function test_range_and_304_from_the_bucket(): void
+    {
+        $bucket = new FakeBucket();
+        $bucket->put('files/m_0000000000ab/model.ifc', 'ISO-10303-21;', 'application/octet-stream', 'attachment; filename="model.ifc"');
+        $url = '/_files/m_0000000000ab/model.ifc';
+
+        $r = $this->withBucket($bucket)->dispatch(new ServerRequest('GET', $url, ['Range' => 'bytes=0-2']));
+        self::assertSame(206, $r->getStatusCode());
+        self::assertSame('ISO', (string) $r->getBody());
+        self::assertSame('bytes 0-2/13', $r->getHeaderLine('Content-Range'));
+        self::assertSame('3', $r->getHeaderLine('Content-Length'));
+
+        $r = $this->withBucket($bucket)->dispatch(new ServerRequest('GET', $url, ['Range' => 'bytes=100-']));
+        self::assertSame(416, $r->getStatusCode());
+        self::assertSame('bytes */13', $r->getHeaderLine('Content-Range'));
+        self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'));
+
+        $bucket->requests = 0;
+        $r = $this->withBucket($bucket)->dispatch(new ServerRequest('GET', $url, ['If-None-Match' => '"' . md5('ISO-10303-21;') . '"']));
+        self::assertSame(304, $r->getStatusCode());
+        self::assertSame('', (string) $r->getBody());
+        self::assertSame(1, $bucket->requests);
+    }
+
+    public function test_without_a_bucket_missing_is_404(): void
+    {
+        $r = $this->get('/_files/m_0000000000ab/model.ifc');
+        self::assertSame(404, $r->getStatusCode());
+        self::assertSame('Not found', (string) $r->getBody());
+        self::assertSame('files', $r->getHeaderLine('X-Chat-Cms-Route'));
     }
 }
