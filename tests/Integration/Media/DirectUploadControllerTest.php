@@ -232,7 +232,74 @@ final class DirectUploadControllerTest extends TestCase
         self::assertSame('expired', self::json($r)['status']);
         self::assertSame(410, $this->c->request($this->requestLink('nope', '100'))->getStatusCode());
         self::assertSame(410, $this->c->complete($this->completeRequest(str_repeat('a', 32)))->getStatusCode());
+
+        // the ticket is checked before the size: a used one is gone whatever size it announces
+        $used = $this->tickets->issue(self::ALICE, 'A file', 'test');
+        $this->tickets->complete($used['url_token'], $used['upload_id'], 'm_0123456789ab', []);
+        foreach (['100', '5000000001', '0', 'abc', null] as $size) {
+            $r = $this->c->request($this->requestLink($used['url_token'], $size));
+            self::assertSame(410, $r->getStatusCode(), var_export($size, true));
+            self::assertSame('expired', self::json($r)['status']);
+            self::assertSame(410, $this->c->request($this->requestLink(str_repeat('b', 32), $size))->getStatusCode(), var_export($size, true));
+        }
         self::assertSame([], $this->private->signed);
+    }
+
+    public function test_repeated_requests_never_move_the_link_past_its_cap(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A file', 'test');
+        $cap = $this->clock->now()->getTimestamp() + UploadTickets::TTL + UploadTickets::MAX_PUT_TTL;
+        $answered = 0;
+        for ($n = 1; $n <= UploadTickets::MAX_PENDS; $n++) {
+            $r = $this->c->request($this->requestLink($issued['url_token'], '5000000000'));
+            if ($r->getStatusCode() === 200) {
+                $answered++;
+                self::assertLessThanOrEqual($cap, strtotime(self::json($r)['expires_at']), "request $n");
+            }
+            $end = $this->tickets->peek($issued['url_token'])['expires_at'] ?? null;
+            self::assertTrue($end === null || strtotime($end) <= $cap, "request $n: the ticket ends at $end");
+            $this->clock->advance('+4999 seconds');
+        }
+        self::assertGreaterThan(1, $answered);
+        self::assertNull($this->tickets->peek($issued['url_token']), 'the link is over after its cap');
+    }
+
+    public function test_the_eleventh_request_is_refused(): void
+    {
+        $issued = $this->tickets->issue(self::ALICE, 'A file', 'test');
+        for ($n = 1; $n <= UploadTickets::MAX_PENDS; $n++) {
+            $this->link($issued['url_token'], ImageFixtures::pdf());
+        }
+        $signed = count($this->private->signed);
+        $end = $this->tickets->peek($issued['url_token'])['expires_at'] ?? null;
+        $r = $this->c->request($this->requestLink($issued['url_token'], '5000000000'));
+        self::assertSame(429, $r->getStatusCode());
+        self::assertSame([
+            'status' => 'too_many_links',
+            'message' => 'This upload link has asked for too many upload addresses. Ask the chat for a new link.',
+        ], self::json($r));
+        self::assertCount($signed, $this->private->signed, 'nothing signed');
+        self::assertSame([], $this->public->signed);
+        self::assertSame($end, $this->tickets->peek($issued['url_token'])['expires_at'] ?? null);
+        self::assertSame(['status' => 'waiting', 'attempts_left' => 3], $this->tickets->status($issued['upload_id']));
+    }
+
+    public function test_a_removed_user_gets_no_link(): void
+    {
+        $issued = $this->tickets->issue(self::BOB, 'A file', 'test');
+        // a pending upload from before the removal
+        $key = $this->app->directStore()?->incomingKey($issued['upload_id']) ?? '';
+        $this->tickets->pend($issued['url_token'], ['key' => $key, 'name' => null, 'size' => 3], $this->clock->now()->getTimestamp() + 900);
+        $this->put($key, 'abc');
+
+        $r = $this->c->request($this->requestLink($issued['url_token'], '100'));
+        self::assertSame(403, $r->getStatusCode());
+        self::assertSame(['status' => 'refused', 'message' => UploadAnswers::NOT_ALLOWED], self::json($r));
+        self::assertSame([], $this->private->signed, 'nothing signed');
+        self::assertSame([], $this->public->signed);
+        self::assertSame([], $this->incoming(), 'the pending object is deleted');
+        self::assertSame(['status' => 'rejected', 'reason' => 'not_allowed', 'attempts_left' => 0], $this->tickets->status($issued['upload_id']));
+        self::assertSame(410, $this->c->request($this->requestLink($issued['url_token'], '100'))->getStatusCode(), 'the link died');
     }
 
     public function test_complete_without_an_upload_is_not_uploaded(): void
@@ -390,7 +457,9 @@ final class DirectUploadControllerTest extends TestCase
     {
         $issued = $this->tickets->issue(self::BOB, 'A file', 'test');
         $bytes = ImageFixtures::pdf();
-        [, $key] = $this->link($issued['url_token'], $bytes);
+        // step 1 ran while the user was still allowed
+        $key = $this->app->directStore()?->incomingKey($issued['upload_id']) ?? '';
+        $this->tickets->pend($issued['url_token'], ['key' => $key, 'name' => null, 'size' => strlen($bytes)], $this->clock->now()->getTimestamp() + 900);
         $this->put($key, $bytes);
         $r = $this->c->complete($this->completeRequest($issued['url_token']));
         self::assertSame(403, $r->getStatusCode());

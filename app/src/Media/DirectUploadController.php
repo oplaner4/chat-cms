@@ -18,9 +18,11 @@ use Psr\Http\Message\ServerRequestInterface;
 /**
  * The upload link's two routes in `direct` mode; the file itself goes from the client straight to the bucket.
  *
- * 1. `POST /upload/direct?t=…` with `X-File-Size` (and `X-File-Name`): records the ticket's one pending upload (a
- *    new request replaces the last one and deletes its object) and answers a signed PUT link for exactly that size,
- *    under `incoming/`. Uses no attempt.
+ * 1. `POST /upload/direct?t=…` with `X-File-Size` (and `X-File-Name`): checks the ticket and the allow-list first,
+ *    then records the ticket's one pending upload (a new request replaces the last one and deletes its object) and
+ *    answers a signed PUT link for exactly that size, under `incoming/`. Uses no attempt; a ticket asks for at most
+ *    UploadTickets::MAX_PENDS links, and its link never ends later than UploadTickets::MAX_PUT_TTL after its own
+ *    15 minutes.
  * 2. The client PUTs the file to that link.
  * 3. `POST /upload/complete?t=…`: claims the ticket (one attempt) and turns the pending upload into media after the
  *    same content check a PHP upload gets; the outcomes are those of `POST /upload`. The work runs on when the client
@@ -32,8 +34,9 @@ final class DirectUploadController
 {
     /** The signed PUT lives about 1 MB/s of the file's size, at least 15 minutes, at most 12 hours. */
     private const int MIN_TTL = 900;
-    private const int MAX_TTL = 43200;
+    private const int MAX_TTL = UploadTickets::MAX_PUT_TTL;
     private const string NOT_UPLOADED = 'No file has arrived for this upload link yet. Upload the file first, then complete the upload.';
+    private const string TOO_MANY_LINKS = 'This upload link has asked for too many upload addresses. Ask the chat for a new link.';
 
     public function __construct(
         private UploadTickets $t,
@@ -54,29 +57,45 @@ final class DirectUploadController
             return $this->notDirect();
         }
         $ticket = UploadAnswers::ticket($r);
-        $uploadId = $ticket === null ? null : $this->t->uploadIdOf($ticket);
-        if ($ticket === null || $uploadId === null) {
-            return $this->answers->gone(false);
+        $data = $ticket === null ? null : $this->t->peek($ticket);
+        if ($ticket === null || $data === null) {
+            return $this->unusable($ticket);
+        }
+        try {
+            $this->actors->resolve($data['claims']);
+        } catch (NotAllowed) {
+            // The user was removed from the allow-list since the link was issued: the link dies with it.
+            $this->drop($this->t->refuse($data, 'not_allowed', $ticket));
+            return $this->answers->notAllowed(false);
         }
         $size = $this->size($r->getHeaderLine('X-File-Size'));
         if ($size instanceof ResponseInterface) {
             return $size;
         }
         $ttl = max(self::MIN_TTL, min(self::MAX_TTL, (int) ceil($size / 1_000_000)));
-        $until = $this->clock->now()->getTimestamp() + $ttl;
-        $key = $direct->incomingKey($uploadId);
+        $key = $direct->incomingKey($data['upload_id']);
         $name = FileNames::fromHeader($r->getHeaderLine('X-File-Name'));
-        $replaced = $this->t->pend($ticket, ['key' => $key, 'name' => $name, 'size' => $size], $until);
+        $replaced = $this->t->pend($ticket, ['key' => $key, 'name' => $name, 'size' => $size], $this->clock->now()->getTimestamp() + $ttl);
+        if ($replaced === UploadTickets::TOO_MANY) {
+            return $this->answers->json(429, ['status' => 'too_many_links', 'message' => self::TOO_MANY_LINKS]);
+        }
         if ($replaced === false) {
-            return $this->t->peekProcessing($ticket) !== null ? $this->answers->stillProcessing(false) : $this->answers->gone(false);
+            return $this->unusable($ticket);
         }
         $this->drop($replaced);
         return $this->answers->json(200, [
             'status' => 'ready',
             'put_url' => $direct->signedPut($key, $size, $ttl),
             'headers' => ['Content-Type' => 'application/octet-stream'],
-            'expires_at' => gmdate('Y-m-d\TH:i:s\Z', $until),
+            // the ticket's end: the link's own, unless the ticket's cap comes first
+            'expires_at' => $this->t->peek($ticket)['expires_at'] ?? gmdate('Y-m-d\TH:i:s\Z', $this->clock->now()->getTimestamp()),
         ]);
+    }
+
+    /** The answer for a ticket that cannot take a request now: still being checked, or gone. */
+    private function unusable(?string $ticket): ResponseInterface
+    {
+        return $ticket !== null && $this->t->peekProcessing($ticket) !== null ? $this->answers->stillProcessing(false) : $this->answers->gone(false);
     }
 
     /** POST /upload/complete?t= */

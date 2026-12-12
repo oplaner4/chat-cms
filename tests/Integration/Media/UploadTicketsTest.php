@@ -401,4 +401,85 @@ final class UploadTicketsTest extends TestCase
         self::assertSame(['status' => 'waiting', 'attempts_left' => 3], $this->t->status($i['upload_id']));
         self::assertSame(3, $this->t->claim($i['url_token'])['attempts_left'] ?? null);
     }
+
+    public function test_pend_never_moves_the_link_past_its_cap(): void
+    {
+        $i = $this->issued();
+        $cap = $this->at(UploadTickets::TTL + UploadTickets::MAX_PUT_TTL);
+        foreach ([1 => 0, 2 => 15000, 3 => 15000] as $n => $later) {
+            $this->clock->advance("+$later seconds");
+            self::assertNotFalse($this->t->pend($i['url_token'], self::PENDING, $this->at(UploadTickets::MAX_PUT_TTL)), "pend $n");
+            $end = self::unix($this->t->peek($i['url_token'])['expires_at'] ?? '');
+            self::assertLessThanOrEqual($cap, $end, "pend $n");
+            self::assertLessThanOrEqual($cap, self::unix($this->uploadRecord($i['upload_id'])['expires_at'] ?? ''), "upload record, pend $n");
+        }
+        self::assertSame(gmdate('Y-m-d\TH:i:s\Z', $cap), $this->t->peek($i['url_token'])['expires_at'] ?? null);
+        $this->clock->advance('+' . ($cap - $this->at(0)) . ' seconds');
+        self::assertNull($this->t->peek($i['url_token']), 'the link ends at its cap');
+    }
+
+    public function test_an_older_ticket_without_a_cap_gets_one_from_its_end(): void
+    {
+        $i = $this->issued();
+        $store = new AuthStore($this->site->paths, $this->clock);
+        $store->updateExisting('upload_tickets', $i['url_token'], static function (array $r): array {
+            unset($r['max_until'], $r['pends']);
+            return $r;
+        }, UploadTickets::TTL);
+        $cap = $this->at(UploadTickets::TTL + UploadTickets::MAX_PUT_TTL);
+        self::assertNull($this->t->pend($i['url_token'], self::PENDING, $this->at(2 * UploadTickets::MAX_PUT_TTL)));
+        self::assertSame(gmdate('Y-m-d\TH:i:s\Z', $cap), $this->t->peek($i['url_token'])['expires_at'] ?? null);
+        $this->clock->advance('+20000 seconds');
+        $this->t->pend($i['url_token'], self::PENDING, $this->at(UploadTickets::MAX_PUT_TTL));
+        self::assertSame(gmdate('Y-m-d\TH:i:s\Z', $cap), $this->t->peek($i['url_token'])['expires_at'] ?? null, 'the cap is kept, not renewed');
+    }
+
+    public function test_the_eleventh_pend_is_refused(): void
+    {
+        $i = $this->issued();
+        for ($n = 1; $n <= UploadTickets::MAX_PENDS; $n++) {
+            self::assertNotFalse($this->t->pend($i['url_token'], ['key' => "incoming/u1/$n", 'name' => null, 'size' => $n], $this->at(900)), "pend $n");
+        }
+        $end = $this->t->peek($i['url_token'])['expires_at'] ?? null;
+        self::assertSame(UploadTickets::TOO_MANY, $this->t->pend($i['url_token'], self::PENDING, $this->at(UploadTickets::MAX_PUT_TTL)));
+        self::assertSame($end, $this->t->peek($i['url_token'])['expires_at'] ?? null, 'a refused pend leaves the link time');
+        self::assertSame(3, $this->t->peek($i['url_token'])['attempts_left'] ?? null);
+        self::assertSame(['key' => 'incoming/u1/10', 'name' => null, 'size' => 10], $this->t->claim($i['url_token'])['pending'] ?? null, 'the last pending upload stays');
+    }
+
+    public function test_a_refused_pend_leaves_the_ticket_lifetime(): void
+    {
+        $i = $this->issued();
+        for ($n = 1; $n <= UploadTickets::MAX_PENDS; $n++) {
+            $this->t->pend($i['url_token'], self::PENDING, $this->at(900));
+        }
+        self::assertSame(UploadTickets::TOO_MANY, $this->t->pend($i['url_token'], self::PENDING, $this->at(UploadTickets::MAX_PUT_TTL)));
+        $this->clock->advance('+901 seconds');
+        $store = new AuthStore($this->site->paths, $this->clock);
+        self::assertNull($store->get('upload_tickets', $i['url_token']), 'the refused pend did not keep the record alive');
+    }
+
+    public function test_a_rejection_keeps_the_cap_and_the_count(): void
+    {
+        $i = $this->issued();
+        for ($n = 1; $n <= UploadTickets::MAX_PENDS; $n++) {
+            $this->t->pend($i['url_token'], self::PENDING, $this->at(900));
+        }
+        $this->t->giveBack($i['url_token'], $this->t->claim($i['url_token']), 'corrupt');
+        self::assertSame(2, $this->t->peek($i['url_token'])['attempts_left'] ?? null);
+        self::assertSame(UploadTickets::TOO_MANY, $this->t->pend($i['url_token'], self::PENDING, $this->at(900)));
+        $raw = (new AuthStore($this->site->paths, $this->clock))->get('upload_tickets', $i['url_token']) ?? [];
+        self::assertSame($this->at(UploadTickets::TTL + UploadTickets::MAX_PUT_TTL), $raw['max_until'] ?? null);
+    }
+
+    /** @return array<mixed> */
+    private function uploadRecord(string $uploadId): array
+    {
+        return (new AuthStore($this->site->paths, $this->clock))->get('uploads', $uploadId) ?? [];
+    }
+
+    private static function unix(string $iso): int
+    {
+        return (int) strtotime($iso);
+    }
 }

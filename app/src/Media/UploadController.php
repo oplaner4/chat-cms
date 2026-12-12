@@ -28,7 +28,7 @@ use Psr\Http\Message\UploadedFileInterface;
 final class UploadController
 {
     /** What a person who posted the form without its script is told in `direct` mode. */
-    public const string USE_THE_PAGE = 'This site takes files only through its upload page with JavaScript turned on. Turn JavaScript on for this page and try again; nothing was sent and no attempt was used.';
+    public const string USE_THE_PAGE = 'This site takes files only through its upload page with JavaScript turned on. Turn JavaScript on for this page and try again; nothing was kept and no attempt was used.';
 
     private UploadAnswers $answers;
 
@@ -137,13 +137,16 @@ final class UploadController
     /** `direct` mode: the file goes straight to the bucket in three steps; the ticket is left as it is. */
     private function useDirectUpload(?string $ticket, bool $html): ResponseInterface
     {
+        if ($ticket === null || $this->t->uploadIdOf($ticket) === null) {
+            return $this->answers->gone($html);
+        }
         if ($html) {
             // The upload page, opened again with its script, takes the file the direct way; this POST used no attempt.
-            $left = $ticket === null ? 0 : $this->t->peek($ticket)['attempts_left'] ?? 0;
+            $left = $this->t->peek($ticket)['attempts_left'] ?? 0;
             return $this->html->page('upload-done.html.twig', ['ok' => false, 'title' => 'Not uploaded', 'message' => self::USE_THE_PAGE, 'attempts_left' => $left, 'ticket' => $ticket], 400);
         }
         $message = 'This site takes files straight into its storage: ask for an upload link with POST /upload/direct, PUT the file to it, then POST /upload/complete.';
-        $query = '?t=' . ($ticket ?? '…');
+        $query = '?t=' . $ticket;
         return $this->answers->json(400, ['status' => 'refused', 'reason' => 'use_direct_upload', 'message' => $message, 'steps' => [
             'POST ' . $this->baseUrl . '/upload/direct' . $query,
             'PUT the file to put_url',
