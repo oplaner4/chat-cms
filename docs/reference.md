@@ -42,15 +42,15 @@
 ## Upload status
 
 `GET /upload/status?t=<ticket>` answers with JSON and `Cache-Control: no-store`; the ticket is the `t` of the upload
-link. An unknown ticket gets 410. The status is one of:
+link. An unknown ticket gets 410 with `{"status":"expired","message":…}`. The status is one of:
 
 | `status` | Meaning |
 |---|---|
-| `waiting` | No file has arrived yet |
-| `processing` | A file is being checked and stored; a second `POST` on the ticket gets `409` |
-| `done` | Stored; the answer holds `media_id` |
-| `rejected` | Refused; the answer holds `reason`, `message` and `attempts_left` |
-| `expired` | The link has run out |
+| `waiting` | No file has arrived yet; the answer holds `attempts_left` |
+| `processing` | A file is being checked and stored; a second `POST` on the ticket gets `409`; the answer holds `attempts_left` |
+| `done` | Stored; the answer holds `media_id` and `warnings` |
+| `rejected` | Refused; the answer holds `reason` and `attempts_left` (the `message` comes only in the 422 answer to the `POST`) |
+| `expired` | The link has run out; the answer may hold the `reason` of the last refusal |
 
 The `check_upload` tool reports the same statuses; for `processing` it says the upload cannot be retried yet.
 

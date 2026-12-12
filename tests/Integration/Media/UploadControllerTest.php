@@ -281,7 +281,7 @@ final class UploadControllerTest extends TestCase
     public function test_disk_failure_gives_the_attempt_back_as_server_error(): void
     {
         $issued = $this->tickets->issue(self::ALICE, 'Report', 'download');
-        $broken = $this->createMock(\Psr\Http\Message\StreamInterface::class);
+        $broken = $this->createStub(\Psr\Http\Message\StreamInterface::class);
         $broken->method('eof')->willReturn(false);
         $broken->method('read')->willThrowException(new \RuntimeException('disk'));
         $thrown = null;
