@@ -1,6 +1,6 @@
 # The node service of compose.yaml (scripts/js): Node and the pnpm of "packageManager" in package.json, installed
 # once here. After changing packageManager, rebuild: docker compose build node
-FROM node:26.14.0-bookworm-slim
+FROM node:26.15.0-bookworm-slim
 COPY package.json /tmp/package.json
 RUN set -eu; \
     version="$(node -p "const v = /^pnpm@(\\d[^+]*)/.exec(require('/tmp/package.json').packageManager || ''); v ? v[1] : ''")"; \
