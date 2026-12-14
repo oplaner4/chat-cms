@@ -23,7 +23,7 @@ final class HtaccessTest extends TestCase
     private const URLS = [
         '/', '/about-us/', '/about/', '/about', '/missing', '/missing/deeper/', '/sitemap.xml', '/robots.txt', '/404.html',
         '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/_health/auth',
-        '/index.php', '/setup', '/upload', '/upload/status?t=x', '/signin', '/export', '/export?t=x', '/_files/m_000000000000/probe.bin', '/_files/x',
+        '/index.php', '/setup', '/upload', '/upload/status?t=x', '/upload/direct?t=x', '/upload/complete?t=x', '/signin', '/export', '/export?t=x', '/_files/m_000000000000/probe.bin', '/_files/x',
         '/' . self::MEDIA . '/probe.txt', '/' . self::MEDIA . '/a/b',
         '/media/', '/' . self::MEDIA . '/', '/media/.staging/', '/media/.staging/a.jpg', '/media/.htaccess',
         '/data/', '/data/installed', '/data/.htaccess', '/app/', '/app/config.php', '/app/.htaccess',
@@ -374,6 +374,17 @@ final class HtaccessTest extends TestCase
         self::assertStringStartsWith('application/json', $r['headers']['content-type'] ?? '');
         self::assertSame('no-store', $r['headers']['cache-control'] ?? '');
         self::assertSame('expired', json_decode($r['body'], true)['status'] ?? null);
+    }
+
+    /** The direct-mode steps reach PHP; the demo site stores media locally, so PHP refuses them as not direct. */
+    public function test_direct_upload_routes_reach_php(): void
+    {
+        foreach (['/upload/direct', '/upload/complete'] as $path) {
+            $r = $this->request('POST', $path . '?t=' . str_repeat('a', 32));
+            self::assertSame(404, $r['status'], $path);
+            self::assertStringStartsWith('application/json', $r['headers']['content-type'] ?? '', $path);
+            self::assertSame('not_direct', json_decode($r['body'], true)['reason'] ?? null, $path);
+        }
     }
 
     public function test_page_whose_path_contains_releases_is_served(): void
