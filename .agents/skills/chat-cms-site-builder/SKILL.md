@@ -34,7 +34,7 @@ Details and wording: [interview.md](interview.md).
 - **Speak the creator's language, without technical words** (the word list is in interview.md).
 - **Skip what they already told you.** For a small request ("add a logo", "add an FAQ") ask only what that change
   needs: often one question, sometimes none.
-- **Needs outside what a chat-cms site can do** (a blog or news list, forms, analytics or other outside scripts,
+- **Needs outside what a chat-cms site can do** (feeds, archives by year, forms, analytics or other outside scripts,
   font files of its own): say "That needs changes to chat-cms itself, so it isn't part of building your site", then
   what the site can do instead ([pitfalls.md](pitfalls.md#outside-what-a-site-can-do)). Leave it out of the plan.
   Changing chat-cms is not an option you offer.
@@ -49,7 +49,8 @@ In this order, each step with its checks from [checks.md](checks.md). How-to for
 
 1. **Content model**, `app/schema.php`: the block types and fields of the plan, with limits sized for real content
    ([Add a block type](../../../docs/recipes.md#add-a-block-type),
-   [Add a settings field](../../../docs/recipes.md#add-a-settings-field)). Remove demo blocks the plan doesn't use,
+   [Add a settings field](../../../docs/recipes.md#add-a-settings-field)). News, events, a team or anything else that is
+   listed: [List news, events or a team](../../../docs/recipes.md#list-news-events-or-a-team). Remove demo blocks the plan doesn't use,
    but only on a site that isn't online. On a live site keep the old block types until the content has moved, over two
    releases ([pitfalls.md](pitfalls.md#a-site-that-is-already-live)).
 2. **Starter content**, `app/seed.php`: the settings (site name, menu), the `guidelines` text from the interview, and
