@@ -9,10 +9,8 @@ use ChatCms\Clock;
 use ChatCms\Error\Conflict;
 use ChatCms\Error\EntryInUse;
 use ChatCms\Error\Forbidden;
-use ChatCms\Error\InvalidId;
 use ChatCms\Error\NotAllowed;
 use ChatCms\Error\NotFound;
-use ChatCms\Error\SlugTaken;
 use ChatCms\Error\UnknownType;
 use ChatCms\Error\ValidationFailed;
 use ChatCms\Ids;
@@ -35,6 +33,8 @@ final class DraftService
     public const int MAX_ALT = 500;
     public const int MAX_CAPTION = 1000;
 
+    private PageSlugs $slugs;
+
     public function __construct(
         private SchemaRegistry $schema,
         private ContentValidator $validator,
@@ -44,6 +44,7 @@ final class DraftService
         private AuditLog $audit,
         private Clock $clock,
     ) {
+        $this->slugs = new PageSlugs($schema, $entries);
     }
 
     public function get(string $type, string $id, ?int $version = null): EntryVersion
@@ -100,7 +101,7 @@ final class DraftService
             }
             unset($draft->entries[$key]);
             if ($def->kind === Kind::Page) {
-                $draft->redirects = Redirects::afterDelete($draft->redirects, $this->draftSlugs($draft));
+                $draft->redirects = Redirects::afterDelete($draft->redirects, $this->slugs->all($draft));
             }
             $this->recordChange($draft, $key, $a, 'entry.delete', ['key' => $key, 'version' => $current]);
         });
@@ -150,7 +151,7 @@ final class DraftService
             $v = $draft->entries[$key];
             $e = $this->entries->get($t, $id, $v);
             $slug = null;
-            if ($e !== null && $this->isPage($t)) {
+            if ($e !== null && $this->slugs->isPage($t)) {
                 $slug = (string) ($e->data['slug'] ?? '');
             }
             $out[] = new EntrySummary($key, $t, $id, $v, $live === null || ($live->entries[$key] ?? null) !== $v, $e?->meta->byName ?? '', $slug, $e->data ?? []);
@@ -298,14 +299,14 @@ final class DraftService
         if ($errors !== []) {
             throw new ValidationFailed($errors);
         }
-        [$slug, $oldSlug] = $def->kind === Kind::Page ? $this->pageSlugs($draft, $type, $id, $data, $current) : [null, null];
+        [$slug, $oldSlug] = $def->kind === Kind::Page ? $this->slugs->check($draft, $type, $id, $data, $current) : [null, null];
 
         $version = $this->entries->append($type, $id, $data, VersionMeta::from($a, $this->clock, $note));
         $draft->entries[$key] = $version;
         if ($slug !== null) {
             $draft->redirects = $oldSlug !== null && $oldSlug !== $slug
-                ? Redirects::afterSlugChange($draft->redirects, $oldSlug, $slug, $this->draftSlugs($draft))
-                : Redirects::pruneLive($draft->redirects, $this->draftSlugs($draft));
+                ? Redirects::afterSlugChange($draft->redirects, $oldSlug, $slug, $this->slugs->all($draft))
+                : Redirects::pruneLive($draft->redirects, $this->slugs->all($draft));
         }
         $details = ['key' => $key, 'version' => $version];
         if ($from !== null) {
@@ -392,56 +393,6 @@ final class DraftService
         return $current;
     }
 
-    /**
-     * The page's new slug, checked to be valid and free, and its slug before this write (null: new page).
-     *
-     * @param array<mixed> $data
-     * @return array{0: string, 1: ?string}
-     */
-    private function pageSlugs(Manifest $draft, string $type, string $id, array $data, ?int $current): array
-    {
-        $slug = self::validSlug((string) ($data['slug'] ?? ''));
-        $this->requireFreeSlug($draft, Manifest::key($type, $id), $slug);
-        $oldSlug = null;
-        if ($current !== null) {
-            $oldSlug = (string) ($this->entries->get($type, $id, $current)?->data['slug'] ?? '');
-        }
-        return [$slug, $oldSlug];
-    }
-
-    /** Refuses a slug another page of the draft already has. */
-    private function requireFreeSlug(Manifest $draft, string $key, string $slug): void
-    {
-        foreach ($draft->entries as $other => $ov) {
-            $other = (string) $other;
-            if ($other === $key) {
-                continue;
-            }
-            [$ot, $oid] = explode('/', $other, 2);
-            if (!$this->isPage($ot)) {
-                continue;
-            }
-            $oe = $this->entries->get($ot, $oid, $ov);
-            if ($oe !== null && (string) ($oe->data['slug'] ?? '') === $slug) {
-                throw new SlugTaken($slug, $other);
-            }
-        }
-    }
-
-    /** Ids::slug, reported as a field error. */
-    private static function validSlug(string $slug): string
-    {
-        try {
-            return Ids::slug($slug);
-        } catch (InvalidId) {
-            $first = explode('/', $slug)[0];
-            $msg = in_array($first, Ids::RESERVED, true)
-                ? "is reserved (cannot start with $first)"
-                : 'must be lowercase letters, digits and hyphens, separated by /';
-            throw new ValidationFailed([new FieldError('/slug', $msg)]);
-        }
-    }
-
     private function requireRole(Actor $a, TypeDef $def): void
     {
         if (!$a->role->allows($def->writeRole)) {
@@ -453,28 +404,6 @@ final class DraftService
     {
         $meta = $this->entries->get($type, $id, $current)?->meta;
         return new Conflict($current, $meta->byName ?? '', $meta->at ?? '');
-    }
-
-    private function isPage(string $type): bool
-    {
-        try {
-            return $this->schema->type($type)->kind === Kind::Page;
-        } catch (UnknownType) {
-            return false;
-        }
-    }
-
-    /** @return list<string> slugs of all page entries in the draft */
-    private function draftSlugs(Manifest $draft): array
-    {
-        $out = [];
-        foreach ($draft->entries as $key => $v) {
-            [$t, $id] = explode('/', (string) $key, 2);
-            if ($this->isPage($t)) {
-                $out[] = (string) ($this->entries->get($t, $id, $v)?->data['slug'] ?? '');
-            }
-        }
-        return $out;
     }
 
     private function liveManifest(): ?Manifest
