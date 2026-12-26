@@ -168,4 +168,84 @@ final class ContentValidatorTest extends TestCase
         self::assertSame(['/blocks/0: missing type; allowed: hero, text, cta'], $this->v($this->page(['x'])));
         self::assertSame(['/blocks/0: missing type; allowed: hero, text, cta'], $this->v($this->page([['type' => 5]])));
     }
+
+    private function events(): ContentValidator
+    {
+        $ref = static fn (string $to): array => ['type' => 'reference', 'to' => $to];
+        return new ContentValidator(SchemaRegistry::fromArray([
+            'types' => [
+                'venue' => ['kind' => 'collection', 'fields' => ['name' => ['type' => 'string']]],
+                'person' => ['kind' => 'collection', 'fields' => ['name' => ['type' => 'string']]],
+                'event' => ['kind' => 'collection', 'fields' => [
+                    'date' => ['type' => 'date'],
+                    'venue' => $ref('venue'),
+                    'related' => ['type' => 'array', 'items' => $ref('event')],
+                    'blocks' => ['type' => 'array', 'items' => ['blocks' => ['place', 'guest']]],
+                ]],
+            ],
+            'blocks' => ['place' => ['fields' => ['who' => $ref('venue')]], 'guest' => ['fields' => ['who' => $ref('person')]]],
+        ]));
+    }
+
+    /**
+     * @param list<string>|null $existing entry keys; null leaves the argument out
+     * @return list<string>
+     */
+    private function eventErrors(array $data, ?array $existing = []): array
+    {
+        $args = $existing === null ? [] : [static fn (string $type, string $id): bool => in_array("$type/$id", $existing, true)];
+        return array_map(static fn (FieldError $e): string => "$e->path: $e->message", $this->events()->validate('event', $data, static fn (): bool => false, ...$args));
+    }
+
+    public static function dates(): array
+    {
+        $bad = '/date: must be a date like 2027-06-12';
+        return [
+            'a day' => ['2027-06-12', null],
+            'leap day' => ['2028-02-29', null],
+            'no leap day' => ['2027-02-29', $bad],
+            'short' => ['2027-6-1', $bad],
+            'with time' => ['2027-06-12T10:00', $bad],
+            'newline' => ["2027-06-12\n", $bad],
+            'empty' => ['', $bad],
+            'word' => ['tomorrow', $bad],
+            'number' => [20270612, '/date: must be a string'],
+        ];
+    }
+
+    #[DataProvider('dates')]
+    public function test_dates(mixed $value, ?string $error): void
+    {
+        self::assertSame($error === null ? [] : [$error], $this->eventErrors(['date' => $value]));
+    }
+
+    public function test_references_must_exist(): void
+    {
+        $have = ['venue/town-hall', 'event/2024'];
+        self::assertSame([], $this->eventErrors(['venue' => 'town-hall', 'related' => ['2024']], $have));
+        self::assertSame(["/venue: venue 'ghost' does not exist"], $this->eventErrors(['venue' => 'ghost'], $have));
+        self::assertSame(["/related/1: event 'ghost' does not exist"], $this->eventErrors(['related' => ['2024', 'ghost']], $have));
+        self::assertSame(['/venue: has an invalid format'], $this->eventErrors(['venue' => 'No Such'], $have));
+        self::assertSame(["/venue: venue 'town-hall' does not exist"], $this->eventErrors(['venue' => 'town-hall'], null));
+    }
+
+    public function test_same_field_in_two_blocks_refers_to_different_types(): void
+    {
+        $have = ['venue/x', 'person/y'];
+        $blocks = static fn (string $place, string $guest): array => ['blocks' => [['type' => 'place', 'who' => $place], ['type' => 'guest', 'who' => $guest]]];
+        self::assertSame([], $this->eventErrors($blocks('x', 'y'), $have));
+        self::assertSame(["/blocks/0/who: venue 'y' does not exist", "/blocks/1/who: person 'x' does not exist"], $this->eventErrors($blocks('y', 'x'), $have));
+    }
+
+    public function test_references_lists_them(): void
+    {
+        $v = $this->events();
+        self::assertSame([
+            ['path' => '/venue', 'type' => 'venue', 'id' => 'town-hall'],
+            ['path' => '/related/0', 'type' => 'event', 'id' => '2024'],
+            ['path' => '/blocks/0/who', 'type' => 'person', 'id' => 'ann'],
+        ], $v->references('event', ['venue' => 'town-hall', 'related' => ['2024', 7], 'blocks' => [['type' => 'guest', 'who' => 'ann'], 'junk']]));
+        self::assertSame([], $v->references('event', ['related' => 'junk', 'blocks' => null]));
+        self::assertSame([], $v->references('event', []));
+    }
 }
