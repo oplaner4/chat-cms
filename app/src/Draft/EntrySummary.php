@@ -6,6 +6,7 @@ namespace ChatCms\Draft;
 
 final readonly class EntrySummary
 {
+    /** @param array<string, mixed> $data the entry's draft data */
     public function __construct(
         public string $key,
         public string $type,
@@ -14,6 +15,7 @@ final readonly class EntrySummary
         public bool $changed,
         public string $lastByName,
         public ?string $slug,
+        public array $data = [],
     ) {
     }
 }

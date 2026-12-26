@@ -6,10 +6,14 @@ namespace ChatCms\Mcp\Tools;
 
 use ChatCms\Actor;
 use ChatCms\Draft\DraftService;
-use ChatCms\Error\NotFound;
+use ChatCms\Draft\EntrySummary;
+use ChatCms\Error\ValidationFailed;
 use ChatCms\Mcp\ToolArgs;
 use ChatCms\Mcp\ToolDefinition;
+use ChatCms\Query\EntryQuery;
+use ChatCms\Query\QueryError;
 use ChatCms\Role;
+use ChatCms\Schema\FieldError;
 use ChatCms\Schema\SchemaRegistry;
 use ChatCms\Schema\TypeDef;
 use ChatCms\Store\ManifestStore;
@@ -18,6 +22,11 @@ use ChatCms\Store\VersionMeta;
 /** Tools to read and edit draft entries. The domain enforces permissions, versions and validation. */
 final class EntryTools
 {
+    private const int MAX_LIMIT = 200;
+    private const int DEFAULT_LIMIT = 100;
+    /** Longer strings are cut in list_entries, so that a page of it stays small. */
+    private const int MAX_LISTED_STRING = 200;
+
     public function __construct(private readonly SchemaRegistry $schema, private readonly DraftService $draft, private readonly ManifestStore $manifests)
     {
     }
@@ -36,8 +45,15 @@ final class EntryTools
             => new ToolDefinition($name, $title, $description, $schema, $annotations, Role::Editor, $h);
 
         return [
-            $def('list_entries', 'List entries', 'List the entries in the draft, optionally of one type, with their version, whether they changed since the live release and who edited them last.',
-                $schema(['type' => $type($read)], []), ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->list($a)),
+            $def('list_entries', 'List entries', 'List the entries in the draft, with their version, whether they changed since the live release and who edited them last. With type you can filter with where (a field equals a value or a list contains it, or {from, to} for dates and numbers), sort by a field (-field for descending) and get short fields in data with fields. At most limit rows (100 by default) come back; total counts all matches, and next_offset is the offset of the next page.',
+                $schema([
+                    'type' => $type($read),
+                    'where' => ['type' => 'object'],
+                    'sort' => ['type' => ['string', 'array'], 'items' => ['type' => 'string']],
+                    'fields' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => self::MAX_LIMIT],
+                    'offset' => ['type' => 'integer', 'minimum' => 0],
+                ], []), ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->list($a)),
             $def('get_entry', 'Read an entry', 'Read one entry. Pass type and id; without version you get the current draft. The returned draft_version is the base_version to pass when you save, patch or delete.',
                 $schema(['type' => $type($read), 'id' => $id, 'version' => $version], ['type', 'id']), ['read_only' => true], fn (ToolArgs $a, Actor $u): array => $this->get($a)),
             $def('save_entry', 'Save an entry', 'Create an entry or replace all of its data. Pass the complete data object, and base_version from get_entry when the entry already exists.',
@@ -56,11 +72,110 @@ final class EntryTools
     /** @return array<string,mixed> */
     private function list(ToolArgs $a): array
     {
-        $entries = [];
-        foreach ($this->draft->list($a->optionalString('type')) as $s) {
-            $entries[] = ['key' => $s->key, 'type' => $s->type, 'id' => $s->id, 'version' => $s->version, 'changed' => $s->changed, 'last_by' => $s->lastByName, 'slug' => $s->slug];
+        [$limit, $offset] = self::window($a);
+        $typeName = $a->optionalString('type');
+        self::refuseTypeOptions($a, $typeName);
+        $type = $typeName === null ? null : $this->schema->type($typeName);
+        $fields = $type === null ? null : self::listedFields($a, $type);
+        $rows = array_map(static fn (EntrySummary $s): array => ['id' => $s->id, 'data' => $s->data, 'summary' => $s], $this->draft->list($typeName));
+        $total = count($rows);
+        if ($type === null) {
+            $rows = array_slice($rows, $offset, $limit);
+        } else {
+            $raw = $a->raw();
+            try {
+                $query = EntryQuery::from($type, ['where' => $raw['where'] ?? null, 'sort' => $raw['sort'] ?? null, 'limit' => $limit, 'offset' => $offset]);
+            } catch (QueryError $e) {
+                throw self::refused($e->option, $e->problem);
+            }
+            ['rows' => $rows, 'total' => $total] = $query->apply($rows);
         }
-        return ['entries' => $entries];
+        $end = $offset + count($rows);
+        return [
+            'entries' => array_map(static fn (array $row): array => self::row($row['summary'], $fields), $rows),
+            'total' => $total,
+            'next_offset' => $rows !== [] && $end < $total ? $end : null,
+        ];
+    }
+
+    /** @return array{int, int} limit and offset */
+    private static function window(ToolArgs $a): array
+    {
+        $limit = $a->optionalInt('limit') ?? self::DEFAULT_LIMIT;
+        $offset = $a->optionalInt('offset') ?? 0;
+        if ($limit < 1 || $limit > self::MAX_LIMIT) {
+            throw self::refused('/limit', 'must be between 1 and ' . self::MAX_LIMIT);
+        }
+        if ($offset < 0) {
+            throw self::refused('/offset', 'must not be negative');
+        }
+        return [$limit, $offset];
+    }
+
+    /** where, sort and fields name fields, so they need a type whose fields the schema declares. */
+    private static function refuseTypeOptions(ToolArgs $a, ?string $type): void
+    {
+        if ($type !== null && $type !== 'media') {
+            return;
+        }
+        foreach (['where', 'sort', 'fields'] as $name) {
+            if (($a->raw()[$name] ?? null) !== null) {
+                throw self::refused("/$name", $type === null ? 'needs type' : 'cannot be used with media; use list_media');
+            }
+        }
+    }
+
+    /** @return list<string>|null the fields to return under data; null: no data */
+    private static function listedFields(ToolArgs $a, TypeDef $type): ?array
+    {
+        if (($a->raw()['fields'] ?? null) === null) {
+            return null;
+        }
+        $fields = $a->list('fields');
+        foreach ($fields as $i => $field) {
+            if (!is_string($field)) {
+                throw self::refused("/fields/$i", 'must be a string');
+            }
+            $fieldType = $type->fieldTypes[$field] ?? throw self::refused("/fields/$i", "is not a field of '$type->name'");
+            if (!EntryQuery::isShort($fieldType)) {
+                throw self::refused("/fields/$i", "cannot be listed ($fieldType); use get_entry");
+            }
+        }
+        return $fields;
+    }
+
+    /**
+     * @param list<string>|null $fields
+     * @return array<string,mixed>
+     */
+    private static function row(EntrySummary $s, ?array $fields): array
+    {
+        $row = ['key' => $s->key, 'type' => $s->type, 'id' => $s->id, 'version' => $s->version, 'changed' => $s->changed, 'last_by' => $s->lastByName, 'slug' => $s->slug];
+        if ($fields !== null) {
+            $data = [];
+            foreach ($fields as $field) {
+                if (array_key_exists($field, $s->data)) {
+                    $data[$field] = self::cut($s->data[$field]);
+                }
+            }
+            $row['data'] = $data === [] ? new \stdClass() : $data;   // {} on the wire, not []
+        }
+        return $row;
+    }
+
+    private static function cut(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(self::cut(...), $value);
+        }
+        return is_string($value) && mb_strlen($value, 'UTF-8') > self::MAX_LISTED_STRING
+            ? mb_substr($value, 0, self::MAX_LISTED_STRING, 'UTF-8') . '…'
+            : $value;
+    }
+
+    private static function refused(string $path, string $message): ValidationFailed
+    {
+        return new ValidationFailed([new FieldError($path, $message)]);
     }
 
     /** @return array<string,mixed> */

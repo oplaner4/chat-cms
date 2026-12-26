@@ -62,10 +62,16 @@ final class McpHarness
      * @param ?SafeFetcher $fetcher for import_media_from_url; tests pass one with fake resolver/transport
      * @param array<string,mixed> $config config.php keys that replace the defaults (such as signin or users)
      * @param ?Bucket $bucket stands in for the bucket of media.storage
+     * @param array<string,mixed> $types more entry types for the demo's schema
      */
-    public static function create(?SafeFetcher $fetcher = null, array $config = [], ?Bucket $bucket = null): self
+    public static function create(?SafeFetcher $fetcher = null, array $config = [], ?Bucket $bucket = null, array $types = []): self
     {
         $site = TempSite::createDemo();
+        if ($types !== []) {
+            $schema = require $site->paths->schemaFile();
+            $schema['types'] += $types;
+            $site->writeSchema($schema);
+        }
         $users = [
             ['provider' => 'github', 'id' => 7, 'name' => 'alice', 'role' => 'publisher'],
             ['provider' => 'github', 'id' => 8, 'name' => 'bob', 'role' => 'editor'],
