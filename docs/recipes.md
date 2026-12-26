@@ -69,6 +69,135 @@ Leave it out of `required` and a site that is already live keeps working. Show i
 {% endif %}
 ```
 
+## List news, events or a team
+
+Records of one kind, such as news, events or people, are entries of a type of their own. The chat edits them one by
+one, and any template lists them. First choose the kind:
+
+- **Each record has a page of its own** (a news article): a type of kind `page`, with its own fields and template.
+- **The records are only shown in lists** (a team, opening-hour exceptions): a type of kind `collection`. Its entries
+  have no address and no template.
+
+Both are listed in the same way. Choose with care: changing the kind later means moving the content to a new type.
+
+1. Declare the types in `app/schema.php`, next to `page`. A `date` is a day such as `2027-06-12`. A `reference` holds
+   the id of an entry of the type in `to`; the site refuses an id that does not exist, and refuses to delete an entry
+   that others refer to.
+
+   ```php
+   'news' => [
+       'kind' => 'page',
+       'template' => 'news.html.twig',
+       'fields' => [
+           'title' => ['type' => 'string', 'maxLength' => 120],
+           'description' => ['type' => 'string', 'maxLength' => 160],
+           'date' => ['type' => 'date'],
+           'author' => ['type' => 'reference', 'to' => 'person'],
+           'text' => ['type' => 'markdown'],
+       ],
+       'required' => ['title', 'description', 'date', 'text'],
+   ],
+   'person' => [
+       'kind' => 'collection',
+       'fields' => [
+           'name' => ['type' => 'string', 'maxLength' => 80],
+           'role' => ['type' => 'string', 'maxLength' => 80],
+           'photo' => ['type' => 'media'],
+           'order' => ['type' => 'integer'],
+       ],
+       'required' => ['name', 'order'],
+   ],
+   ```
+
+2. Add two block types, so that a page can show the lists: `'latestNews'` and `'team'` in the page's list of `blocks`,
+   and at the end of `'blocks'`:
+
+   ```php
+   'latestNews' => [
+       'fields' => ['heading' => ['type' => 'string', 'maxLength' => 80]],
+       'required' => ['heading'],
+   ],
+   'team' => [
+       'fields' => ['heading' => ['type' => 'string', 'maxLength' => 80]],
+       'required' => ['heading'],
+   ],
+   ```
+
+3. The page of an article, `app/templates/news.html.twig`. `entry()` follows the reference to the author:
+
+   ```twig
+   {% extends 'layout.html.twig' %}
+   {% block title %}{{ page.title }}{% if settings.siteName ?? '' %} | {{ settings.siteName }}{% endif %}{% endblock %}
+   {% block meta %}<meta name="description" content="{{ page.description }}">
+   {% endblock %}
+   {% block content %}
+   {% set author = entry('person', page.author ?? null) %}
+   <h1 class="mt-10 mb-4 text-4xl font-bold tracking-tight">{{ page.title }}</h1>
+   <p class="text-muted-foreground"><time datetime="{{ page.date }}">{{ page.date|date('j. n. Y') }}</time>{% if author %}, {{ author.name }}{% endif %}</p>
+   <div class="prose dark:prose-invert my-8 max-w-none">
+   {{ page.text|markdown }}
+   </div>
+   {% endblock %}
+   ```
+
+4. The newest three articles, `app/templates/blocks/latestNews.html.twig`:
+
+   ```twig
+   {% set news = entries('news', {sort: '-date', limit: 3}) %}
+   {% if news %}
+   <section class="block block-latest-news my-8">
+   <h2 class="mb-4 text-2xl font-bold">{{ block.heading }}</h2>
+   <ul>
+   {% for n in news %}
+   <li class="border-b border-border py-2"><a href="{{ n._url }}">{{ n.title }}</a> <time class="text-muted-foreground" datetime="{{ n.date }}">{{ n.date|date('j. n. Y') }}</time></li>
+   {% endfor %}
+   </ul>
+   </section>
+   {% endif %}
+   ```
+
+5. Everyone in the team, `app/templates/blocks/team.html.twig`:
+
+   ```twig
+   {% set people = entries('person', {sort: ['order', 'name']}) %}
+   {% if people %}
+   <section class="block block-team my-8">
+   <h2 class="mb-4 text-2xl font-bold">{{ block.heading }}</h2>
+   <ul class="grid grid-cols-gallery gap-3">
+   {% for p in people %}
+   {% set photo = (p.photo ?? null) ? media(p.photo) : null %}
+   <li>
+   {% if photo %}<img class="aspect-4/3 w-full rounded-sm object-cover" src="{{ photo.url }}" alt="{{ photo.alt }}" loading="lazy">{% endif %}
+   <strong>{{ p.name }}</strong>{% if p.role ?? '' %}<br>{{ p.role }}{% endif %}
+   </li>
+   {% endfor %}
+   </ul>
+   </section>
+   {% endif %}
+   ```
+
+6. `scripts/css` and `scripts/test`. Then ask the chat to add people and news, and to put the new sections on a page.
+
+`entries(type, options)` returns a list of entries: their fields plus `_id`, `_type` and `_url`. `_url` is the finished
+link of a page, used as it is, **without** `url()`; for a collection it is `null`. The options, all of them optional:
+
+| Option | Meaning |
+|---|---|
+| `where` | Conditions on top-level fields; an entry must meet all of them. `{venue: 'hall'}`: the field has this value, or is a list that contains it. `{date: {from: '2027-01-01', to: '2027-12-31'}}`: between the two, both included; one of them is enough. For dates and numbers |
+| `sort` | A field, `-field` for descending, or a list of these. Entries without the field come last. Without `sort`: by id |
+| `limit`, `offset` | At most this many; skip this many first |
+
+- **One entry:** `entry(type, id)` gives it in the same shape, or `null` when there is none.
+- **The other way round:** `page` has `_id` too, so `entries('news', {where: {author: page._id}})` on a page type for
+  authors would list what an author wrote. Blocks get only what `page.html.twig` passes them: add `page: page` to
+  its `include` when a block needs it.
+- **A mistake stops the render:** a type, field or option that does not exist is an error with the template's name,
+  never an empty list.
+- **Lists change only on publish.** A list of coming events, `where: {date: {from: 'now'|date('Y-m-d')}}`, keeps
+  yesterday's event until the next publish or `rerender`.
+- **A time of day** is a `string` with a `maxLength`, such as `19:30`. Don't give it a `pattern`: the sample content of
+  `ShippedThemeTest` cannot match one.
+
 ## Change colours and fonts
 
 Colours and fonts are tokens in the `@theme` block of `app/styles/site.css`, so one edit restyles every template.
@@ -170,7 +299,8 @@ return [
 ];
 ```
 
-The `slug` of a page is its address; the home page has the empty one. Seed content cannot refer to uploaded images,
+The `slug` of a page is its address; the home page has the empty one. An entry may refer (a `reference` field) only to
+itself and to entries above it. Seed content cannot refer to uploaded images,
 since a new install has none: add those from the chat. The seed only runs on a new install (`cms init`, or the setup
 page); `scripts/test` checks it against the schema and that it has a home page (`ShippedThemeTest`). Content that is
 already live is never touched.

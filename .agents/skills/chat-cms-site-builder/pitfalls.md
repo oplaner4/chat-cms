@@ -86,7 +86,7 @@ Say: "That needs changes to chat-cms itself, so it isn't part of building your s
 
 | Need | What the site can do instead |
 |---|---|
-| a blog, news list, events archive | a page per article plus a list section on an overview page that the chat keeps up to date; or a "news" section with dated items on the home page |
+| RSS feeds, archives by year, long lists split into pages | one list of everything, newest first, and the newest few on the home page ([List news, events or a team](../../../docs/recipes.md#list-news-events-or-a-team)) |
 | a contact or order form | a contact section with email (`mailto:`) and phone (`tel:`) links; or a form from an outside form service in a frame, its origin in `csp_origins` |
 | analytics, chat widgets, outside scripts | the hosting's own visitor statistics; no scripts from other sites |
 | a map | a link to the map; or an embedded map frame, its origin in `csp_origins` |

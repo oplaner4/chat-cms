@@ -51,7 +51,8 @@ for (hours, prices, product names, phone) stay out: the chat fills them in.
 | media, alt text | images, a short description of each image for people who can't see it |
 | CSP, origin, third-party script | "for security the site runs no code from other websites" |
 | render, release, deploy | publish the new design, put it online |
-| collection, entry kind, RSS, paging | (don't: describe what the visitor sees instead) |
+| collection, entry, reference | a list of news, events or people that the chat keeps up to date |
+| entry kind, RSS, paging | (don't: describe what the visitor sees instead) |
 
 ## The site plan
 
