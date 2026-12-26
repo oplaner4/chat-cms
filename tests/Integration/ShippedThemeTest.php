@@ -48,8 +48,11 @@ final class ShippedThemeTest extends TestCase
         $schema = SchemaRegistry::fromFile(self::APP . '/schema.php');
         $validator = new ContentValidator($schema);
         $home = false;
+        $seen = [];   // an entry may refer to itself and to entries above it
         foreach (SeedFile::load(self::APP . '/seed.php') as $e) {
-            self::assertSame([], $validator->validate($e['type'], $e['data'], static fn (): bool => false), "{$e['type']}/{$e['id']}");
+            $seen["{$e['type']}/{$e['id']}"] = true;
+            $entryExists = static fn (string $type, string $id): bool => isset($seen["$type/$id"]);
+            self::assertSame([], $validator->validate($e['type'], $e['data'], static fn (): bool => false, $entryExists), "{$e['type']}/{$e['id']}");
             $home = $home || ($schema->type($e['type'])->kind->value === 'page' && ($e['data']['slug'] ?? null) === '');
         }
         self::assertTrue($home, "app/seed.php has no page with slug '' (the home page)");
@@ -78,17 +81,7 @@ final class ShippedThemeTest extends TestCase
         $this->app->installer->install();
         $this->site->addMedia($this->app->manifests, self::MEDIA);
         $sample = new SampleContent($this->schemaArray(), self::X, self::MEDIA);
-        $schema = SchemaRegistry::fromFile(self::APP . '/schema.php');
-        $pages = [];
-        foreach ($schema->types() as $type) {
-            if ($type->kind->value !== 'page') {
-                continue;
-            }
-            $name = $type->name;
-            $slug = 'sample-' . $name;
-            $this->app->draft->save(Actors::publisher(), $name, $slug, ['slug' => $slug] + $sample->entry($name), null);
-            $pages[] = $slug;
-        }
+        $pages = $this->site->addSamples($this->app, $sample);
         self::assertNotSame([], $pages, 'the schema has a page type');
         $m = $this->app->releases->publish(Actors::publisher(), 'Every block', $this->app->manifests->draft()->revision);
 

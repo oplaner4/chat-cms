@@ -17,6 +17,7 @@ use ChatCms\Render\RenderMode;
 use ChatCms\Render\RouteProvider;
 use ChatCms\Render\TwigFactory;
 use ChatCms\Schema\ContentValidator;
+use ChatCms\Schema\Kind;
 use ChatCms\Schema\SchemaRegistry;
 use ChatCms\Store\EntryStore;
 use ChatCms\Store\Manifest;
@@ -110,6 +111,33 @@ final class TempSite
         $d->entries['media/' . $id] = $v;
         $d->revision++;
         $manifests->saveDraft($d);
+    }
+
+    /**
+     * Puts a sample entry of every page and collection type in the draft, all at once: entries that need each other
+     * cannot be saved one by one. The next publish validates them.
+     *
+     * @return list<string> the slugs of the sample pages
+     */
+    public function addSamples(App $app, SampleContent $sample): array
+    {
+        $slugs = [];
+        $d = $app->manifests->draft();
+        foreach ($app->schema->types() as $type) {
+            if (!in_array($type->kind, [Kind::Page, Kind::Collection], true)) {
+                continue;
+            }
+            $id = SampleContent::id($type->name);
+            $data = $sample->entry($type->name);
+            if ($type->kind === Kind::Page) {
+                $data = ['slug' => $id] + $data;
+                $slugs[] = $id;
+            }
+            $d->entries["$type->name/$id"] = $app->entries->append($type->name, $id, $data, new VersionMeta('t', 't', '2026-12-03T10:00:00Z', 'test'));
+        }
+        $d->revision++;
+        $app->manifests->saveDraft($d);
+        return $slugs;
     }
 
     /**

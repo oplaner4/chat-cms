@@ -92,19 +92,29 @@ final class Installer
 
     /**
      * Every entry must fit the schema before anything is created, or a late failure would leave a partial draft.
+     * Entries are saved in the order of the file, so one may refer only to itself and to entries above it.
      * @param list<array{type: string, id: string, data: array<string, mixed>}> $seed
      */
     private function checkAgainstSchema(array $seed): void
     {
+        $seen = [];
         foreach ($seed as $e) {
+            $seen[Manifest::key($e['type'], $e['id'])] = true;
+            $missing = false;
+            $entryExists = static function (string $type, string $id) use ($seen, &$missing): bool {
+                $exists = isset($seen[Manifest::key($type, $id)]);
+                $missing = $missing || !$exists;
+                return $exists;
+            };
             try {
-                $errors = $this->validator->validate($e['type'], $e['data'], $this->draft->mediaExists(...));
+                $errors = $this->validator->validate($e['type'], $e['data'], $this->draft->mediaExists(...), $entryExists);
             } catch (UnknownType $t) {
                 throw new \RuntimeException("Seed entry {$e['type']}/{$e['id']} in {$this->p->seedFile()}: {$t->getMessage()}", 0, $t);
             }
             if ($errors !== []) {
                 $problems = implode('; ', array_map(static fn ($f) => "$f->path: $f->message", $errors));
-                throw new \RuntimeException("Seed entry {$e['type']}/{$e['id']} does not fit the schema ({$this->p->seedFile()}): $problems");
+                throw new \RuntimeException("Seed entry {$e['type']}/{$e['id']} does not fit the schema ({$this->p->seedFile()}): $problems"
+                    . ($missing ? ' (a seed entry may refer only to itself and to entries above it)' : ''));
             }
         }
     }
