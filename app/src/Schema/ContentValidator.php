@@ -12,6 +12,8 @@ final class ContentValidator
 {
     private const string BASE = 'https://chat-cms.invalid/types/';
     private const string MEDIA_ID = '/^m_[0-9a-f]{12}$/';
+    private const string ENTRY_ID = '/^[a-z0-9-]{1,64}$/D';
+    private const string DATE_MESSAGE = 'must be a date like 2027-06-12';
     private const string LINK_MESSAGE = 'must be a link starting with https://, http://, mailto:, tel: or /';
 
     private Validator $validator;
@@ -25,9 +27,10 @@ final class ContentValidator
 
     /**
      * @param callable(string $mediaId): bool $mediaExists
+     * @param null|callable(string $type, string $id): bool $entryExists null: no entry exists, so every reference is refused
      * @return list<FieldError> empty when valid
      */
-    public function validate(string $type, array $data, callable $mediaExists): array
+    public function validate(string $type, array $data, callable $mediaExists, ?callable $entryExists = null): array
     {
         $def = $this->schema->type($type);
         $uri = $this->register($def);
@@ -41,7 +44,13 @@ final class ContentValidator
                 $errors[] = $e;
             }
         }
-        $this->checkLinks($root, $value, '', $errors);
+        $entryExists ??= static fn (string $type, string $id): bool => false;
+        self::walk($root, $value, '', static function (object $node, string $v, string $path) use ($entryExists, &$errors): void {
+            $message = self::stringProblem($node, $v, $entryExists);
+            if ($message !== null) {
+                $errors[] = new FieldError($path, $message);
+            }
+        });
         foreach ($def->mediaPaths as $mediaPath) {
             $this->checkMedia($data, array_values(array_filter(explode('/', $mediaPath), 'strlen')), '', $mediaExists, $errors);
         }
@@ -55,13 +64,31 @@ final class ContentValidator
         return $errors;
     }
 
+    /**
+     * The entries that $data refers to, in document order. Data that does not fit the schema is no problem: whatever is
+     * not a string where a reference belongs is skipped.
+     *
+     * @return list<array{path: string, type: string, id: string}>
+     */
+    public function references(string $type, array $data): array
+    {
+        $this->register($this->schema->type($type));
+        $out = [];
+        self::walk($this->schemas[$type], json_decode(json_encode($data, JSON_THROW_ON_ERROR), false), '', static function (object $node, string $v, string $path) use (&$out): void {
+            if (isset($node->{'x-reference'})) {
+                $out[] = ['path' => $path, 'type' => $node->{'x-reference'}, 'id' => $v];
+            }
+        });
+        return $out;
+    }
+
     private function register(TypeDef $def): string
     {
         $uri = self::BASE . $def->name . '.json';
         if (!isset($this->schemas[$def->name])) {
             $original = json_decode(json_encode($def->jsonSchema, JSON_THROW_ON_ERROR), false);
             $this->schemas[$def->name] = $original;
-            // `format: url|path` is checked by checkLinks(), so opis must not see it.
+            // `format: url|path|date` is checked by stringProblem(), so opis must not see it.
             $this->validator->resolver()->registerRaw(self::stripFormats(json_decode(json_encode($def->jsonSchema, JSON_THROW_ON_ERROR), false)), $uri);
         }
         return $uri;
@@ -268,31 +295,63 @@ final class ContentValidator
         return [$allowed, $match];
     }
 
-    /** @param list<FieldError> $errors */
-    private function checkLinks(object $schema, mixed $data, string $path, array &$errors): void
+    /**
+     * Calls $visit(schema node, value, path) for every string in $data that the schema describes, in document order.
+     *
+     * @param \Closure(object, string, string): void $visit
+     */
+    private static function walk(object $schema, mixed $data, string $path, \Closure $visit): void
     {
-        $format = $schema->format ?? null;
-        if (is_string($data) && ($format === 'url' || $format === 'path') && !self::validLink($data, $format === 'url')) {
-            $errors[] = new FieldError($path, self::LINK_MESSAGE);
-        }
-        if (is_object($data)) {
-            foreach ((array) ($schema->properties ?? []) as $name => $sub) {
-                if (is_object($sub) && property_exists($data, (string) $name)) {
-                    $this->checkLinks($sub, $data->{$name}, $path . '/' . $name, $errors);
-                }
-            }
-            if (isset($schema->oneOf) && is_string($data->type ?? null)) {
-                foreach ($schema->oneOf as $branch) {
-                    if (($branch->properties->type->const ?? null) === $data->type) {
-                        $this->checkLinks($branch, $data, $path, $errors);
-                    }
-                }
-            }
+        if (is_string($data)) {
+            $visit($schema, $data, $path);
+        } elseif (is_object($data)) {
+            self::walkObject($schema, $data, $path, $visit);
         } elseif (is_array($data) && isset($schema->items) && is_object($schema->items)) {
             foreach ($data as $i => $item) {
-                $this->checkLinks($schema->items, $item, "$path/$i", $errors);
+                self::walk($schema->items, $item, "$path/$i", $visit);
             }
         }
+    }
+
+    /** walk() for an object: each known property, then the oneOf branch its `type` names. */
+    private static function walkObject(object $schema, object $data, string $path, \Closure $visit): void
+    {
+        foreach ((array) ($schema->properties ?? []) as $name => $sub) {
+            if (is_object($sub) && property_exists($data, (string) $name)) {
+                self::walk($sub, $data->{$name}, $path . '/' . $name, $visit);
+            }
+        }
+        if (isset($schema->oneOf) && is_string($data->type ?? null)) {
+            foreach ($schema->oneOf as $branch) {
+                if (($branch->properties->type->const ?? null) === $data->type) {
+                    self::walk($branch, $data, $path, $visit);
+                }
+            }
+        }
+    }
+
+    /** What JSON Schema cannot say about a string: links, real dates and references that exist. */
+    private static function stringProblem(object $node, string $value, callable $entryExists): ?string
+    {
+        $format = $node->format ?? null;
+        if ($format === 'url' || $format === 'path') {
+            return self::validLink($value, $format === 'url') ? null : self::LINK_MESSAGE;
+        }
+        if ($format === 'date') {
+            return self::isDate($value) ? null : self::DATE_MESSAGE;
+        }
+        $to = $node->{'x-reference'} ?? null;
+        // an id of the wrong form already fails the pattern
+        if ($to === null || preg_match(self::ENTRY_ID, $value) !== 1 || $entryExists($to, $value)) {
+            return null;
+        }
+        return "$to '$value' does not exist";
+    }
+
+    /** Whether $value is a real calendar date written YYYY-MM-DD. */
+    public static function isDate(string $value): bool
+    {
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
     }
 
     private static function validLink(string $value, bool $allowAbsolute): bool
