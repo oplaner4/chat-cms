@@ -23,12 +23,15 @@ final class S3Store implements MediaStore
 {
     private const int SWEEP_EVERY = 86400;
 
+    private readonly IncomingUploads $incoming;
+
     /** @param ?Bucket $private the bucket of the listed downloads and of `incoming/`; null: `$bucket` holds them */
     public function __construct(
         private readonly Bucket $bucket,
         private readonly string $prefix = '',
         private readonly ?Bucket $private = null,
     ) {
+        $this->incoming = new IncomingUploads($this->incomingBucket(), $prefix);
     }
 
     /**
@@ -158,9 +161,7 @@ final class S3Store implements MediaStore
     }
 
     /**
-     * Writes `<prefix>incoming/.probe-<16 hex>` (text/plain) in the incoming bucket, calls `$check` with its key
-     * without the prefix and returns what it returns. The probe is deleted in every case; a delete that fails is left
-     * to the incoming sweep. Like every `incoming/` object it is never listed as media.
+     * Calls `$check` with the key (without the prefix) of a probe object under `incoming/`; see IncomingUploads.
      * @template T
      * @param \Closure(string): T $check
      * @return T
@@ -168,63 +169,47 @@ final class S3Store implements MediaStore
      */
     public function withIncomingProbe(\Closure $check): mixed
     {
-        $path = 'incoming/.probe-' . bin2hex(random_bytes(8));
-        $bucket = $this->incomingBucket();
-        try {
-            $bucket->put($this->prefix . $path, 'probe', 'text/plain');
-            return $check($path);
-        } finally {
-            try {
-                $bucket->delete([$this->prefix . $path]);
-            } catch (\Throwable) {
-                // the first error is the one to report; the sweep removes what is left
-            }
-        }
+        return $this->incoming->withProbe($check);
     }
 
-    /** `<prefix>incoming/<upload id>/<32 random hex>`: where a direct upload's bytes arrive, in the incoming bucket. */
+    /** A new key for the bytes of a direct upload, in the incoming bucket. */
     public function incomingKey(string $uploadId): string
     {
-        if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $uploadId) !== 1) {
-            throw new \InvalidArgumentException('Not an upload id');
-        }
-        return $this->prefix . "incoming/$uploadId/" . bin2hex(random_bytes(16));
+        return $this->incoming->key($uploadId);
     }
 
-    /** A link that writes `$key` of the incoming bucket with exactly `$size` bytes (see Bucket::signedPut). */
+    /** A link that writes `$key` of the incoming bucket with exactly `$size` bytes. */
     public function signedPut(string $key, int $size, int $ttl): string
     {
-        return $this->incomingBucket()->signedPut($key, $size, $ttl);
+        return $this->incoming->signedPut($key, $size, $ttl);
+    }
+
+    /**
+     * The object a direct upload left at `$key`, for the content check.
+     * @throws MediaRejected when there is no object, or one of another size
+     * @throws StorageError
+     */
+    public function incoming(string $key, ?string $name, int $size): IncomingObject
+    {
+        return $this->incoming->arrived($key, $name, $size);
+    }
+
+    /** Deletes a direct upload's object; a missing one is fine. */
+    public function dropIncoming(string $key): void
+    {
+        $this->incoming->drop($key);
+    }
+
+    /** Deletes every object under `<prefix>incoming/` changed before `$olderThan` (unix time); returns how many. */
+    public function sweepIncoming(int $olderThan): int
+    {
+        return $this->incoming->sweep($olderThan);
     }
 
     /** A link that reads the listed download `$name` of `$id` for `$ttl` seconds. */
     public function signedGet(string $id, string $name, int $ttl): string
     {
         return $this->bucketOf(MediaTier::Private)->signedGet($this->key(MediaTier::Private, $id, $name), $ttl);
-    }
-
-    /**
-     * The object a direct upload left at `$key`, for the content check. Its MD5 is the ETag when that is one (a plain
-     * PUT); otherwise the object is streamed once through both hashes, never held.
-     * @throws MediaRejected when there is no object, or one of another size
-     * @throws StorageError
-     */
-    public function incoming(string $key, ?string $name, int $size): IncomingObject
-    {
-        $bucket = $this->incomingBucket();
-        $info = $bucket->head($key);
-        if ($info === null) {
-            throw new MediaRejected('not_uploaded', 'No file has arrived for this upload link yet. Upload the file first, then complete the upload.');
-        }
-        if ($info->size !== $size) {
-            throw new MediaRejected('empty', 'The file did not arrive completely. Please try again.');
-        }
-        $md5 = trim($info->etag, '"');
-        $sha256 = null;
-        if (preg_match('/^[0-9a-f]{32}$/D', $md5) !== 1) {
-            [$sha256, $md5] = self::hashes($bucket, $key, $size, $info->etag);
-        }
-        return new IncomingObject($key, $name, $size, $sha256, $md5, $info->etag, new ObjectSource($bucket, $key, $size, $info->etag));
     }
 
     /**
@@ -250,53 +235,7 @@ final class S3Store implements MediaStore
             $this->bucketOf($tier)->put($this->key($tier, $id, $name), $bytes, $type, $disposition, $onProgress);
             $progress();
         };
-        return new class ($keep, $put) implements MediaSink {
-            public function __construct(private readonly \Closure $keep, private readonly \Closure $put)
-            {
-            }
-
-            public function keep(string $name): void
-            {
-                ($this->keep)($name);
-            }
-
-            public function encode(string $name, \Closure $write): int
-            {
-                ob_start();
-                try {
-                    $ok = $write(null);
-                } finally {
-                    $bytes = (string) ob_get_clean();
-                }
-                if (!$ok || $bytes === '') {
-                    return 0;
-                }
-                ($this->put)($name, $bytes);
-                return strlen($bytes);
-            }
-        };
-    }
-
-    /** Deletes a direct upload's object; a missing one is fine. */
-    public function dropIncoming(string $key): void
-    {
-        $this->incomingBucket()->delete([$key]);
-    }
-
-    /** Deletes every object under `<prefix>incoming/` changed before `$olderThan` (unix time); returns how many. */
-    public function sweepIncoming(int $olderThan): int
-    {
-        $bucket = $this->incomingBucket();
-        $old = [];
-        foreach ($bucket->list($this->prefix . 'incoming/') as $info) {
-            if ($info->modified < $olderThan) {
-                $old[] = $info->key;
-            }
-        }
-        if ($old !== []) {
-            $bucket->delete($old);
-        }
-        return count($old);
+        return new S3Sink($keep, $put);
     }
 
     /** @throws StorageError */
@@ -317,31 +256,6 @@ final class S3Store implements MediaStore
             throw $e;
         }
         $bucket->delete([$key]);
-    }
-
-    /**
-     * SHA-256 and MD5 of the object, streamed once; read only while it has the ETag the HEAD gave.
-     * @return array{string, string}
-     * @throws StorageError `changed` when it was replaced or removed meanwhile
-     */
-    private static function hashes(Bucket $bucket, string $key, int $size, string $etag): array
-    {
-        $fetched = $bucket->get($key, ifMatch: $etag);
-        if ($fetched->status !== 200) {
-            throw new StorageError('changed', "The object changed before it was read (HTTP {$fetched->status})");
-        }
-        $sha256 = hash_init('sha256');
-        $md5 = hash_init('md5');
-        $read = 0;
-        foreach ($fetched->chunks as $chunk) {
-            hash_update($sha256, $chunk);
-            hash_update($md5, $chunk);
-            $read += strlen($chunk);
-        }
-        if ($read !== $size) {
-            throw new StorageError('changed', "The object changed while it was read: $read bytes, $size expected");
-        }
-        return [hash_final($sha256), hash_final($md5)];
     }
 
     /**
