@@ -27,7 +27,8 @@ final class Instructions
 
     public const string TEXT = <<<'TXT'
         You manage the content of a website. Call describe_site first: it lists the content types, blocks, pages, the site guidelines and what is live.
-        Content is pages made of blocks; layout and design are not editable.
+        Content is pages made of blocks, and on some sites collections: records without a page of their own (such as events) that templates list where they belong, so one change can show on several pages. Layout and design are not editable.
+        Find entries with list_entries. Create an entry before you refer to it from another one.
         Edits go to a shared draft that other people may be editing too. Always pass base_version from get_entry when you save, patch or delete. On a Conflict, re-read the entry and merge your change into the latest version.
         Use preview and show the user the link before publishing.
         Ask the user before you call publish, rollback or delete_entry.

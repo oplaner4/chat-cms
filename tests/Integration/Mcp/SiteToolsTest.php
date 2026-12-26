@@ -6,6 +6,8 @@ namespace ChatCms\Tests\Integration\Mcp;
 
 use ChatCms\Mcp\Instructions;
 use ChatCms\Media\MediaLimits;
+use ChatCms\Tests\Support\Actors;
+use ChatCms\Tests\Support\EventsSchema;
 use ChatCms\Tests\Support\McpHarness;
 use PHPUnit\Framework\TestCase;
 
@@ -39,6 +41,50 @@ final class SiteToolsTest extends TestCase
         self::assertFalse($r['code_changed']);
         self::assertSame(['max_patch_ops' => 100, 'markdown_max_length' => 50000], $r['limits']);
         self::assertIsInt($r['draft_revision']);
+    }
+
+    public function test_describe_site_counts_entries(): void
+    {
+        $h = McpHarness::create(types: EventsSchema::types());
+        try {
+            foreach (['a', 'b', 'c'] as $id) {
+                $h->app->draft->save(Actors::editor(), 'event', $id, ['title' => $id, 'date' => '2027-01-01'], null);
+            }
+            $r = $h->call('describe_site')['structured'];
+            self::assertSame(['page' => 2, 'venue' => 0, 'event' => 3], $r['entry_counts']);
+            self::assertSame([], $r['pages_omitted']);
+            self::assertSame(['page/home', 'page/about'], array_column($r['pages'], 'key'));
+        } finally {
+            $h->destroy();
+        }
+    }
+
+    public function test_describe_site_leaves_out_types_with_more_than_50_pages(): void
+    {
+        $h = McpHarness::create(types: ['news' => ['kind' => 'page', 'template' => 'page.html.twig', 'fields' => ['title' => ['type' => 'string']]]]);
+        try {
+            for ($i = 1; $i <= 50; $i++) {
+                $h->app->draft->save(Actors::editor(), 'news', "n$i", ['slug' => "n$i", 'title' => "N$i"], null);
+            }
+            $r = $h->call('describe_site')['structured'];
+            self::assertCount(52, $r['pages']);
+            self::assertSame([], $r['pages_omitted']);
+
+            $h->app->draft->save(Actors::editor(), 'news', 'n51', ['slug' => 'n51'], null);
+            $r = $h->call('describe_site')['structured'];
+            self::assertSame(['page/home', 'page/about'], array_column($r['pages'], 'key'));
+            self::assertSame(['news'], $r['pages_omitted']);
+            self::assertSame(51, $r['entry_counts']['news']);
+        } finally {
+            $h->destroy();
+        }
+    }
+
+    public function test_instructions_explain_collections(): void
+    {
+        foreach (['collection', 'list_entries', 'Create an entry before you refer to it'] as $part) {
+            self::assertStringContainsString($part, Instructions::TEXT);
+        }
     }
 
     public function test_describe_site_as_editor(): void
@@ -77,6 +123,6 @@ final class SiteToolsTest extends TestCase
         foreach (['describe_site', 'base_version', 'preview', 'publish', 'rollback', 'delete_entry', 'Conflict', 'request_upload', 'check_upload', 'alt text', 'delete_media', 'purge_media', 'list_users', 'add_user', 'set_user_role', 'remove_user'] as $w) {
             self::assertStringContainsString($w, Instructions::TEXT);
         }
-        self::assertLessThanOrEqual(1200, strlen(Instructions::TEXT));
+        self::assertLessThanOrEqual(1450, strlen(Instructions::TEXT));
     }
 }

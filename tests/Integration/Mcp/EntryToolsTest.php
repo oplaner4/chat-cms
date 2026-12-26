@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Integration\Mcp;
 
+use ChatCms\Tests\Support\EventsSchema;
 use ChatCms\Tests\Support\McpHarness;
 use PHPUnit\Framework\TestCase;
 
@@ -140,6 +141,22 @@ final class EntryToolsTest extends TestCase
         self::assertSame('about', $by['about']['slug']);
         self::assertSame(['key', 'type', 'id', 'version', 'changed', 'last_by', 'slug'], array_keys($by['about']));
         self::assertCount(4, $this->h->call('list_entries')['structured']['entries']);
+    }
+
+    public function test_deleting_a_referenced_entry_is_a_clear_tool_error(): void
+    {
+        $h = McpHarness::create(types: EventsSchema::types());
+        try {
+            $h->call('save_entry', ['type' => 'venue', 'id' => 'hall', 'data' => ['name' => 'Hall']]);
+            $h->call('save_entry', ['type' => 'event', 'id' => 'a', 'data' => ['title' => 'A', 'date' => '2027-01-01', 'venue' => 'hall']]);
+            $r = $h->call('delete_entry', ['type' => 'venue', 'id' => 'hall', 'base_version' => 1]);
+            self::assertTrue($r['is_error']);
+            self::assertSame('EntryInUse', $r['structured']['error']);
+            self::assertSame(['entry' => 'venue/hall', 'used_by' => ['event/a']], $r['structured']['details']);
+            self::assertStringContainsString('EntryInUse', $h->definition('delete_entry')->description);
+        } finally {
+            $h->destroy();
+        }
     }
 
     public function test_empty_data_is_an_object_in_results(): void
