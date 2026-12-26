@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ChatCms\Tests\Integration\Auth;
 
+use ChatCms\Auth\CurlTransport;
 use ChatCms\Auth\FetchResult;
 use ChatCms\Auth\SafeFetcher;
 use ChatCms\Error\FetchRefused;
@@ -234,11 +235,10 @@ final class SafeFetcherTest extends TestCase
             if (!$up) {
                 self::markTestSkipped('local server did not start');
             }
-            $transport = new \ReflectionMethod(SafeFetcher::class, 'curlTransport');
             $readOnly = fopen(__FILE__, 'r');
             $thrown = null;
             try {
-                $transport->invoke(null, "http://127.0.0.1:$port/", '127.0.0.1', $port, [
+                CurlTransport::get("http://127.0.0.1:$port/", '127.0.0.1', $port, [
                     'host' => '127.0.0.1', 'max_bytes' => 100_000, 'timeout_ms' => 5000, 'allow_http' => true, 'sink' => $readOnly,
                 ]);
             } catch (\RuntimeException $e) {
