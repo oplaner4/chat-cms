@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ChatCms\Schema;
 
 use ChatCms\Render\Links;
-use Opis\JsonSchema\Errors\ValidationError;
 use Opis\JsonSchema\Validator;
 
 final class ContentValidator
@@ -35,17 +34,17 @@ final class ContentValidator
         $def = $this->schema->type($type);
         $uri = $this->register($def);
         $root = $this->schemas[$type];
-        $value = self::objectify($root, json_decode(json_encode($data, JSON_THROW_ON_ERROR), false));
+        $value = SchemaWalker::objectify($root, json_decode(json_encode($data, JSON_THROW_ON_ERROR), false));
 
         $errors = [];
         $result = $this->validator->validate($value, $uri);
         if (!$result->isValid() && $result->error() !== null) {
-            foreach ($this->flatten($result->error(), $root, $value) as $e) {
+            foreach (ValidationErrors::flatten($result->error(), $root, $value) as $e) {
                 $errors[] = $e;
             }
         }
         $entryExists ??= static fn (string $type, string $id): bool => false;
-        self::walk($root, $value, '', static function (object $node, string $v, string $path) use ($entryExists, &$errors): void {
+        SchemaWalker::walk($root, $value, '', static function (object $node, string $v, string $path) use ($entryExists, &$errors): void {
             $message = self::stringProblem($node, $v, $entryExists);
             if ($message !== null) {
                 $errors[] = new FieldError($path, $message);
@@ -74,7 +73,7 @@ final class ContentValidator
     {
         $this->register($this->schema->type($type));
         $out = [];
-        self::walk($this->schemas[$type], json_decode(json_encode($data, JSON_THROW_ON_ERROR), false), '', static function (object $node, string $v, string $path) use (&$out): void {
+        SchemaWalker::walk($this->schemas[$type], json_decode(json_encode($data, JSON_THROW_ON_ERROR), false), '', static function (object $node, string $v, string $path) use (&$out): void {
             if (isset($node->{'x-reference'})) {
                 $out[] = ['path' => $path, 'type' => $node->{'x-reference'}, 'id' => $v];
             }
@@ -89,245 +88,9 @@ final class ContentValidator
             $original = json_decode(json_encode($def->jsonSchema, JSON_THROW_ON_ERROR), false);
             $this->schemas[$def->name] = $original;
             // `format: url|path|date` is checked by stringProblem(), so opis must not see it.
-            $this->validator->resolver()->registerRaw(self::stripFormats(json_decode(json_encode($def->jsonSchema, JSON_THROW_ON_ERROR), false)), $uri);
+            $this->validator->resolver()->registerRaw(SchemaWalker::stripFormats(json_decode(json_encode($def->jsonSchema, JSON_THROW_ON_ERROR), false)), $uri);
         }
         return $uri;
-    }
-
-    /** An empty PHP array is `[]` after decoding; where the schema wants an object it must be `{}`. */
-    private static function objectify(object $schema, mixed $data): mixed
-    {
-        if (is_array($data)) {
-            return self::objectifyArray($schema, $data);
-        }
-        if (is_object($data)) {
-            $data = self::objectifyObject($schema, $data);
-        }
-        return $data;
-    }
-
-    /**
-     * objectify() for decoded array data: `{}` where the schema wants an object, else each item.
-     *
-     * @param array<mixed> $data
-     */
-    private static function objectifyArray(object $schema, array $data): mixed
-    {
-        if ($data === [] && (($schema->type ?? null) === 'object' || isset($schema->properties))) {
-            return new \stdClass();
-        }
-        if (isset($schema->items) && is_object($schema->items)) {
-            foreach ($data as $i => $item) {
-                $data[$i] = self::objectify($schema->items, $item);
-            }
-        }
-        return $data;
-    }
-
-    /** objectify() for decoded object data: each known property, then the oneOf branch its `type` names. */
-    private static function objectifyObject(object $schema, object $data): mixed
-    {
-        foreach ((array) ($schema->properties ?? []) as $name => $sub) {
-            if (is_object($sub) && property_exists($data, (string) $name)) {
-                $data->{$name} = self::objectify($sub, $data->{$name});
-            }
-        }
-        if (isset($schema->oneOf) && is_string($data->type ?? null)) {
-            foreach ($schema->oneOf as $branch) {
-                if (($branch->properties->type->const ?? null) === $data->type) {
-                    $data = self::objectify($branch, $data);
-                }
-            }
-        }
-        return $data;
-    }
-
-    private static function stripFormats(object $schema): object
-    {
-        if (isset($schema->format)) {
-            unset($schema->format);
-        }
-        foreach ((array) ($schema->properties ?? []) as $sub) {
-            if (is_object($sub)) {
-                self::stripFormats($sub);
-            }
-        }
-        if (isset($schema->items) && is_object($schema->items)) {
-            self::stripFormats($schema->items);
-        }
-        foreach ($schema->oneOf ?? [] as $sub) {
-            if (is_object($sub)) {
-                self::stripFormats($sub);
-            }
-        }
-        return $schema;
-    }
-
-    /** @return list<FieldError> */
-    private function flatten(ValidationError $error, object $root, mixed $rootData): array
-    {
-        $path = self::pointer($error->data()->fullPath());
-        if ($error->keyword() === 'oneOf') {
-            return $this->oneOf($error, $root, $rootData, $path);
-        }
-        $subs = $error->subErrors();
-        if ($subs !== []) {
-            return $this->flattenAll($subs, $root, $rootData);
-        }
-        return self::leaf($error, $root, $path);
-    }
-
-    /**
-     * @param list<ValidationError> $errors
-     * @return list<FieldError>
-     */
-    private function flattenAll(array $errors, object $root, mixed $rootData): array
-    {
-        $out = [];
-        foreach ($errors as $sub) {
-            array_push($out, ...$this->flatten($sub, $root, $rootData));
-        }
-        return $out;
-    }
-
-    /** @return list<FieldError> an error without sub-errors, as field errors */
-    private static function leaf(ValidationError $error, object $root, string $path): array
-    {
-        $args = $error->args();
-        $schema = self::navigate($root, $error->schema()->info()->path() ?? []);
-        return match ($error->keyword()) {
-            'required' => array_map(
-                static fn ($name) => new FieldError("$path/$name", 'is required'),
-                (array) ($args['missing'] ?? []),
-            ),
-            'additionalProperties' => array_map(
-                static fn ($name) => new FieldError("$path/$name", 'is not allowed'),
-                (array) ($args['properties'] ?? []),
-            ),
-            default => [new FieldError($path, self::message($error->keyword(), $args, $schema) ?? $error->message())],
-        };
-    }
-
-    /**
-     * Our wording for a single-value keyword; null keeps the validator's own message.
-     *
-     * @param array<string, mixed> $args
-     */
-    private static function message(string $keyword, array $args, mixed $schema): ?string
-    {
-        return match ($keyword) {
-            'type' => self::typeMessage($schema, $args),
-            'maxLength' => "must be at most {$args['max']} characters",
-            'minLength' => "must be at least {$args['min']} characters",
-            'minItems' => "must have at least {$args['min']} items",
-            'maxItems' => "must have at most {$args['max']} items",
-            'enum' => 'must be one of: ' . implode(', ', array_map(self::show(...), (array) ($schema->enum ?? []))),
-            'const' => 'must be one of: ' . self::show($schema->const ?? null),
-            'pattern' => 'has an invalid format',
-            default => null,
-        };
-    }
-
-    /** @param array<string, mixed> $args */
-    private static function typeMessage(mixed $schema, array $args): string
-    {
-        $types = (array) ($schema->type ?? $args['expected'] ?? []);
-        $names = array_map(static fn ($t) => (in_array($t, ['array', 'object', 'integer'], true) ? 'an ' : 'a ') . $t, $types);
-        return 'must be ' . implode(' or ', $names);
-    }
-
-    /** @return list<FieldError> */
-    private function oneOf(ValidationError $error, object $root, mixed $rootData, string $path): array
-    {
-        $schemaPath = $error->schema()->info()->path() ?? [];
-        $node = self::navigate($root, $schemaPath);
-        $branches = is_object($node) ? ($node->oneOf ?? []) : [];
-        $given = self::blockType(self::dataAt($rootData, $error->data()->fullPath()));
-        [$allowed, $match] = self::branchTypes($branches, $given);
-        if ($match === null) {
-            $label = $given === null ? 'missing type' : "unknown block type '$given'";
-            return [new FieldError($path, "$label; allowed: " . implode(', ', $allowed))];
-        }
-        $prefix = [...$schemaPath, 'oneOf', $match];
-        $out = $this->flattenAll($error->subErrors(), $root, $rootData);
-        // keep only the errors produced by the matching branch
-        $keep = [];
-        foreach ($error->subErrors() as $sub) {
-            if (self::startsWith($sub->schema()->info()->path() ?? [], $prefix)) {
-                array_push($keep, ...$this->flatten($sub, $root, $rootData));
-            }
-        }
-        return $keep !== [] ? $keep : $out;
-    }
-
-    /** @param list<string|int> $fullPath */
-    private static function dataAt(mixed $data, array $fullPath): mixed
-    {
-        foreach ($fullPath as $seg) {
-            $data = is_array($data) ? ($data[$seg] ?? null) : ($data->$seg ?? null);
-        }
-        return $data;
-    }
-
-    private static function blockType(mixed $data): ?string
-    {
-        return is_object($data) && isset($data->type) && is_string($data->type) ? $data->type : null;
-    }
-
-    /**
-     * The block types the oneOf branches allow, and the index of the branch for $given (the last one wins).
-     *
-     * @return array{0: list<string>, 1: int|string|null}
-     */
-    private static function branchTypes(mixed $branches, ?string $given): array
-    {
-        $allowed = [];
-        $match = null;
-        foreach ($branches as $i => $branch) {
-            $const = $branch->properties->type->const ?? null;
-            if (is_string($const)) {
-                $allowed[] = $const;
-                if ($const === $given) {
-                    $match = $i;
-                }
-            }
-        }
-        return [$allowed, $match];
-    }
-
-    /**
-     * Calls $visit(schema node, value, path) for every string in $data that the schema describes, in document order.
-     *
-     * @param \Closure(object, string, string): void $visit
-     */
-    private static function walk(object $schema, mixed $data, string $path, \Closure $visit): void
-    {
-        if (is_string($data)) {
-            $visit($schema, $data, $path);
-        } elseif (is_object($data)) {
-            self::walkObject($schema, $data, $path, $visit);
-        } elseif (is_array($data) && isset($schema->items) && is_object($schema->items)) {
-            foreach ($data as $i => $item) {
-                self::walk($schema->items, $item, "$path/$i", $visit);
-            }
-        }
-    }
-
-    /** walk() for an object: each known property, then the oneOf branch its `type` names. */
-    private static function walkObject(object $schema, object $data, string $path, \Closure $visit): void
-    {
-        foreach ((array) ($schema->properties ?? []) as $name => $sub) {
-            if (is_object($sub) && property_exists($data, (string) $name)) {
-                self::walk($sub, $data->{$name}, $path . '/' . $name, $visit);
-            }
-        }
-        if (isset($schema->oneOf) && is_string($data->type ?? null)) {
-            foreach ($schema->oneOf as $branch) {
-                if (($branch->properties->type->const ?? null) === $data->type) {
-                    self::walk($branch, $data, $path, $visit);
-                }
-            }
-        }
     }
 
     /** What JSON Schema cannot say about a string: links, real dates and references that exist. */
@@ -382,35 +145,5 @@ final class ContentValidator
         } elseif (array_key_exists($seg, $data)) {
             $this->checkMedia($data[$seg], $segments, "$path/$seg", $exists, $errors);
         }
-    }
-
-    /** @param list<string|int> $segments */
-    private static function pointer(array $segments): string
-    {
-        return $segments === [] ? '' : '/' . implode('/', $segments);
-    }
-
-    /** @param list<string|int> $path */
-    private static function navigate(object $root, array $path): mixed
-    {
-        $node = $root;
-        foreach ($path as $seg) {
-            $node = is_array($node) ? ($node[$seg] ?? null) : ($node->$seg ?? null);
-            if ($node === null) {
-                return null;
-            }
-        }
-        return $node;
-    }
-
-    /** @param list<string|int> $path @param list<string|int> $prefix */
-    private static function startsWith(array $path, array $prefix): bool
-    {
-        return array_slice($path, 0, count($prefix)) === $prefix;
-    }
-
-    private static function show(mixed $v): string
-    {
-        return is_string($v) ? $v : json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 }
