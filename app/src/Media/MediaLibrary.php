@@ -38,6 +38,9 @@ final class MediaLibrary
 {
     private const string TYPE = 'media';
 
+    private MediaSweeper $sweeper;
+    private MediaDuplicates $duplicates;
+
     public function __construct(
         private Paths $p,
         private MediaStore $store,
@@ -49,13 +52,15 @@ final class MediaLibrary
         private MediaReferences $refs,
         private WriteLock $lock,
         private AuditLog $audit,
-        private Clock $clock,
+        Clock $clock,
         /** @var (\Closure(): string)|null a source of candidate ids; only tests set it, otherwise random */
         private ?\Closure $idSource = null,
         private Intake $intake = new Intake(),
         /** the bucket direct uploads arrive in (access 'direct'); null otherwise, and addObject() is refused */
         private ?S3Store $direct = null,
     ) {
+        $this->sweeper = new MediaSweeper($p, $store, $draft, $e, $refs, $lock, $clock);
+        $this->duplicates = new MediaDuplicates($p, $store, $draft, $e);
     }
 
     /**
@@ -226,7 +231,7 @@ final class MediaLibrary
      */
     private function dedupe(Actor $a, ?string $sha256, string $md5, bool $private, array $warnings, array $details): ?AddResult
     {
-        $dup = $this->findDuplicate($sha256, $md5, $private);
+        $dup = $this->duplicates->find($sha256, $md5, $private);
         if ($dup === null) {
             return null;
         }
@@ -441,113 +446,19 @@ final class MediaLibrary
     }
 
     /**
-     * Deletes media never referenced by any non-media version whose first version is older than 7 days
-     * (also removing it from the draft), and clears stale staging folders (older than 1 hour). The store is listed
-     * before the write lock is taken (a bucket listing may take long, and chat saves wait for the lock); each listed
-     * id is then judged under the lock by what the references and entries say at that moment.
+     * Deletes media nothing referred to for 7 days, and stale staging folders (see MediaSweeper).
      * @return list<string> swept ids
      * @throws S3\StorageError when the bucket cannot be listed: nothing is swept then
      */
     public function sweepAbandoned(): array
     {
-        $stored = $this->store->stored();
-        return $this->lock->run(function () use ($stored): array {
-            $cutoff = $this->clock->now()->modify('-7 days');
-            $referenced = $this->refs->everReferenced();
-            $swept = [];
-            foreach ($stored as $name => $storedAt) {
-                $name = (string) $name;
-                if (isset($referenced[$name]) || !$this->abandoned($name, $storedAt, $cutoff)) {
-                    continue;
-                }
-                $this->draft->removeMedia(null, $name, 'media.sweep', true);
-                try {
-                    $this->store->remove($name);
-                } catch (\RuntimeException) {
-                    continue;   // one stuck folder must not stop the sweep; the next run tries again
-                }
-                $swept[] = $name;
-            }
-            $this->clearStaleStaging();
-            return $swept;
-        });
+        return $this->sweeper->sweepAbandoned();
     }
 
-    /** Whether an unreferenced media folder is old enough to sweep. */
-    private function abandoned(string $id, int $storedAt, \DateTimeImmutable $cutoff): bool
-    {
-        $versions = $this->e->versions(self::TYPE, $id);
-        if ($versions === []) {
-            // Orphan folder without any entry: judged by the file system's own time, not the injected clock.
-            return $storedAt < time() - 7 * 86400;
-        }
-        // The latest version: media brought back by a re-upload gets a fresh 7 days.
-        try {
-            $latest = $this->e->get(self::TYPE, $id, $versions[count($versions) - 1]);
-            $created = $latest === null ? null : new \DateTimeImmutable($latest->meta->at);
-        } catch (\Throwable) {
-            $created = null;   // unreadable or malformed: keep it and carry on
-        }
-        return $created !== null && $created < $cutoff;
-    }
-
-    /**
-     * Removes staging folders untouched for 1 hour, in both staging locations (an upload in progress touches its own
-     * now and then).
-     */
+    /** Removes staging folders untouched for 1 hour (see MediaSweeper). */
     public function clearStaleStaging(): void
     {
-        $this->lock->run(function (): void {
-            $old = time() - 3600;
-            foreach ([$this->p->mediaStaging(), $this->p->filesStaging()] as $staging) {
-                foreach (is_dir($staging) ? (scandir($staging) ?: []) : [] as $name) {
-                    $path = "$staging/$name";
-                    if ($name !== '.' && $name !== '..' && !is_link($path) && is_dir($path) && (int) filemtime($path) < $old) {
-                        Fs::removeTree($path);
-                    }
-                }
-            }
-        });
-    }
-
-    /**
-     * A stored media entry in the same tier (checked or private) with these hashes whose folder still exists (a purged id is never reused);
-     * one in the draft wins. Caller holds the write lock.
-     */
-    private function findDuplicate(?string $sha256, string $md5, bool $private): ?EntryVersion
-    {
-        $dir = $this->p->entries() . '/' . self::TYPE;
-        $found = null;
-        foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $id) {
-            if (!Ids::isMediaId($id)) {
-                continue;
-            }
-            $versions = $this->e->versions(self::TYPE, $id);
-            $latest = $versions === [] ? null : $this->e->get(self::TYPE, $id, $versions[count($versions) - 1]);
-            if ($latest === null || !self::matches($latest->data, $sha256, $md5)
-                || (($latest->data['store'] ?? null) === 'private') !== $private
-                || $this->store->tierOf($id) === null) {
-                continue;
-            }
-            if ($this->draft->mediaExists($id)) {
-                return $latest;
-            }
-            $found ??= $latest;
-        }
-        return $found;
-    }
-
-    /**
-     * One rule on every path: when both the entry and the upload have a sha256, those decide; otherwise both must
-     * have an md5 and those must match (a direct upload only knows its md5).
-     * @param array<string,mixed> $data the entry's data
-     */
-    private static function matches(array $data, ?string $sha256, string $md5): bool
-    {
-        if (isset($data['sha256']) && $sha256 !== null) {
-            return $data['sha256'] === $sha256;
-        }
-        return isset($data['md5']) && $data['md5'] === $md5;
+        $this->sweeper->clearStaleStaging();
     }
 
     /** Caller holds the write lock. */
