@@ -71,8 +71,11 @@ final class EntryQuery
     public function apply(array $rows): array
     {
         $rows = array_values(array_filter($rows, $this->matches(...)));
-        usort($rows, $this->compare(...));
-        return ['rows' => array_slice($rows, $this->offset, $this->limit), 'total' => count($rows)];
+        $keys = array_map($this->keys(...), $rows);   // once per row, not once per comparison
+        $order = array_keys($rows);
+        usort($order, fn (int $a, int $b): int => $this->compare($keys[$a], $keys[$b]) ?: strcmp($rows[$a]['id'], $rows[$b]['id']));
+        $window = array_slice($order, $this->offset, $this->limit);
+        return ['rows' => array_map(static fn (int $i): array => $rows[$i], $window), 'total' => count($rows)];
     }
 
     /** @param array{id: string, data: array<string, mixed>} $row */
@@ -87,35 +90,52 @@ final class EntryQuery
     }
 
     /**
-     * @param array{id: string, data: array<string, mixed>} $a
-     * @param array{id: string, data: array<string, mixed>} $b
+     * What to compare of a row, for each sort field: text for strcmp(), a number or a boolean; null when it is missing.
+     *
+     * @param array{id: string, data: array<string, mixed>} $row
+     * @return list<string|int|float|bool|null>
+     */
+    private function keys(array $row): array
+    {
+        $out = [];
+        foreach ($this->sort as ['field' => $field, 'type' => $type]) {
+            $value = $field === '_id' ? $row['id'] : ($row['data'][$field] ?? null);
+            $out[] = match (true) {
+                $field === '_id' => $value,
+                self::problem($type, $value) !== null => null,
+                $type === 'string' => $this->textKey($value),
+                default => $value,
+            };
+        }
+        return $out;
+    }
+
+    private function textKey(string $text): string
+    {
+        $key = $this->collator?->getSortKey($text);
+        return is_string($key) ? $key : mb_strtolower($text, 'UTF-8');
+    }
+
+    /**
+     * @param list<string|int|float|bool|null> $a
+     * @param list<string|int|float|bool|null> $b
      */
     private function compare(array $a, array $b): int
     {
-        foreach ($this->sort as ['field' => $field, 'type' => $type, 'descending' => $descending]) {
-            $x = $field === '_id' ? $a['id'] : ($a['data'][$field] ?? null);
-            $y = $field === '_id' ? $b['id'] : ($b['data'][$field] ?? null);
-            $hasX = self::problem($type, $x) === null;
-            $hasY = self::problem($type, $y) === null;
-            if ($hasX !== $hasY) {
-                return $hasX ? -1 : 1;   // missing values are last in both directions
+        foreach ($this->sort as $i => ['descending' => $descending]) {
+            [$x, $y] = [$a[$i], $b[$i]];
+            if ($x === null || $y === null) {
+                if ($x === $y) {
+                    continue;
+                }
+                return $x === null ? 1 : -1;   // missing values are last in both directions
             }
-            $order = $hasX ? $this->order($field === '_id' ? 'date' : $type, $x, $y) : 0;
+            $order = is_string($x) ? strcmp($x, (string) $y) : $x <=> $y;
             if ($order !== 0) {
                 return $descending ? -$order : $order;
             }
         }
-        return strcmp($a['id'], $b['id']);
-    }
-
-    private function order(string $type, mixed $x, mixed $y): int
-    {
-        return match (true) {
-            $type === 'date' => strcmp($x, $y),
-            $type !== 'string' => $x <=> $y,
-            $this->collator !== null => (int) $this->collator->compare($x, $y),
-            default => strcmp(mb_strtolower($x, 'UTF-8'), mb_strtolower($y, 'UTF-8')),
-        };
+        return 0;
     }
 
     /** @return array<string, \Closure(mixed): bool> */

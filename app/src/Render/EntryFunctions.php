@@ -12,6 +12,11 @@ use Twig\Error\RuntimeError;
 /** The Twig functions entries() and entry(). A mistake in their arguments stops the render, it never gives an empty list. */
 final class EntryFunctions
 {
+    /** @var array<string, list<array<string, mixed>>> lists by type and options: a layout asks for the same one on every page */
+    private array $lists = [];
+    /** @var array<string, array<string, mixed>> views by type/id, shared by all lists */
+    private array $views = [];
+
     public function __construct(private readonly ContentSnapshot $c, private readonly string $prefix)
     {
     }
@@ -24,11 +29,15 @@ final class EntryFunctions
     {
         $def = $this->type('entries', $type);
         try {
-            $rows = EntryQuery::from($def, $options)->apply($this->c->entries($type))['rows'];
+            $query = EntryQuery::from($def, $options);
         } catch (QueryError $e) {
             throw new RuntimeError("entries('$type'): {$e->getMessage()}", previous: $e);
         }
-        return array_map(fn (array $row): array => EntryView::of($def, $row['id'], $row['data'], $this->prefix), $rows);
+        // options that EntryQuery accepts hold only text, numbers and booleans
+        return $this->lists["$type " . serialize($options)] ??= array_map(
+            fn (array $row): array => $this->view($def, $row['id'], $row['data']),
+            $query->apply($this->c->entries($type))['rows'],
+        );
     }
 
     /** @return array<string, mixed>|null null when $id is not the id of an entry of that type */
@@ -36,7 +45,16 @@ final class EntryFunctions
     {
         $def = $this->type('entry', $type);
         $data = is_string($id) ? $this->c->entry($type, $id) : null;
-        return $data === null ? null : EntryView::of($def, $id, $data, $this->prefix);
+        return $data === null ? null : $this->view($def, $id, $data);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function view(TypeDef $type, string $id, array $data): array
+    {
+        return $this->views["$type->name/$id"] ??= EntryView::of($type, $id, $data, $this->prefix);
     }
 
     private function type(string $function, string $name): TypeDef
