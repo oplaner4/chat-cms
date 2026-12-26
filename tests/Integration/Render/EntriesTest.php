@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace ChatCms\Tests\Integration\Render;
 
 use ChatCms\Error\RenderFailed;
+use ChatCms\Media\MediaUrl;
+use ChatCms\Render\ContentSnapshot;
+use ChatCms\Render\EntryFunctions;
 use ChatCms\Render\RenderMode;
+use ChatCms\Store\VersionMeta;
 use ChatCms\Tests\Support\Actors;
 use ChatCms\Tests\Support\EventsSchema;
 use ChatCms\Tests\Support\FixedClock;
@@ -130,6 +134,25 @@ final class EntriesTest extends TestCase
         $h = $this->render("{% extends 'layout.html.twig' %}{% block content %}{% for block in blocks %}{% include 'blocks/text.html.twig' with {block: block} only %}{% endfor %}{% endblock %}");
         self::assertSame('layout 4 block 4', $h);
         self::assertSame('404 4', $this->rendered(file: '404.html'));
+    }
+
+    /** A list in the layout is asked for once per page: it must not be sorted anew each time, or publishing gets slow. */
+    public function test_the_same_list_on_every_page_is_worked_out_once(): void
+    {
+        $m = $this->s->manifests->draft();
+        for ($i = 0; $i < 600; $i++) {
+            $data = ['title' => 'Title ' . $i * 7919 % 600, 'date' => sprintf('2027-%02d-%02d', $i % 12 + 1, $i % 28 + 1)];
+            $m->entries["event/e$i"] = $this->s->entries->append('event', "e$i", $data, new VersionMeta('t', 't', '2026-12-26T10:00:00Z', 'test'));
+        }
+        $functions = new EntryFunctions(ContentSnapshot::load($m, $this->s->entries, $this->s->schema, $this->s->validator, new MediaUrl()), '');
+        $start = hrtime(true);
+        for ($page = 0; $page < 600; $page++) {
+            $list = $functions->entries('event', ['sort' => ['-date', 'title'], 'limit' => 3]);
+        }
+        self::assertLessThan(1.0, (hrtime(true) - $start) / 1e9, 'seconds for 600 pages');
+        self::assertCount(3, $list);
+        self::assertCount(2, $functions->entries('event', ['sort' => ['-date', 'title'], 'limit' => 2]), 'other options are another list');
+        self::assertNotSame($list, $functions->entries('event', ['sort' => 'title', 'limit' => 3]));
     }
 
     /** @return list<array{string, string}> */
