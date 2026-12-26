@@ -7,6 +7,7 @@ namespace ChatCms\Tests\Unit\Mcp;
 use ChatCms\Draft\Change;
 use ChatCms\Error\Conflict;
 use ChatCms\Error\DraftHasChanges;
+use ChatCms\Error\EntryInUse;
 use ChatCms\Error\FetchRefused;
 use ChatCms\Error\Forbidden;
 use ChatCms\Error\MediaInUse;
@@ -62,6 +63,12 @@ final class ErrorPresenterTest extends TestCase
         $r = $this->p()->present(new MediaInUse('m_0123456789ab', ['page/about', 'page/home']));
         self::assertSame('MediaInUse', $r['error']);
         self::assertSame(['media_id' => 'm_0123456789ab', 'used_by' => ['page/about', 'page/home']], $r['details']);
+        $r = $this->p()->present(new EntryInUse('venue/hall', ['event/a', 'event/b']));
+        self::assertSame([
+            'error' => 'EntryInUse',
+            'message' => 'Entry venue/hall is still referenced in the draft by: event/a, event/b',
+            'details' => ['entry' => 'venue/hall', 'used_by' => ['event/a', 'event/b']],
+        ], $r);
         $r = $this->p()->present(new FetchRefused('address is not public'));
         self::assertSame(['error' => 'FetchRefused', 'message' => 'Fetch refused: address is not public', 'details' => []], $r);
     }
