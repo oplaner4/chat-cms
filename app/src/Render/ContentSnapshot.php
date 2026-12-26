@@ -13,6 +13,7 @@ use ChatCms\Schema\ContentValidator;
 use ChatCms\Schema\FieldError;
 use ChatCms\Schema\Kind;
 use ChatCms\Schema\SchemaRegistry;
+use ChatCms\Schema\TypeDef;
 use ChatCms\Store\EntryStore;
 use ChatCms\Store\Manifest;
 
@@ -28,6 +29,8 @@ final class ContentSnapshot
      * @param array<string, string> $redirects
      * @param array<string, string> $templates page type => template
      * @param array<string, string> $slugs slug => entry key
+     * @param array<string, TypeDef> $types the page and collection types
+     * @param array<string, array<array-key, array>> $entries page or collection type => id => data, sorted by id
      */
     private function __construct(
         public readonly string $releaseId,
@@ -37,6 +40,8 @@ final class ContentSnapshot
         private array $redirects,
         private array $templates,
         private array $slugs,
+        private array $types,
+        private array $entries,
         public readonly MediaUrl $urls,
     ) {
     }
@@ -45,12 +50,14 @@ final class ContentSnapshot
     public static function load(Manifest $m, EntryStore $e, SchemaRegistry $s, ContentValidator $v, MediaUrl $urls): self
     {
         $mediaExists = static fn (string $id): bool => isset($m->entries["media/$id"]);
+        $entryExists = static fn (string $type, string $id): bool => isset($m->entries["$type/$id"]);
         $invalid = [];
         $pages = [];
         $singletons = [];
         $media = [];
         $templates = [];
         $slugs = [];
+        $entries = [];
         foreach ($m->entries as $key => $version) {
             $key = (string) $key;
             $parts = explode('/', $key, 2);
@@ -75,7 +82,7 @@ final class ContentSnapshot
                 $invalid[$key] = [new FieldError('', "version $version is missing")];
                 continue;
             }
-            $errors = $v->validate($type, $entry->data, $mediaExists);
+            $errors = $v->validate($type, $entry->data, $mediaExists, $entryExists);
             if ($errors !== []) {
                 $invalid[$key] = $errors;
                 continue;
@@ -94,6 +101,10 @@ final class ContentSnapshot
                     $slugs[$slug] = $key;
                     $pages[] = ['type' => $type, 'id' => $id, 'data' => $entry->data];
                     $templates[$type] = (string) $def->template;
+                    $entries[$type][$id] = $entry->data;
+                    break;
+                case Kind::Collection:
+                    $entries[$type][$id] = $entry->data;
                     break;
                 case Kind::Singleton:
                     $singletons[$type] = $entry->data;
@@ -116,7 +127,23 @@ final class ContentSnapshot
             throw new ContentInvalid($invalid);
         }
         usort($pages, static fn (array $a, array $b): int => strcmp((string) $a['data']['slug'], (string) $b['data']['slug']));
-        return new self($m->id, $pages, $singletons, $media, $redirects, $templates, $slugs, $urls);
+        foreach ($entries as &$ofType) {
+            ksort($ofType, SORT_STRING);
+        }
+        unset($ofType);
+        return new self($m->id, $pages, $singletons, $media, $redirects, $templates, $slugs, self::listedTypes($s), $entries, $urls);
+    }
+
+    /** @return array<string, TypeDef> the types that entries() reads */
+    private static function listedTypes(SchemaRegistry $s): array
+    {
+        $out = [];
+        foreach ($s->types() as $def) {
+            if ($def->kind === Kind::Page || $def->kind === Kind::Collection) {
+                $out[$def->name] = $def;
+            }
+        }
+        return $out;
     }
 
     /**
@@ -183,6 +210,28 @@ final class ContentSnapshot
     public function template(string $pageType): string
     {
         return $this->templates[$pageType] ?? throw new \LogicException("No page of type '$pageType' in the snapshot");
+    }
+
+    /** A page or collection type; null for any other name. */
+    public function type(string $name): ?TypeDef
+    {
+        return $this->types[$name] ?? null;
+    }
+
+    /** @return list<array{id: string, data: array}> the entries of a page or collection type, sorted by id */
+    public function entries(string $type): array
+    {
+        $out = [];
+        foreach ($this->entries[$type] ?? [] as $id => $data) {
+            $out[] = ['id' => (string) $id, 'data' => $data];   // PHP makes ids of digits int keys
+        }
+        return $out;
+    }
+
+    /** The data of an entry of a page or collection type. */
+    public function entry(string $type, string $id): ?array
+    {
+        return $this->entries[$type][$id] ?? null;
     }
 
     public function singleton(string $type): ?array

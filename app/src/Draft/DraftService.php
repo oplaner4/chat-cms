@@ -7,6 +7,7 @@ namespace ChatCms\Draft;
 use ChatCms\Actor;
 use ChatCms\Clock;
 use ChatCms\Error\Conflict;
+use ChatCms\Error\EntryInUse;
 use ChatCms\Error\Forbidden;
 use ChatCms\Error\InvalidId;
 use ChatCms\Error\NotAllowed;
@@ -83,7 +84,7 @@ final class DraftService
             if ($def->kind === Kind::Media) {
                 throw new NotAllowed(self::MEDIA_NOT_ALLOWED);
             }
-            if ($def->kind !== Kind::Page) {
+            if ($def->kind === Kind::Singleton) {
                 throw new NotAllowed('singletons cannot be deleted');
             }
             Ids::entryId($id);
@@ -93,8 +94,14 @@ final class DraftService
             if ($current !== $baseVersion) {
                 throw $this->conflict($type, $id, $current);
             }
+            $usedBy = $this->referringTo($draft, $type, $id);
+            if ($usedBy !== []) {
+                throw new EntryInUse($key, $usedBy);
+            }
             unset($draft->entries[$key]);
-            $draft->redirects = Redirects::afterDelete($draft->redirects, $this->draftSlugs($draft));
+            if ($def->kind === Kind::Page) {
+                $draft->redirects = Redirects::afterDelete($draft->redirects, $this->draftSlugs($draft));
+            }
             $this->recordChange($draft, $key, $a, 'entry.delete', ['key' => $key, 'version' => $current]);
         });
     }
@@ -285,7 +292,9 @@ final class DraftService
         $key = Manifest::key($type, $id);
         $current = $this->checkBase($draft, $type, $id, $baseVersion, ' (not in the draft; create it without base_version)');
 
-        $errors = $this->validator->validate($type, $data, $this->mediaExists(...));
+        // an entry may refer to itself, also before its first save
+        $entryExists = static fn (string $t, string $i): bool => ($t === $type && $i === $id) || $draft->version($t, $i) !== null;
+        $errors = $this->validator->validate($type, $data, $this->mediaExists(...), $entryExists);
         if ($errors !== []) {
             throw new ValidationFailed($errors);
         }
@@ -316,6 +325,37 @@ final class DraftService
         $draft->changedAt[$key] = $draft->revision;
         $this->manifests->saveDraft($draft);
         $this->audit->append($a, $action, $details);
+    }
+
+    /** @return list<string> sorted keys of the other draft entries that refer to $type/$id */
+    private function referringTo(Manifest $draft, string $type, string $id): array
+    {
+        $out = [];
+        foreach ($draft->entries as $key => $v) {
+            $key = (string) $key;
+            [$t, $i] = explode('/', $key, 2);
+            if ($key === Manifest::key($type, $id) || !$this->isKnownType($t)) {
+                continue;
+            }
+            foreach ($this->validator->references($t, $this->entries->get($t, $i, $v)->data ?? []) as $ref) {
+                if ($ref['type'] === $type && $ref['id'] === $id) {
+                    $out[] = $key;
+                    break;
+                }
+            }
+        }
+        sort($out, SORT_STRING);
+        return $out;
+    }
+
+    private function isKnownType(string $type): bool
+    {
+        try {
+            $this->schema->type($type);
+            return true;
+        } catch (UnknownType) {
+            return false;
+        }
     }
 
     /** The type, when $a may write it and $id is a valid id for it. */

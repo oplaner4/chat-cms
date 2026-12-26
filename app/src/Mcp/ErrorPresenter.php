@@ -10,6 +10,7 @@ use ChatCms\Error\Conflict;
 use ChatCms\Error\ContentInvalid;
 use ChatCms\Error\DomainError;
 use ChatCms\Error\DraftHasChanges;
+use ChatCms\Error\EntryInUse;
 use ChatCms\Error\Forbidden;
 use ChatCms\Error\InvalidId;
 use ChatCms\Error\MediaInUse;
@@ -79,6 +80,7 @@ final class ErrorPresenter
             InvalidId::class => static fn (InvalidId $e): array => ['kind' => $e->kind, 'value' => $e->value],
             UnknownType::class => static fn (UnknownType $e): array => ['type' => $e->type],
             MediaRejected::class => static fn (MediaRejected $e): array => ['reason' => $e->reason],
+            EntryInUse::class => static fn (EntryInUse $e): array => ['entry' => $e->key, 'used_by' => $e->usedBy],
             MediaInUse::class => static fn (MediaInUse $e): array => ['media_id' => $e->mediaId, 'used_by' => $e->usedBy],
         ];
     }
