@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace ChatCms;
 
 use ChatCms\Error\SchemaError;
-use ChatCms\Media\DownloadExtensions;
-use ChatCms\Media\MediaTypes;
 use ChatCms\Media\S3\StorageConfig;
 
 final readonly class Config
@@ -82,12 +80,12 @@ final readonly class Config
         $media = $raw['media'] ?? [];
         $storage = null;
         if (is_array($media) && array_key_exists('storage', $media)) {
-            $storage = self::storage($media['storage'], $base);
+            $storage = MediaConfigParser::storage($media['storage'], $base);
             unset($media['storage']);
         }
-        $media = self::media($media);
-        self::directMaxBytes($storage, $media['max_bytes']);
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), self::signin($raw['signin'] ?? null), $media, self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES), $storage);
+        $media = MediaConfigParser::parse($media);
+        MediaConfigParser::directMaxBytes($storage, $media['max_bytes']);
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), SigninConfigParser::parse($raw['signin'] ?? null), $media, self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES), $storage);
     }
 
     /** @return array<mixed> the array the config file returns */
@@ -230,176 +228,10 @@ final readonly class Config
         return $raw;
     }
 
-    /** S3 takes a single PUT of 5 GB at most; direct uploads are one PUT. Checked with any driver so the switch to s3 cannot fail on it. */
-    private static function directMaxBytes(?StorageConfig $storage, int $maxBytes): void
-    {
-        if ($storage !== null && $storage->access === 'direct' && $maxBytes > 5_000_000_000) {
-            throw new SchemaError("Config: media.max_bytes can be at most 5000000000 (5 GB) with media.storage.access 'direct'");
-        }
-    }
-
     /** @return list<string> the origins a browser may upload to straight from the page (direct mode), else none */
     public function uploadOrigins(): array
     {
         $s = $this->storage;
         return $s !== null && $s->isDirect() ? [$s->bucketOrigin($s->incomingBucket())] : [];
-    }
-
-    private static function storage(mixed $raw, string $baseUrl): StorageConfig
-    {
-        if (!is_array($raw)) {
-            throw new SchemaError('Config: media.storage must be an array');
-        }
-        return StorageConfig::fromArray($raw, $baseUrl);
-    }
-
-    /** @return array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>, download_extensions:list<string>} */
-    private static function media(mixed $raw): array
-    {
-        if (!is_array($raw)) {
-            throw new SchemaError('Config: media must be an array');
-        }
-        $out = self::MEDIA_DEFAULTS;
-        foreach (['max_bytes', 'max_pixels'] as $k) {
-            if (!array_key_exists($k, $raw)) {
-                continue;
-            }
-            if (!is_int($raw[$k]) || $raw[$k] < 1) {
-                throw new SchemaError("Config: media.$k must be a positive integer");
-            }
-            $out[$k] = $raw[$k];
-        }
-        if (array_key_exists('variant_widths', $raw)) {
-            $out['variant_widths'] = self::variantWidths($raw['variant_widths']);
-        }
-        if (array_key_exists('allow_http_import', $raw)) {
-            if (!is_bool($raw['allow_http_import'])) {
-                throw new SchemaError('Config: media.allow_http_import must be true or false');
-            }
-            $out['allow_http_import'] = $raw['allow_http_import'];
-        }
-        if (array_key_exists('types', $raw)) {
-            $out['types'] = self::mediaTypes($raw['types']);
-        }
-        if (array_key_exists('download_extensions', $raw)) {
-            $out['download_extensions'] = self::downloadExtensions($raw['download_extensions']);
-        }
-        return $out;
-    }
-
-    /** @return list<int> */
-    private static function variantWidths(mixed $w): array
-    {
-        $valid = is_array($w) && array_is_list($w) && count($w) >= 1 && count($w) <= 4
-            && count(array_unique($w)) === count($w);
-        foreach ($valid ? $w : [] as $n) {
-            $valid = $valid && is_int($n) && $n >= 100 && $n <= 4000;
-        }
-        if (!$valid) {
-            throw new SchemaError('Config: media.variant_widths must be 1 to 4 distinct integers between 100 and 4000');
-        }
-        return $w;
-    }
-
-    /** @return list<string> */
-    private static function downloadExtensions(mixed $list): array
-    {
-        $msg = DownloadExtensions::configError($list);
-        if ($msg !== null) {
-            throw new SchemaError('Config: ' . $msg);
-        }
-        return $list;
-    }
-
-    /** @return list<string> */
-    private static function mediaTypes(mixed $t): array
-    {
-        $known = MediaTypes::catalogueNames();
-        $valid = is_array($t) && $t !== [] && array_is_list($t);
-        foreach ($valid ? $t : [] as $name) {
-            $valid = $valid && is_string($name) && in_array($name, $known, true);
-        }
-        if (!$valid || count(array_unique($t)) !== count($t)) {
-            throw new SchemaError('Config: media.types must be a non-empty list of distinct names from: ' . implode(', ', $known));
-        }
-        return $t;
-    }
-
-    /** @return array<string, mixed>|null */
-    private static function signin(mixed $raw): ?array
-    {
-        if ($raw === null) {
-            return null;
-        }
-        if (!is_array($raw)) {
-            throw new SchemaError('Config: signin must be an array');
-        }
-        $provider = $raw['provider'] ?? null;
-        if ($provider === 'dev') {
-            return ['provider' => 'dev', 'trusted_email_domains' => []];
-        }
-        if ($provider !== 'github' && $provider !== 'oidc') {
-            throw new SchemaError("Config: signin.provider must be 'github', 'oidc' or 'dev'");
-        }
-        $out = ['provider' => $provider];
-        if ($provider === 'oidc') {
-            $out['discovery_url'] = self::signinDiscoveryUrl($raw);
-        }
-        foreach (['client_id', 'client_secret'] as $f) {
-            $out[$f] = self::signinSecret($raw, $f);
-        }
-        if ($provider === 'oidc') {
-            $out['require_verified_email'] = self::signinRequireVerifiedEmail($raw);
-        }
-        $out['trusted_email_domains'] = self::trustedEmailDomainList($raw['trusted_email_domains'] ?? []);
-        return $out;
-    }
-
-    /** @param array<mixed> $raw */
-    private static function signinDiscoveryUrl(array $raw): string
-    {
-        $url = $raw['discovery_url'] ?? null;
-        if (!is_string($url) || preg_match('#^https://[^\s/]+\S*$#D', $url) !== 1) {
-            throw new SchemaError('Config: signin.discovery_url must be an https:// URL');
-        }
-        return $url;
-    }
-
-    /** @param array<mixed> $raw */
-    private static function signinSecret(array $raw, string $f): string
-    {
-        $v = $raw[$f] ?? null;
-        if (!is_string($v) || $v === '') {
-            throw new SchemaError("Config: signin.$f must be a non-empty string");
-        }
-        return $v;
-    }
-
-    /** @param array<mixed> $raw */
-    private static function signinRequireVerifiedEmail(array $raw): bool
-    {
-        $verified = $raw['require_verified_email'] ?? true;
-        if (!is_bool($verified)) {
-            throw new SchemaError('Config: signin.require_verified_email must be true or false');
-        }
-        return $verified;
-    }
-
-    /** @return list<string> */
-    private static function trustedEmailDomainList(mixed $raw): array
-    {
-        $valid = is_array($raw) && array_is_list($raw);
-        if ($valid) {
-            foreach ($raw as $domain) {
-                if (!is_string($domain) || preg_match('#^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$#D', $domain) !== 1) {
-                    $valid = false;
-                    break;
-                }
-            }
-        }
-        if (!$valid) {
-            throw new SchemaError('Config: signin.trusted_email_domains must be a list of lower-case domain names');
-        }
-        return $raw;
     }
 }
