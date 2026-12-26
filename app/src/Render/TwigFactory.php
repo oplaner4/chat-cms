@@ -30,6 +30,9 @@ final class TwigFactory
         $twig->addFilter(new TwigFilter('markdown', static fn (string $md): string => $markdown->toHtml($md), ['is_safe' => ['html']]));
         $twig->addFunction(new TwigFunction('url', static fn (mixed $path): string => is_string($path) && Links::isAllowed($path) ? Links::forSite($path, $prefix, $urls) : '#'));
         $twig->addFunction(new TwigFunction('media', static fn (mixed $id): ?array => is_string($id) ? $c->media($id) : null));
+        $entries = new EntryFunctions($c, $prefix);
+        $twig->addFunction(new TwigFunction('entries', $entries->entries(...)));
+        $twig->addFunction(new TwigFunction('entry', $entries->entry(...)));
         $templates = $this->paths->templates();
         $twig->addFunction(new TwigFunction('inline_css', static fn (string $name): string => self::inlineCss($templates, $name), ['is_safe' => ['html']]));
         $bundle = IslandAssets::file($this->paths);
