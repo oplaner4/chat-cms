@@ -16,9 +16,10 @@ final class PageRoutes implements RouteProvider
             $slug = (string) $page['data']['slug'];
             $template = $c->template($page['type']);
             $data = $page['data'];
+            $view = EntryView::of($c->type($page['type']), $page['id'], $data, $mode->prefix());
             yield new Route(
                 $slug === '' ? 'index.html' : "$slug/index.html",
-                static fn (): string => $twig->render($template, ['page' => $data, 'blocks' => $data['blocks'] ?? []]),
+                static fn (): string => $twig->render($template, ['page' => $view, 'blocks' => $data['blocks'] ?? []]),
             );
         }
     }
