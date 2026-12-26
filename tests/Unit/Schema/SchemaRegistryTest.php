@@ -149,7 +149,6 @@ final class SchemaRegistryTest extends TestCase
     public static function broken(): array
     {
         return [
-            'collection kind' => [['types' => ['post' => ['kind' => 'collection', 'fields' => []]], 'blocks' => []], "kind 'collection' is not supported in this version"],
             'unknown kind' => [['types' => ['x' => ['kind' => 'weird', 'fields' => []]], 'blocks' => []], "unknown kind 'weird'"],
             'unknown block' => [['types' => ['page' => ['kind' => 'page', 'fields' => ['blocks' => ['type' => 'array', 'items' => ['blocks' => ['ghost']]]]]], 'blocks' => []], "unknown block 'ghost'"],
             'reserved media' => [['types' => ['media' => ['kind' => 'singleton', 'fields' => []]], 'blocks' => []], "'media' is a built-in type"],
@@ -189,9 +188,52 @@ final class SchemaRegistryTest extends TestCase
             'missing field type' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => []]]]], "type 's', field 'a': unknown field type ''"],
             'unknown item type' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => ['type' => 'array', 'items' => ['type' => 'html']]]]]], "type 's', field 'a' items: unknown field type 'html'"],
             'block name checked before type' => [['types' => ['media' => ['kind' => 'page']], 'blocks' => ['Bad' => []]], "Invalid block name 'Bad'"],
-            'collection before write_role' => [['types' => ['p' => ['kind' => 'collection', 'write_role' => 'nope']]], "Type 'p': kind 'collection' is not supported in this version"],
+            'collection template' => [['types' => ['p' => ['kind' => 'collection', 'template' => 'p.html.twig']]], "Type 'p': a collection has no template"],
+            'reference without to' => [['types' => ['s' => ['kind' => 'singleton', 'fields' => ['a' => ['type' => 'reference']]]]], "type 's', field 'a': reference needs 'to'"],
+            'reference to unknown type' => [['types' => ['p' => ['kind' => 'collection', 'fields' => ['a' => ['type' => 'reference', 'to' => 'ghost']]]]], "Type 'p': a reference must point to a page or collection type, not 'ghost'"],
+            'reference to singleton' => [['types' => ['p' => ['kind' => 'collection', 'fields' => ['a' => ['type' => 'reference', 'to' => 's']]], 's' => ['kind' => 'singleton']]], "Type 'p': a reference must point to a page or collection type, not 's'"],
+            'reference to media' => [['types' => ['p' => ['kind' => 'collection', 'fields' => ['a' => ['type' => 'array', 'items' => ['type' => 'reference', 'to' => 'media']]]]]], "Type 'p': a reference must point to a page or collection type, not 'media'"],
+            'reference in an unused block' => [['types' => [], 'blocks' => ['b' => ['fields' => ['a' => ['type' => 'reference', 'to' => 'ghost']]]]], "Block 'b': a reference must point to a page or collection type, not 'ghost'"],
+            'reserved name in a collection' => [['types' => ['p' => ['kind' => 'collection', 'fields' => ['_id' => ['type' => 'string']]]]], "Type 'p': '_id' is added automatically; do not declare it"],
+            'reserved name in a page' => [['types' => ['p' => ['kind' => 'page', 'fields' => ['_url' => ['type' => 'string']]]]], "Type 'p': '_url' is added automatically; do not declare it"],
             'write_role before slug' => [['types' => ['p' => ['kind' => 'page', 'write_role' => 'nope', 'fields' => ['slug' => ['type' => 'string']]]]], "Type 'p': unknown write_role 'nope'"],
         ];
+    }
+
+    public function test_collection_with_dates_and_references(): void
+    {
+        $r = SchemaRegistry::fromArray(['types' => [
+            'event' => ['kind' => 'collection', 'write_role' => 'publisher', 'fields' => [
+                'date' => ['type' => 'date'],
+                'venue' => ['type' => 'reference', 'to' => 'venue'],   // declared below: order does not matter
+                'related' => ['type' => 'array', 'items' => ['type' => 'reference', 'to' => 'event']],
+                'rows' => ['type' => 'array', 'items' => ['type' => 'object', 'fields' => []]],
+                'text' => ['type' => 'markdown'],
+            ], 'required' => ['date']],
+            'venue' => ['kind' => 'collection', 'fields' => ['name' => ['type' => 'string']]],
+        ]]);
+        $t = $r->type('event');
+        self::assertSame(Kind::Collection, $t->kind);
+        self::assertSame(Role::Publisher, $t->writeRole);
+        self::assertNull($t->template);
+        self::assertSame(['date' => 'date', 'venue' => 'reference', 'related' => 'reference[]', 'rows' => 'object[]', 'text' => 'markdown'], $t->fieldTypes);
+        self::assertSame(['type' => 'string', 'format' => 'date', 'description' => 'A date, YYYY-MM-DD'], $t->jsonSchema['properties']['date']);
+        self::assertSame(['type' => 'string', 'pattern' => '^[a-z0-9-]{1,64}$', 'x-reference' => 'venue', 'description' => "The id of an entry of type 'venue'"], $t->jsonSchema['properties']['venue']);
+        self::assertSame('collection', $r->describe()['types']['event']['kind']);
+    }
+
+    public function test_a_field_named_like_the_reference_marker_is_no_reference(): void
+    {
+        $t = SchemaRegistry::fromArray(['types' => ['s' => ['kind' => 'singleton', 'fields' => ['x-reference' => ['type' => 'string']]]]])->type('s');
+        self::assertSame(['x-reference' => 'string'], $t->fieldTypes);
+    }
+
+    public function test_page_field_types_include_slug_and_blocks(): void
+    {
+        self::assertSame(
+            ['slug' => 'string', 'title' => 'string', 'description' => 'string', 'blocks' => 'block[]'],
+            SchemaRegistry::fromArray($this->demo())->type('page')->fieldTypes,
+        );
     }
 
     public function test_every_field_option_maps_to_json_schema(): void

@@ -13,6 +13,9 @@ use ChatCms\Role;
 final class SchemaRegistry
 {
     private const string DRAFT = 'https://json-schema.org/draft/2020-12/schema';
+    /** The names entries() adds to an entry's data in templates. */
+    private const array ADDED_FIELDS = ['_id', '_type', '_url'];
+    private const string ENTRY_ID_PATTERN = '^[a-z0-9-]{1,64}$';
     private const string MEDIA_PATTERN = '^m_[0-9a-f]{12}$';
 
     /** @param array<string, TypeDef> $types @param array<string, array<string, mixed>> $blocks */
@@ -43,6 +46,8 @@ final class SchemaRegistry
             $name = self::name((string) $name, 'type');
             $types[$name] = self::typeDef($name, $spec, $blockSpecs, $blocks);
         }
+
+        self::checkReferences($types, $blocks);
 
         $types['media'] = self::mediaType();
         $out = [];
@@ -88,6 +93,9 @@ final class SchemaRegistry
         }
         $kind = self::kind($name, (string) ($spec['kind'] ?? ''));
         $role = self::writeRole($name, $spec);
+        if ($kind === Kind::Collection && isset($spec['template'])) {
+            throw new SchemaError("Type '$name': a collection has no template");
+        }
         $specFields = $spec['fields'] ?? [];
         $required = $spec['required'] ?? [];
         if ($kind === Kind::Page) {
@@ -96,6 +104,9 @@ final class SchemaRegistry
             }
             $specFields = ['slug' => ['type' => 'string']] + $specFields;
             $required = array_values(array_unique(['slug', ...$required]));
+        }
+        if ($kind !== Kind::Singleton) {
+            self::refuseAddedFields($name, $specFields);
         }
         $f = self::fields($specFields, "type '$name'", $blockSpecs, $blockSchemas);
         $json = ['$schema' => self::DRAFT] + self::object($f['properties'], $required, "type '$name'");
@@ -107,15 +118,56 @@ final class SchemaRegistry
             $json,
             array_values(array_unique($f['media'])),
             array_values(array_unique($f['md'])),
+            array_map(self::fieldType(...), $specFields),
         );
+    }
+
+    /** @param array<string, mixed> $specFields */
+    private static function refuseAddedFields(string $name, array $specFields): void
+    {
+        foreach (self::ADDED_FIELDS as $field) {
+            if (array_key_exists($field, $specFields)) {
+                throw new SchemaError("Type '$name': '$field' is added automatically; do not declare it");
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $spec a field that fields() accepted */
+    private static function fieldType(array $spec): string
+    {
+        if ($spec['type'] !== 'array') {
+            return (string) $spec['type'];
+        }
+        return (isset($spec['items']['blocks']) ? 'block' : (string) $spec['items']['type']) . '[]';
+    }
+
+    /**
+     * Every reference must point to a declared page or collection type; checked last, so types may be in any order.
+     *
+     * @param array<string, TypeDef> $types
+     * @param array<string, array{schema: array<string, mixed>, media: list<string>, md: list<string>}> $blocks
+     */
+    private static function checkReferences(array $types, array $blocks): void
+    {
+        $schemas = [];
+        foreach ($blocks as $name => $b) {
+            $schemas["Block '$name'"] = $b['schema'];
+        }
+        foreach ($types as $name => $t) {
+            $schemas["Type '$name'"] = $t->jsonSchema;
+        }
+        foreach ($schemas as $where => $schema) {
+            array_walk_recursive($schema, static function (mixed $v, int|string $k) use ($types, $where): void {
+                if ($k === 'x-reference' && !in_array(($types[$v] ?? null)?->kind, [Kind::Page, Kind::Collection], true)) {
+                    throw new SchemaError("$where: a reference must point to a page or collection type, not '$v'");
+                }
+            });
+        }
     }
 
     private static function kind(string $name, string $kind): Kind
     {
-        if ($kind === 'collection') {
-            throw new SchemaError("Type '$name': kind 'collection' is not supported in this version");
-        }
-        if (!in_array($kind, ['page', 'singleton'], true)) {
+        if (!in_array($kind, ['page', 'singleton', 'collection'], true)) {
             throw new SchemaError("Type '$name': unknown kind '$kind'");
         }
         return Kind::from($kind);
@@ -250,6 +302,8 @@ final class SchemaRegistry
             'number', 'integer', 'boolean' => ['schema' => ['type' => $type], 'media' => [], 'md' => []],
             'media' => ['schema' => ['type' => 'string', 'pattern' => self::MEDIA_PATTERN], 'media' => [$path], 'md' => []],
             'markdown' => ['schema' => ['type' => 'string', 'maxLength' => 50000], 'media' => [], 'md' => [$path]],
+            'date' => ['schema' => ['type' => 'string', 'format' => 'date', 'description' => 'A date, YYYY-MM-DD'], 'media' => [], 'md' => []],
+            'reference' => ['schema' => self::referenceSchema($spec, $where), 'media' => [], 'md' => []],
             'object' => self::objectField($spec, $where, $path, $blockSpecs, $blockSchemas),
             'array' => self::arrayField($spec, $where, $path, $blockSpecs, $blockSchemas),
             default => throw new SchemaError("$where: unknown field type '$type'"),
@@ -270,6 +324,21 @@ final class SchemaRegistry
             $s['format'] = $spec['format'];
         }
         return $s;
+    }
+
+    /**
+     * The id of an entry of the type 'to'. 'x-reference' names that type for ContentValidator.
+     *
+     * @param array<string, mixed> $spec
+     * @return array<string, mixed>
+     */
+    private static function referenceSchema(array $spec, string $where): array
+    {
+        $to = $spec['to'] ?? null;
+        if (!is_string($to) || $to === '') {
+            throw new SchemaError("$where: reference needs 'to'");
+        }
+        return ['type' => 'string', 'pattern' => self::ENTRY_ID_PATTERN, 'x-reference' => $to, 'description' => "The id of an entry of type '$to'"];
     }
 
     /**
