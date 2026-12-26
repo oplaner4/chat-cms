@@ -153,7 +153,7 @@ final class DraftService
             if ($e !== null && $this->isPage($t)) {
                 $slug = (string) ($e->data['slug'] ?? '');
             }
-            $out[] = new EntrySummary($key, $t, $id, $v, $live === null || ($live->entries[$key] ?? null) !== $v, $e?->meta->byName ?? '', $slug);
+            $out[] = new EntrySummary($key, $t, $id, $v, $live === null || ($live->entries[$key] ?? null) !== $v, $e?->meta->byName ?? '', $slug, $e->data ?? []);
         }
         return $out;
     }
