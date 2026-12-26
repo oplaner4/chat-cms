@@ -7,7 +7,7 @@ namespace ChatCms\Tests\Support;
 /**
  * Valid sample data for any entry type of a schema array (the shape of app/schema.php), so tests can render every
  * block type of a fork's own site without knowing its fields. Strings carry $text (to check escaping) when it fits
- * their maxLength; links are '/'; media fields use $mediaId; arrays get max(minItems, 1) items, and an array of
+ * their maxLength; links are '/'; media fields use $mediaId; a reference is the id() of its type's sample entry; arrays get max(minItems, 1) items, and an array of
  * blocks gets one item of every block type it allows.
  */
 final class SampleContent
@@ -15,6 +15,12 @@ final class SampleContent
     /** @param array<string, mixed> $schema */
     public function __construct(private array $schema, private string $text, private string $mediaId)
     {
+    }
+
+    /** The id of the sample entry of $type (and the slug, for a page). */
+    public static function id(string $type): string
+    {
+        return 'sample-' . strtolower($type);
     }
 
     /** @return array<string, mixed> */
@@ -46,6 +52,8 @@ final class SampleContent
             'string' => $this->string($def),
             'markdown' => '**b** ' . $this->text,
             'media' => $this->mediaId,
+            'date' => '2027-01-15',
+            'reference' => self::id((string) ($def['to'] ?? '')),
             'number', 'integer' => max((int) ($def['minimum'] ?? 1), 1),
             'boolean' => true,
             'object' => $this->fields((array) ($def['fields'] ?? [])),
