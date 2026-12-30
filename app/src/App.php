@@ -31,6 +31,7 @@ use ChatCms\Mcp\Auth\CompositeTokenValidator;
 use ChatCms\Mcp\Auth\DevTokenValidator;
 use ChatCms\Mcp\McpEndpoint;
 use ChatCms\Ops\Cleanup;
+use ChatCms\Ops\DailyRerender;
 use ChatCms\Ops\Export\SiteExporter;
 use ChatCms\Ops\Export\SiteRestorer;
 use ChatCms\Ops\Health\HealthCheck;
@@ -127,6 +128,12 @@ final class App
     public function cleanup(): Cleanup
     {
         return $this->cleanup ??= new Cleanup($this, $this->clock);
+    }
+
+    /** The daily run of 'daily_rerender'. */
+    public function dailyRerender(): DailyRerender
+    {
+        return new DailyRerender($this->paths, $this->config, $this->manifests, $this->releases, $this->clock);
     }
 
     /** Backups: export_site, GET /export and cms backup. */
