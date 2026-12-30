@@ -54,6 +54,7 @@ RewriteRule ^_files/[^/]+/[^/]+$ index.php [L]
 RewriteRule ^setup$ index.php [L]
 RewriteRule ^export$ index.php [L]
 RewriteRule ^_health/auth$ index.php [L]
+RewriteRule ^_tick$ index.php [L]
 
 # Not installed yet (no release has gone live, so releases/.live is missing): every request goes to the front
 # controller, which answers 503 "not installed" instead of a web-server 404 or 500.

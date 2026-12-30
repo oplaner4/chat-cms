@@ -8,9 +8,9 @@ ini_set('log_errors', '1');
 
 // Public front controller: every request it receives goes through the Router: the MCP endpoint and its
 // protected-resource metadata, the one-time upload links (/upload), the listed downloads (/_files/<id>/<name>), media
-// that is not on this disk (/media/<id>/<name>, from the bucket with S3 storage), the first setup (/setup), and (with a
-// 'signin' section in config.php) the OAuth server, the browser sign-in, the draft preview and the backup
-// downloads (/export). Anything else is 404. Until the site is installed every path but /setup answers 503
+// that is not on this disk (/media/<id>/<name>, from the bucket with S3 storage), the first setup (/setup),
+// the call for the daily re-render (/_tick, with 'daily_rerender' in config.php), and (with a 'signin' section in
+// config.php) the OAuth server, the browser sign-in, the draft preview and the backup downloads (/export). Anything else is 404. Until the site is installed every path but /setup answers 503
 // "not installed". (Static site files are served by the web server from releases/current/ and media/, see
 // .htaccess.)
 // app/ is looked for next to this folder first, then inside it; data/ sits next to app/ (see Paths::fromPublic).
@@ -33,6 +33,7 @@ use ChatCms\Ops\CanonicalHost;
 use ChatCms\Ops\Export\ExportController;
 use ChatCms\Ops\Health\ProbeController;
 use ChatCms\Ops\SetupController;
+use ChatCms\Ops\TickController;
 use ChatCms\Paths;
 use Http\Discovery\Psr17Factory;
 use Laminas\HttpHandlerRunner\Emitter\SapiStreamEmitter;
@@ -132,6 +133,10 @@ try {
         (new MediaController($app->s3, $fromBucket, $nyholm, $directStore !== null ? $config->mediaBase() : null))->routes($router);
         // Self-probe target for site_health: is the Authorization header handed to PHP?
         $router->add('GET', '/_health/auth', static fn ($request) => (new ProbeController())->auth($request));
+        // Without the setting the address does not exist (404).
+        if ($config->dailyRerender) {
+            $router->add('GET', TickController::PATH, static fn ($request) => (new TickController())->tick($request));
+        }
         // The MCP endpoint answers every method itself (405s, CORS preflight), as do the metadata paths.
         $mcp = static fn ($request) => $app->mcp($devAuth)->handle($request);
         foreach (['/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'] as $path) {
@@ -159,6 +164,7 @@ try {
     // Housekeeping after the response is out (once an hour, one run at a time); it never reaches the client.
     // Nothing to keep house for before the site is installed.
     if ($installed) {
+        ignore_user_abort(true);   // the caller may hang up now
         if (function_exists('fastcgi_finish_request')) {
             fastcgi_finish_request();
         } else {
@@ -190,6 +196,15 @@ try {
             $app->cleanup()->maybeRun();
         } catch (\Throwable $e) {
             $logStep('run', $e);
+        }
+        // Last, so a render cut off by the host's time limit never costs the clean-up. Where PHP cannot finish the
+        // response first, a person's request would wait for the render: there only /_tick starts it.
+        if (function_exists('fastcgi_finish_request') || $request->getUri()->getPath() === TickController::PATH) {
+            try {
+                $app->dailyRerender()->maybeRun();
+            } catch (\Throwable $e) {
+                $logStep('daily_rerender', $e);
+            }
         }
     }
 } catch (\Throwable $e) {
