@@ -37,6 +37,7 @@ final class LocalChecks
             $this->users(),
             $this->devAuth(),
             ...(new ContentChecks($this->app))->run(),
+            (new DailyRerenderCheck($this->app))->run(),
         ];
     }
 
