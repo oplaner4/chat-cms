@@ -14,6 +14,9 @@ Goals, roughly in this order. Skip any the creator already answered; stop asking
 4. **Pages:** which pages, and what each one shows. Offer a starting set ("Home, Our products, Visit us").
 5. **Repeating things:** kinds of information that come in rows or cards (opening hours, products, people, events,
    questions and answers). Each becomes a section type of its own; ask how many there usually are, not what they are.
+   When something is listed by date, offer the daily re-render: "past events disappear by themselves overnight; it
+   needs one address called every hour, which many hosts can do". Ask which town's time counts, for `timezone`
+   ([Daily re-render](../../../docs/operating.md#daily-re-render)).
 6. **Site-wide details:** what appears on every page: a phone number or email in the footer, social links, a logo.
    Ask *whether* the site shows them, never for the number or the address itself.
 7. **Look:** brand colours (a hex value, a photo, or "warm", "calm"), a font they like, the mood, sites they like or
