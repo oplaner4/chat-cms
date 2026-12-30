@@ -16,6 +16,13 @@ return [
     // How many rendered release folders to keep (older ones are removed by the clean-up; the history in data/ stays).
     'retention' => 20,
 
+    // The site's time zone, for dates in templates and the daily re-render. Default: the host's PHP time zone.
+    // 'timezone' => 'Europe/Prague',
+
+    // Render the live site again once a day, so lists by date stay current. Needs a call of /_tick every hour, see
+    // "Daily re-render" in docs/operating.md.
+    // 'daily_rerender' => true,
+
     // People allowed to use the chat and the preview (the allow-list). Removing someone here cuts their access at once.
     // provider: 'github' (numeric account id) or 'oidc' (the sub claim). Roles: 'editor' edits the draft;
     // 'publisher' also publishes, rolls back, purges media, makes backups and runs site_health; 'admin' can do

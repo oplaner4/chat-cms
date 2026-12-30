@@ -20,6 +20,7 @@ final readonly class Config
      * @param array{max_bytes:int, max_pixels:int, variant_widths:list<int>, allow_http_import:bool, types:list<string>, download_extensions:list<string>} $media
      * @param list<string> $cspOrigins extra https origins for the live site's Content-Security-Policy
      * @param list<string> $trustedProxies IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-*
+     * @param ?string $timezone the site's time zone, null for PHP's default one; see zone()
      */
     public function __construct(
         public string $baseUrl,
@@ -33,7 +34,15 @@ final readonly class Config
         public array $trustedProxies = [],
         public int $exportMaxMediaBytes = self::EXPORT_MAX_MEDIA_BYTES,
         public ?StorageConfig $storage = null,
+        public ?string $timezone = null,
+        public bool $dailyRerender = false,
     ) {
+    }
+
+    /** The time zone the site's days are counted in. */
+    public function zone(): \DateTimeZone
+    {
+        return new \DateTimeZone($this->timezone ?? date_default_timezone_get());
     }
 
     /** @return string public base URL media is served from when it lives in S3 with a public URL, else '' */
@@ -85,7 +94,7 @@ final readonly class Config
         }
         $media = MediaConfigParser::parse($media);
         MediaConfigParser::directMaxBytes($storage, $media['max_bytes']);
-        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), SigninConfigParser::parse($raw['signin'] ?? null), $media, self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES), $storage);
+        return new self($base, (bool) ($raw['allow_setup'] ?? false), $retention, self::users($users), self::devTokens($raw['dev_tokens'] ?? []), SigninConfigParser::parse($raw['signin'] ?? null), $media, self::cspOrigins($raw['csp_origins'] ?? []), self::trustedProxies($raw['trusted_proxies'] ?? []), self::exportMaxMediaBytes($raw['export_max_media_bytes'] ?? self::EXPORT_MAX_MEDIA_BYTES), $storage, self::timezone($raw['timezone'] ?? null), self::dailyRerender($raw['daily_rerender'] ?? false));
     }
 
     /** @return array<mixed> the array the config file returns */
@@ -182,6 +191,19 @@ final readonly class Config
             $out[$token] = ['provider' => $provider, 'id' => $id, 'client' => $client];
         }
         return $out;
+    }
+
+    private static function timezone(mixed $raw): ?string
+    {
+        if ($raw !== null && !in_array($raw, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true)) {
+            throw new SchemaError("Config: timezone must be a time zone name such as 'Europe/Prague'");
+        }
+        return $raw;
+    }
+
+    private static function dailyRerender(mixed $raw): bool
+    {
+        return is_bool($raw) ? $raw : throw new SchemaError('Config: daily_rerender must be true or false');
     }
 
     /** @return list<string> */

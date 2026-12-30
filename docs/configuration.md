@@ -10,6 +10,8 @@
 | `base_url` | (required) | Public origin of the site: `https://host` with no path and no trailing slash. Only `http://localhost[:port]` may be plain http. Dynamic routes answer 421 for any other `Host`. |
 | `allow_setup` | `false` | Allows the setup at `/setup`. Only works while nothing is installed. Turn it off again after installing. |
 | `retention` | `20` | How many rendered release folders to keep. Older ones are removed by the clean-up. The release history in `data/` is kept. |
+| `timezone` | none | The site's time zone, such as `'Europe/Prague'` (a [PHP time zone name](https://www.php.net/manual/en/timezones.php)): dates in templates and the start of a day for `daily_rerender`. Without it, the host's PHP default is used. |
+| `daily_rerender` | `false` | Renders the live site again once a day, so lists by date stay current; see [Daily re-render](operating.md#daily-re-render). |
 | `users` | `[]` | The allow-list: `['provider' => 'github'\|'oidc', 'id' => …, 'name' => …, 'role' => 'editor'\|'publisher'\|'admin']`. Editors edit the draft. Publishers also publish, roll back, purge media, back up and check the site. Admins do all that and also manage people from the chat (see [Managing people from the chat](#managing-people-from-the-chat)). People added from the chat are not listed here. |
 | `signin` | none | How people sign in: `github`, `oidc` or `dev` (see [Sign-in](#sign-in)). Without it, only `dev_tokens` reach the chat, and the sign-in, preview and backup download routes do not exist. |
 | `signin.require_verified_email` | `true` | OIDC only: refuse sign-ins whose e-mail is not verified. |
