@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 final class LocalChecksTest extends TestCase
 {
     private const IDS = ['php_version', 'ext_required', 'disabled_functions', 'ext_zip', 'gd_webp', 'memory_limit', 'upload_limits', 'writable', 'flock',
-        'pointer', 'keys', 'allow_setup', 'signin', 'users', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built', 'islands_built'];
+        'pointer', 'keys', 'allow_setup', 'signin', 'users', 'dev_auth', 'code_changed', 'content_valid', 'templates_raw', 'styles_built', 'islands_built', 'daily_rerender'];
 
     private TempSite $site;
 
