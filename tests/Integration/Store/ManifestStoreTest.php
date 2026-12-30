@@ -132,4 +132,35 @@ final class ManifestStoreTest extends TestCase
         $m->id = 'r_0001';
         self::assertArrayNotHasKey('changedAt', $m->toArray());
     }
+
+    public function test_automatic_survives_a_round_trip(): void
+    {
+        $s = new ManifestStore($this->site->paths);
+        $m = new Manifest();
+        $m->id = 'r_0001';
+        $m->automatic = true;
+        $s->saveRelease($m);
+        self::assertTrue($s->release('r_0001')->automatic);
+    }
+
+    public function test_a_release_without_the_flag_is_not_automatic(): void
+    {
+        $m = new Manifest();
+        $m->id = 'r_0001';
+        self::assertArrayNotHasKey('automatic', $m->toArray());
+        self::assertFalse(Manifest::fromArray($m->toArray())->automatic);
+    }
+
+    public function test_delete_release(): void
+    {
+        $s = new ManifestStore($this->site->paths);
+        $m = new Manifest();
+        $m->id = 'r_0001';
+        $s->saveRelease($m);
+        $s->deleteRelease('r_0001');
+        self::assertNull($s->release('r_0001'));
+        self::assertFileDoesNotExist($this->site->paths->releases() . '/r_0001.json');
+        $s->deleteRelease('r_0001');
+        self::assertSame([], $s->releases());
+    }
 }

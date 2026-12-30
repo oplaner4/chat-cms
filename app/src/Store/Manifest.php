@@ -22,6 +22,8 @@ final class Manifest
     public ?string $codeHash = null;
     /** releases only: the media base (Config::mediaBase()) the release was rendered with, '' for site-relative media */
     public string $mediaBase = '';
+    /** releases only: made by the daily re-render, not by a person; see Retention */
+    public bool $automatic = false;
 
     /** @return array<string,mixed> empty maps are objects so they serialise as {} */
     public function toArray(): array
@@ -42,6 +44,9 @@ final class Manifest
             $out['changedAt'] = (object) $this->changedAt;
         } else {
             $out['mediaBase'] = $this->mediaBase;
+            if ($this->automatic) {
+                $out['automatic'] = true;
+            }
         }
         return $out;
     }
@@ -56,6 +61,7 @@ final class Manifest
         $m->redirects = array_map('strval', (array) ($a['redirects'] ?? []));
         $m->changedAt = array_map('intval', (array) ($a['changedAt'] ?? []));
         $m->mediaBase = (string) ($a['mediaBase'] ?? '');
+        $m->automatic = ($a['automatic'] ?? false) === true;
         foreach (['note', 'by', 'byName', 'at', 'status', 'codeHash'] as $k) {
             $m->$k = isset($a[$k]) ? (string) $a[$k] : null;
         }
