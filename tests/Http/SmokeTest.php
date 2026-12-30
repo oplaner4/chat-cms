@@ -535,4 +535,37 @@ final class SmokeTest extends TestCase
         self::assertSame(500, $r['status'], $r['body']);
         self::assertSame('Server error', $r['body']);
     }
+
+    public function test_tick_rerenders_after_the_answer(): void
+    {
+        $file = $this->site->root() . '/app/config.php';
+        $config = (static fn (): array => require $file)();
+        file_put_contents($file, '<?php return ' . var_export($config + ['daily_rerender' => true, 'timezone' => 'UTC'], true) . ';');
+        $this->install();
+        // As if published two days ago with other output.
+        $data = $this->site->paths->releases();
+        $record = json_decode((string) file_get_contents("$data/r_0001.json"), true);
+        $record['at'] = gmdate('Y-m-d\TH:i:s\Z', time() - 2 * 86400);
+        file_put_contents("$data/r_0001.json", json_encode($record));
+        file_put_contents($this->site->paths->rendered('r_0001') . '/index.html', 'old', FILE_APPEND);
+
+        $r = $this->request('GET', '/_tick');
+        self::assertSame(204, $r['status']);
+        self::assertSame('no-store', $r['headers']['cache-control'] ?? '');
+        self::assertSame('', $r['body']);
+        $live = static fn (): string => json_decode((string) file_get_contents("$data/current.json"), true)['id'];
+        for ($i = 0; $i < 100 && $live() === 'r_0001'; $i++) {
+            usleep(100_000);
+        }
+        self::assertSame('r_0002', $live());
+        self::assertSame(204, $this->request('GET', '/_tick')['status']);
+        self::assertSame(404, $this->request('GET', '/nope')['status']);   // answered once the second run would be over
+        self::assertSame('r_0002', $live());
+    }
+
+    public function test_tick_is_404_when_off(): void
+    {
+        $this->install();
+        self::assertSame(404, $this->request('GET', '/_tick')['status']);
+    }
 }

@@ -22,7 +22,7 @@ final class HtaccessTest extends TestCase
     /** Every URL the suite requests: none may ever answer 5xx. */
     private const URLS = [
         '/', '/about-us/', '/about/', '/about', '/missing', '/missing/deeper/', '/sitemap.xml', '/robots.txt', '/404.html',
-        '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/_health/auth',
+        '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/_health/auth', '/_tick',
         '/index.php', '/setup', '/upload', '/upload/status?t=x', '/upload/direct?t=x', '/upload/complete?t=x', '/signin', '/export', '/export?t=x', '/_files/m_000000000000/probe.bin', '/_files/x',
         '/' . self::MEDIA . '/probe.txt', '/' . self::MEDIA . '/a/b',
         '/media/', '/' . self::MEDIA . '/', '/media/.staging/', '/media/.staging/a.jpg', '/media/.htaccess',
@@ -320,6 +320,14 @@ final class HtaccessTest extends TestCase
         $page = $this->request('GET', '/files/x');
         self::assertArrayNotHasKey('x-chat-cms-route', $page['headers']);
         self::assertSame(404, $page['status']);
+    }
+
+    public function test_tick_reaches_php(): void
+    {
+        // The daily re-render is off on this site: the router's own 404, not the 404 page of the live release.
+        $r = $this->request('GET', '/_tick');
+        self::assertSame(404, $r['status']);
+        self::assertSame('Not found', $r['body']);
     }
 
     public function test_missing_media_reaches_php(): void
