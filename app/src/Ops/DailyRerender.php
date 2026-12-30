@@ -28,6 +28,7 @@ final class DailyRerender
     public const int RETRY_AFTER = 3600;
 
     private const int MAX_ERROR = 300;
+    private const string KILLED = "it did not finish; the host's time or memory limit may be too low";
 
     public function __construct(
         private readonly Paths $p,
@@ -62,7 +63,17 @@ final class DailyRerender
     }
 
     /**
-     * The last attempt (a unix time, how it ended and its error) and the last finished run (its day in the site's
+     * Why the live pages were not rendered again, null when no attempt since their last render failed. A failure stays
+     * until a run finishes or somebody publishes, also while the next attempt runs.
+     */
+    public function failure(): ?string
+    {
+        $state = $this->state();
+        return $this->unresolved($state, $this->clock->now()->getTimestamp() - (int) $state['attempt_at'] >= self::RETRY_AFTER);
+    }
+
+    /**
+     * The last attempt (a unix time, how it ended and the error that is not resolved yet) and the last finished run (its day in the site's
      * zone and the release that was live after it). An attempt that is running or was killed has outcome 'running'.
      * All null when there is no state or it is damaged.
      *
@@ -116,19 +127,34 @@ final class DailyRerender
         return $age >= 0 && $age < self::RETRY_AFTER;
     }
 
+    /**
+     * @param State $state
+     * @param bool $dead whether an attempt with the outcome 'running' cannot be running any more
+     */
+    private function unresolved(array $state, bool $dead): ?string
+    {
+        $live = $this->m->currentId();
+        $at = $live === null ? null : $this->m->release($live)?->at;
+        if ($state['attempt_at'] === null || $at === null || $state['attempt_at'] < (new \DateTimeImmutable($at))->getTimestamp()) {
+            return null;
+        }
+        return $state['error'] ?? ($dead && $state['outcome'] === 'running' ? self::KILLED : null);
+    }
+
+    /** Caller holds the lock, so an earlier attempt that is still 'running' in the state was killed. */
     private function run(): ?string
     {
         $before = $this->state();
         $start = $this->clock->now();
         // Written before the work: a run that is killed must not be repeated by every request.
-        $attempt = ['attempt_at' => $start->getTimestamp(), 'outcome' => 'running', 'error' => null] + $before;
+        $attempt = ['attempt_at' => $start->getTimestamp(), 'outcome' => 'running', 'error' => $this->unresolved($before, true)] + $before;
         JsonFile::writeAtomic($this->file(), $attempt);
         try {
             $actor = new Actor('system', 'Daily re-render', Role::Publisher, 'cron');
             $after = match ($this->r->rerenderIfChanged($actor, $start, fn (): bool => $this->due($start))) {
                 RerenderOutcome::NotDue => $before,
-                RerenderOutcome::CodeChanged => ['outcome' => 'code_changed'] + $attempt,
-                RerenderOutcome::Unchanged, RerenderOutcome::Released => ['outcome' => 'done', 'done_day' => $this->day($start), 'done_release' => $this->m->currentId()] + $attempt,
+                RerenderOutcome::CodeChanged => ['outcome' => 'code_changed', 'error' => null] + $attempt,
+                RerenderOutcome::Unchanged, RerenderOutcome::Released => ['outcome' => 'done', 'error' => null, 'done_day' => $this->day($start), 'done_release' => $this->m->currentId()] + $attempt,
             };
         } catch (Busy) {
             $after = ['outcome' => 'busy'] + $attempt;

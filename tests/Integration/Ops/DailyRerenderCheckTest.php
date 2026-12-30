@@ -116,4 +116,11 @@ final class DailyRerenderCheckTest extends TestCase
         $this->state(['outcome' => 'running'], age: 3601);
         $this->assertCheck('fail', 'did not finish');
     }
+
+    public function test_a_second_attempt_after_a_killed_one_is_still_a_failure(): void
+    {
+        $this->clock->advance('+1 day');
+        $this->state(['outcome' => 'running', 'error' => 'it did not finish'], age: 60);
+        $this->assertCheck('fail', 'did not finish');
+    }
 }

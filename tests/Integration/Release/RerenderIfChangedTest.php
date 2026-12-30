@@ -221,4 +221,12 @@ final class RerenderIfChangedTest extends TestCase
         self::assertFileDoesNotExist($this->site->paths->rendered('r_0002') . '/old.html');
         self::assertSame(['r_0001', 'r_0002'], $this->folders());
     }
+
+    public function test_code_changed_while_rendering_stops(): void
+    {
+        $this->clock->advance('+1 day');
+        $this->today->during = fn () => $this->site->writeTemplate('404.html.twig', 'half-finished');
+        self::assertSame(RerenderOutcome::CodeChanged, $this->runNow());
+        $this->assertUntouched();
+    }
 }
