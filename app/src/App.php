@@ -99,7 +99,7 @@ final class App
         $audit = new AuditLog($p, $clock);
         $draft = new DraftService($schema, $validator, $entries, $manifests, $writeLock, $audit, $clock);
         $mediaUrls = new MediaUrl($c->mediaBase());
-        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes($c->siteCspOrigins()), new AssetRoutes($p)], $c->baseUrl, $mediaUrls);
+        $renderer = new Renderer($p, $schema, $validator, $entries, new TwigFactory($p), [new PageRoutes(), new FixedRoutes($c->siteCspOrigins()), new AssetRoutes($p)], $c->baseUrl, $mediaUrls, $c->timezone);
         $live = new LiveSwitch($p, $manifests);
         $retention = new Retention($p, $manifests, $live);
         $releases = new ReleaseService($p, $manifests, $draft, $renderer, $live, $retention, $writeLock, $publishLock, $audit, $clock, $c->retention, $c->mediaBase());

@@ -534,4 +534,41 @@ final class ConfigTest extends TestCase
             }
         }
     }
+
+    public function test_timezone_and_daily_rerender(): void
+    {
+        $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com']));
+        self::assertNull($c->timezone);
+        self::assertFalse($c->dailyRerender);
+        self::assertSame(date_default_timezone_get(), $c->zone()->getName());
+        $c = Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'timezone' => 'Europe/Prague', 'daily_rerender' => true]));
+        self::assertSame('Europe/Prague', $c->zone()->getName());
+        self::assertTrue($c->dailyRerender);
+    }
+
+    #[DataProvider('badTimezones')]
+    public function test_rejects_bad_timezone(mixed $zone): void
+    {
+        $this->expectException(SchemaError::class);
+        $this->expectExceptionMessageMatches('/^Config: timezone must be/');
+        Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'timezone' => $zone]));
+    }
+
+    public static function badTimezones(): array
+    {
+        return [['Mars/Base'], [''], ['+02:00'], [5]];
+    }
+
+    #[DataProvider('badDailyRerender')]
+    public function test_rejects_bad_daily_rerender(mixed $value): void
+    {
+        $this->expectException(SchemaError::class);
+        $this->expectExceptionMessage('Config: daily_rerender must be true or false');
+        Config::fromFile($this->cfg(['base_url' => 'https://example.com', 'daily_rerender' => $value]));
+    }
+
+    public static function badDailyRerender(): array
+    {
+        return [[1], ['yes']];
+    }
 }

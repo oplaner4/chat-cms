@@ -17,7 +17,10 @@ final class Renderer
 {
     private const array FIXED_PATHS = ['/404.html', '/sitemap.xml', '/robots.txt'];
 
-    /** @param list<RouteProvider> $providers */
+    /**
+     * @param list<RouteProvider> $providers
+     * @param ?string $timezone PHP's default time zone while a render runs; null leaves it alone
+     */
     public function __construct(
         private Paths $paths,
         private SchemaRegistry $schema,
@@ -27,11 +30,28 @@ final class Renderer
         private array $providers,
         private string $baseUrl,
         private MediaUrl $urls,
+        private ?string $timezone = null,
     ) {
     }
 
     /** @throws ContentInvalid @throws RenderFailed */
     public function render(Manifest $m, string $outDir, RenderMode $mode): RenderReport
+    {
+        if ($this->timezone === null) {
+            return $this->renderNow($m, $outDir, $mode);
+        }
+        // Not Twig's own setTimezone(): Twig reads '2027-06-12' in PHP's default zone and then converts it, so the
+        // day would shift wherever the two zones differ.
+        $before = date_default_timezone_get();
+        date_default_timezone_set($this->timezone);
+        try {
+            return $this->renderNow($m, $outDir, $mode);
+        } finally {
+            date_default_timezone_set($before);
+        }
+    }
+
+    private function renderNow(Manifest $m, string $outDir, RenderMode $mode): RenderReport
     {
         $this->guardOutDir($outDir);
         $snapshot = ContentSnapshot::load($m, $this->entries, $this->schema, $this->validator, $this->urls);
