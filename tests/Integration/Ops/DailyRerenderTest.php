@@ -229,4 +229,56 @@ final class DailyRerenderTest extends TestCase
         $app = $this->site->boot(new Config('https://example.com', false, 20, [], dailyRerender: true));
         self::assertNull($app->dailyRerender()->maybeRun());   // published today
     }
+
+    /** A run the host kills leaves the state as it was while the pages rendered. */
+    private function killedRun(): void
+    {
+        $during = '';
+        $this->today->during = function () use (&$during): void {
+            $during = (string) file_get_contents($this->file());
+        };
+        self::assertSame('done', $this->daily()->maybeRun());
+        $this->today->during = null;
+        $this->s->manifests->setCurrentId('r_0001');
+        file_put_contents($this->file(), $during);
+    }
+
+    public function test_runs_killed_every_hour_stay_a_failure(): void
+    {
+        $this->clock->advance('+1 day');
+        $this->killedRun();
+        self::assertNull($this->daily()->failure(), 'it may still be running');
+        $this->clock->advance('+1 hour');
+        self::assertStringContainsString('did not finish', (string) $this->daily()->failure());
+        $this->killedRun();
+        $this->clock->advance('+1 minute');
+        self::assertStringContainsString('did not finish', (string) $this->daily()->failure());
+        $this->clock->advance('+1 hour');
+        self::assertSame('done', $this->daily()->maybeRun());
+        self::assertNull($this->daily()->failure());
+    }
+
+    public function test_a_failure_stays_known_during_the_next_attempt(): void
+    {
+        $this->clock->advance('+1 day');
+        $this->today->during = static fn () => throw new \RuntimeException('boom');
+        $this->daily()->maybeRun();
+        $this->clock->advance('+1 hour');
+        $this->s->publishLock->run(fn () => self::assertSame('busy', $this->daily()->maybeRun()));
+        self::assertSame('boom', $this->daily()->failure());
+    }
+
+    public function test_a_publish_ends_a_failure_for_good(): void
+    {
+        $this->clock->advance('+1 day');
+        $this->today->during = static fn () => throw new \RuntimeException('boom');
+        $this->daily()->maybeRun();
+        $this->today->during = null;
+        $this->clock->advance('+1 minute');
+        $this->publish();
+        self::assertNull($this->daily()->failure());
+        $this->clock->advance('+1 day');
+        $this->s->publishLock->run(fn () => self::assertSame('busy', $this->daily()->maybeRun()));
+        self::assertNull($this->daily()->failure());
+    }
 }

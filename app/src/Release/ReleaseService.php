@@ -156,6 +156,9 @@ final class ReleaseService
             $tmp = $this->tempFolder($release->id);
             try {
                 $this->r->render($release, $tmp, RenderMode::Live);
+                if ($this->codeChanged()) {
+                    return RerenderOutcome::CodeChanged;   // uploaded while the pages rendered
+                }
                 if (Fs::sameTree($tmp, $this->p->rendered($liveId))) {
                     return RerenderOutcome::Unchanged;
                 }
