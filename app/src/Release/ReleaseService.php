@@ -37,6 +37,7 @@ final class ReleaseService
 {
     private const int STALE_AFTER_SECONDS = 600;
     private const string RERENDER_NOTE = 'Re-render after code change';
+    private const string DAILY_NOTE = 'Daily re-render';
 
     public function __construct(
         private Paths $p,
@@ -127,6 +128,48 @@ final class ReleaseService
         });
     }
 
+    /**
+     * Renders the live content again and makes the result an automatic release only when a file came out different.
+     * The draft is never read, and on any failure the live release stays as it is. No role check: the site itself is
+     * the caller (Ops\DailyRerender).
+     *
+     * @param \DateTimeImmutable $startedAt becomes the release's time, so a run that crosses midnight counts for the day before
+     * @param \Closure(): bool $due asked again under the publish lock
+     * @throws \ChatCms\Error\Busy while another publish runs
+     */
+    public function rerenderIfChanged(Actor $a, \DateTimeImmutable $startedAt, \Closure $due): RerenderOutcome
+    {
+        return $this->pl->run(function () use ($a, $startedAt, $due): RerenderOutcome {
+            $this->repairPointer($a);
+            $this->sweepStale();
+            if (!$due()) {
+                return RerenderOutcome::NotDue;
+            }
+            if ($this->codeChanged()) {
+                return RerenderOutcome::CodeChanged;
+            }
+            $liveId = $this->m->currentId() ?? throw new NotFound('live release');
+            $live = $this->m->release($liveId) ?? throw new NotFound("release $liveId");
+            // Not saved before its pages are known to differ; the publish lock keeps the number free.
+            $release = $this->newRelease($a, self::DAILY_NOTE, $live, $startedAt);
+            $release->automatic = true;
+            $tmp = $this->tempFolder($release->id);
+            try {
+                $this->r->render($release, $tmp, RenderMode::Live);
+                if (Fs::sameTree($tmp, $this->p->rendered($liveId))) {
+                    return RerenderOutcome::Unchanged;
+                }
+                $this->goLive($release, $tmp);
+            } finally {
+                self::quietly(static fn () => Fs::removeTree($tmp));
+            }
+            $this->audit->append($a, 'release.daily', ['release' => $release->id, 'from' => $liveId]);
+            self::quietly(fn () => $this->wl->run(fn (): array => $this->ret->dropAutomatic()));
+            self::quietly(fn () => $this->ret->prune($this->retention));
+            return RerenderOutcome::Released;
+        });
+    }
+
     /** @return list<Manifest> newest first */
     public function list(): array
     {
@@ -200,6 +243,15 @@ final class ReleaseService
     /** Caller holds the write lock and the publish lock. Saves the new release with status 'rendering'. */
     private function createRelease(Actor $a, string $note, Manifest $source): Manifest
     {
+        $release = $this->newRelease($a, $note, $source, $this->clock->now());
+        $release->status = 'rendering';
+        $this->m->saveRelease($release);
+        return $release;
+    }
+
+    /** The next release with the content of $source, not saved yet. Caller holds the publish lock. */
+    private function newRelease(Actor $a, string $note, Manifest $source, \DateTimeImmutable $at): Manifest
+    {
         $release = new Manifest();
         $release->id = $this->m->nextReleaseId();
         $release->revision = $source->revision;
@@ -208,12 +260,49 @@ final class ReleaseService
         $release->note = $note;
         $release->by = $a->id;
         $release->byName = $a->name;
-        $release->at = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
-        $release->status = 'rendering';
+        $release->at = $at->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
         $release->codeHash = CodeHash::current($this->p);
         $release->mediaBase = $this->mediaBase;
-        $this->m->saveRelease($release);
         return $release;
+    }
+
+    /**
+     * Moves the rendered folder $tmp into place, saves the release as ready and makes it live. When that fails
+     * before current.json names the release, nothing of it is left; after that it stays, for repairPointer().
+     */
+    private function goLive(Manifest $release, string $tmp): void
+    {
+        $dir = $this->p->rendered($release->id);
+        Fs::removeTree($dir);   // left over from a crash: no release has this number yet
+        try {
+            if (!@rename($tmp, $dir)) {
+                throw new \RuntimeException('Cannot move the rendered release into ' . basename($dir));
+            }
+            $release->status = 'ready';
+            $this->m->saveRelease($release);
+            $this->sw->point($release->id);
+        } catch (\Throwable $e) {
+            self::quietly(function () use ($release, $dir): void {
+                if ($this->m->currentId() !== $release->id) {
+                    Fs::removeTree($dir);
+                    $this->m->deleteRelease($release->id);
+                }
+            });
+            throw $e;
+        }
+    }
+
+    /**
+     * A new name next to the release folders to render $id into; it is not created. Removes the temp folders a
+     * crash left over. Caller holds the publish lock.
+     */
+    private function tempFolder(string $id): string
+    {
+        $parent = dirname($this->p->rendered($id));
+        foreach (glob($parent . '/.r_*.tmp.*', GLOB_NOSORT) ?: [] as $stale) {
+            Fs::removeTree($stale);
+        }
+        return "$parent/.$id.tmp." . bin2hex(random_bytes(6));
     }
 
     /** Caller holds the publish lock. current.json is the truth; a pointer left behind by a failed switch is re-pointed. */
@@ -288,13 +377,8 @@ final class ReleaseService
      */
     private function renderAgain(Manifest $target, string $dir): void
     {
-        $parent = dirname($dir);
-        foreach (glob($parent . '/.r_*.tmp.*', GLOB_NOSORT) ?: [] as $stale) {
-            Fs::removeTree($stale);
-        }
-        $suffix = '.tmp.' . bin2hex(random_bytes(6));
-        $tmp = $parent . '/.' . $target->id . $suffix;
-        $aside = $parent . '/.' . $target->id . '.old' . $suffix;
+        $tmp = $this->tempFolder($target->id);
+        $aside = dirname($dir) . '/.' . $target->id . '.old.tmp.' . bin2hex(random_bytes(6));
         try {
             $this->r->render($target, $tmp, RenderMode::Live);
             self::moveAside($dir, $aside);
