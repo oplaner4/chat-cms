@@ -54,6 +54,12 @@ unchecked, accepted by file name only, and downloaded from `/_files/`.
 site's language, with room to spare, and so the design still holds at the limit. Make a field `required` only when
 the section makes no sense without it. Optional fields keep a live site valid when added.
 
+## Dates
+
+`'now'|date(…)` in a template is the time of the render, not of the visit, and without `timezone` in `app/config.php`
+it follows the host's zone, so "today" can change at the wrong hour. A list of coming events needs both settings of the
+[daily re-render](../../../docs/operating.md#daily-re-render); tell the creator, they are set on the server.
+
 ## The tests
 
 Don't edit tests. `ShippedThemeTest` reads your schema and seed: it needs a home page in the seed, a template for

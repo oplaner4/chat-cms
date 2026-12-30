@@ -7,7 +7,8 @@ HTML files that the web server serves directly.
 
 It runs on ordinary PHP hosting with FTP access only: no database, no shell, no cron and no Node. Content and history
 are files in `data/`. Each publish renders a new release folder, and the site switches to it in one step, so a
-rollback is just as quick.
+rollback is just as quick. Only a site that lists things by date, such as coming events, may want a cron job: an hourly
+call keeps those lists current ([Daily re-render](docs/operating.md#daily-re-render)).
 
 ## Where to start
 

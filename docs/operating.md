@@ -15,6 +15,7 @@ shell (`php app/bin/cms help` lists them; see [Reference](reference.md#the-php-a
 | Backup | `export_site` | `cms backup`, or copy `data/` and `public_html/media/` by FTP |
 | Restore | — | upload by FTP, then `rerender`; or `cms restore` |
 | Clean-up | automatic | `cms gc` |
+| Daily re-render | automatic, when [turned on](#daily-re-render) | `cms render` renders at once |
 | Move the media to a bucket | — | `cms media push` (see [below](#moving-the-media-to-a-bucket)) |
 | Remove a user | `remove_user` (admin; people added from the chat) | edit `users` in `app/config.php`; `cms revoke-user provider:id` |
 | Status | `describe_site`, `list_releases` | `cms status` |
@@ -27,7 +28,8 @@ extensions and `memory_limit`, writable folders and file locks, the live release
 requests the site over HTTP: whether the site is reachable, the live page and its security headers, that `app/`,
 `data/` and `releases/` are not served, the media folder, the `Authorization` header and the sign-in provider.
 The `users` check reports whether the list of people (`data/users.json`) is readable, whether `config.php` has an
-admin, and anyone listed in both places.
+admin, and anyone listed in both places. The `daily_rerender` check reports whether the
+[daily re-render](#daily-re-render) works.
 `cms check` runs only the local checks (there is no HTTP request from a shell).
 
 With [S3 media storage](media.md#storing-media-in-an-s3-bucket) configured, these checks are added:
@@ -149,6 +151,46 @@ once a day, and the same sweep deletes `incoming/` objects older than 1 day (dir
 completed); if the bucket cannot be listed it is tried again in the next hourly run. With driver `s3` it sweeps the
 bucket only: unused uploads still only on the local disk wait until `cms media push` has moved them. Failures go to
 `data/logs/cleanup.log`. `php app/bin/cms gc` runs it now.
+
+### Daily re-render
+
+Pages are rendered on publish, so a list of coming events keeps a past event until somebody publishes. The daily
+re-render renders the live content again once per day, so such lists stay current by themselves. The draft is never
+touched, and a new release appears only when a page came out different.
+
+1. Set both in `app/config.php`:
+
+   ```php
+   'timezone' => 'Europe/Prague',   // where the site's day starts
+   'daily_rerender' => true,
+   ```
+
+2. Have `https://<your site>/_tick` called **every hour**, by the cron jobs of your hosting or by an online cron
+   service. Every hour, not once a day: all calls but one do nothing, the pages change soon after midnight, and a
+   run that failed is tried again on the same day. The address needs no password, because extra calls do nothing. It
+   always answers `204`, also when a run fails.
+
+On hosts where PHP can finish its answer first (PHP-FPM), any request to the chat, the sign-in or the upload page also
+starts a run that is due.
+
+`site_health` shows how it goes in the check `daily_rerender`:
+
+| Status | What to do |
+|---|---|
+| `ok` | Nothing: it is off, or the pages are up to date. The message names the time zone |
+| `warn`, templates or schema changed | Run `rerender` once. Until then the daily run waits, so an unfinished upload of templates never goes live by itself. This also happens after a rollback to a release made with older templates |
+| `warn`, nothing seems to call `/_tick` | The pages are older than yesterday: check the cron job |
+| `fail` | The last run failed; the message says why. The site stays as it was, and the run is tried again after an hour |
+
+Good to know:
+
+- Releases made this way are marked `automatic` in `list_releases`. They do not count towards `retention`, and only the
+  newest one is kept (and the live one); the audit log lists them all.
+- A publish at the same moment answers that another publish is running; try again a little later.
+- Changed settings in `app/config.php`, such as `csp_origins`, go live with the next run that is due.
+- Only templates and the schema are compared: while you upload a new version of `app/src/`, a run may use half of it.
+  Upgrade at another time than midnight, or turn the setting off meanwhile.
+- A template that prints `release` comes out different every time, so such a site gets a new release every day.
 
 ### Remove a user
 

@@ -194,7 +194,9 @@ link of a page, used as it is, **without** `url()`; for a collection it is `null
 - **A mistake stops the render:** a type, field or option that does not exist is an error with the template's name,
   never an empty list.
 - **Lists change only on publish.** A list of coming events, `where: {date: {from: 'now'|date('Y-m-d')}}`, keeps
-  yesterday's event until the next publish or `rerender`.
+  yesterday's event until the next publish or `rerender`. Turn on the
+  [daily re-render](operating.md#daily-re-render) to keep such lists current, and set `timezone` so that `now` is the
+  time where the site is.
 - **A time of day** is a `string` with a `maxLength`, such as `19:30`. Don't give it a `pattern`: the sample content of
   `ShippedThemeTest` cannot match one.
 
@@ -352,3 +354,58 @@ Then ask the agent to upload the file and add the block.
 ## Add an island
 
 An interactive widget on a page: see [Interactive islands](islands.md).
+
+## Show "Open now"
+
+What changes during the day cannot come from a rendered page, but an [island](islands.md) can work it out in the
+browser. It uses the visitor's clock, so use it for display only, never for something that must close on time.
+
+1. `app/islands/OpenNow.tsx`:
+
+   ```tsx
+   import { useEffect, useState } from "react";
+   import type { IslandProps } from "./registry";
+
+   type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+   type Props = { timezone: string; hours: Partial<Record<Day, [string, string][]>>; open: string; closed: string };
+
+   function isOpen(timezone: string, hours: Props["hours"], now: Date): boolean {
+     const parts = new Intl.DateTimeFormat("en-GB", {
+       timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+     }).formatToParts(now);
+     const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+     const time = `${part("hour")}:${part("minute")}`;
+     const today = hours[part("weekday").toLowerCase() as Day] ?? [];
+     return today.some(([from, to]) => from <= time && time < to);
+   }
+
+   /** Says whether it is open now, by the visitor's clock, in the site's time zone. */
+   export function OpenNow({ timezone, hours, open, closed }: IslandProps<Props>) {
+     const [now, setNow] = useState(() => new Date());
+     useEffect(() => {
+       const timer = setInterval(() => setNow(new Date()), 60_000);
+       return () => clearInterval(timer);
+     }, []);
+     return <p className="font-bold">{isOpen(timezone, hours, now) ? open : closed}</p>;
+   }
+   ```
+
+2. Register it in `app/islands/registry.ts`: `import { OpenNow } from "./OpenNow";` and `{ Lightbox, OpenNow }`.
+3. In a block template, around the list of opening hours, which stays readable without JavaScript:
+
+   ```twig
+   {{ island('OpenNow', {
+       timezone: 'Europe/Prague',
+       hours: {mon: [['09:00', '12:00'], ['13:00', '17:00']], tue: [['09:00', '17:00']]},
+       open: 'Open now', closed: 'Closed now',
+   }) }}
+   <ul>
+   <li>Monday 9–12 and 13–17</li>
+   <li>Tuesday 9–17</li>
+   </ul>
+   {{ end_island() }}
+   ```
+
+   Times are `HH:MM`. A day left out is closed; for hours past midnight, end the day at `24:00` and start the next one
+   at `00:00`.
+4. `scripts/js`, `scripts/css` and `scripts/test`.

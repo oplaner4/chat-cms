@@ -23,7 +23,8 @@
 - **Scale:** made for sites of up to a few hundred pages. Every publish renders the whole site in one request, so a
   host's PHP time limit sets the ceiling.
 - **Lists are as fresh as the last publish.** Pages are rendered on publish, so a list filtered by today's date (coming
-  events) keeps past entries until the next publish or `rerender`.
+  events) keeps past entries until the next publish or `rerender`. The optional
+  [daily re-render](operating.md#daily-re-render) renders them again once a day; nothing changes by the hour.
 - **Sorting text without `intl`:** `entries()` and `list_entries` sort accented letters next to their base letter only
   with PHP's `intl` extension; without it they come after `z`.
 - **Reserved field names:** a page or collection type cannot have fields named `_id`, `_type` or `_url`; templates get
