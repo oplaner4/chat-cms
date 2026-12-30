@@ -68,4 +68,35 @@ final class FsTest extends TestCase
 
         self::assertFileDoesNotExist("$this->root/f.txt");
     }
+
+    public function test_same_tree(): void
+    {
+        $make = function (string $name): string {
+            $dir = "$this->root/$name";
+            mkdir("$dir/about", 0777, true);
+            file_put_contents("$dir/index.html", 'home');
+            file_put_contents("$dir/about/index.html", 'about');
+            file_put_contents("$dir/.htaccess", 'rules');
+            return $dir;
+        };
+        $a = $make('a');
+        self::assertTrue(Fs::sameTree($a, $make('same')));
+
+        $changes = [
+            'changed byte' => static fn (string $d) => file_put_contents("$d/about/index.html", 'abouT'),
+            'extra file' => static fn (string $d) => file_put_contents("$d/more.html", ''),
+            'missing file' => static fn (string $d) => unlink("$d/about/index.html"),
+            'other dotfile' => static fn (string $d) => file_put_contents("$d/.htaccess", 'other'),
+            'link' => static fn (string $d) => unlink("$d/index.html") && symlink("$a/index.html", "$d/index.html"),
+        ];
+        foreach ($changes as $what => $change) {
+            $b = $make(str_replace(' ', '-', $what));
+            $change($b);
+            self::assertFalse(Fs::sameTree($a, $b), $what);
+            self::assertFalse(Fs::sameTree($b, $a), "$what, the other way round");
+        }
+        self::assertFalse(Fs::sameTree($a, "$this->root/nothing"));
+        symlink($a, "$this->root/linked");
+        self::assertFalse(Fs::sameTree($a, "$this->root/linked"));
+    }
 }
