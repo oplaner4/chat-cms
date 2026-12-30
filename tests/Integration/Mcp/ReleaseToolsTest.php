@@ -103,4 +103,15 @@ final class ReleaseToolsTest extends TestCase
         self::assertSame('r_0001', $r['from']);
         self::assertTrue($r['live']);
     }
+
+    public function test_list_releases_marks_automatic_ones(): void
+    {
+        $manifests = $this->h->app->manifests;
+        $m = $manifests->release('r_0001');
+        $m->id = 'r_0002';
+        $m->automatic = true;
+        $manifests->saveRelease($m);
+        $rows = $this->h->call('list_releases')['structured']['releases'];
+        self::assertSame(['r_0002' => true, 'r_0001' => false], array_column($rows, 'automatic', 'id'));
+    }
 }

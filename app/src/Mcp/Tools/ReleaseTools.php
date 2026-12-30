@@ -62,7 +62,7 @@ final class ReleaseTools
         usort($all, static fn ($x, $y): int => strcmp($y->id, $x->id));   // release ids are zero-padded
         $out = [];
         foreach (array_slice($all, 0, $limit) as $m) {
-            $out[] = ['id' => $m->id, 'status' => $m->status, 'note' => $m->note, 'by' => $m->byName, 'at' => $m->at, 'live' => $m->id === $live];
+            $out[] = ['id' => $m->id, 'status' => $m->status, 'note' => $m->note, 'by' => $m->byName, 'at' => $m->at, 'live' => $m->id === $live, 'automatic' => $m->automatic];
         }
         return ['live_release' => $live, 'releases' => $out];
     }

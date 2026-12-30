@@ -38,6 +38,16 @@ final class ManifestStore
         JsonFile::writeAtomic($this->p->releases() . "/{$m->id}.json", $m->toArray());
     }
 
+    /** Removes the record of a release; a missing one is fine. The caller sees to it that the release is not in use. */
+    public function deleteRelease(string $id): void
+    {
+        Ids::releaseNumber($id);
+        $file = $this->p->releases() . "/$id.json";
+        if (!@unlink($file) && file_exists($file)) {
+            throw new \RuntimeException("Cannot remove $file");
+        }
+    }
+
     /** @return list<Manifest> ascending by number */
     public function releases(): array
     {

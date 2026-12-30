@@ -16,11 +16,16 @@ class Retention
     {
     }
 
-    /** @return list<string> ids whose rendered folders were removed */
+    /**
+     * Keeps the folders of the newest $keepCount releases made by people, of the newest automatic one and of the live one.
+     *
+     * @return list<string> ids whose rendered folders were removed
+     */
     public function prune(int $keepCount): array
     {
         $keepCount = max(1, $keepCount);
         $ready = [];
+        $automatic = null;
         $status = [];
         $unreadable = [];
         $nums = $this->releaseIds();
@@ -36,11 +41,15 @@ class Retention
             }
             $status[$id] = $r->status;
             if ($r->status === 'ready') {
-                $ready[] = $id;
+                if ($r->automatic) {
+                    $automatic = $id;
+                } else {
+                    $ready[] = $id;
+                }
             }
         }
         $keep = array_flip(array_slice($ready, -$keepCount));
-        foreach ([$this->m->currentId(), $this->live->liveId()] as $protected) {
+        foreach ([$automatic, $this->m->currentId(), $this->live->liveId()] as $protected) {
             if ($protected !== null) {
                 $keep[$protected] = true;
             }
@@ -57,6 +66,30 @@ class Retention
             if (!file_exists($this->p->rendered($id)) && !is_link($this->p->rendered($id))) {
                 $deleted[] = $id;
             }
+        }
+        return $deleted;
+    }
+
+    /**
+     * Deletes the automatic releases, folder and record, except the newest one and the live one: they hold the same
+     * content as the release they were made from. The newest always stays, so no release number is used twice.
+     * Caller holds the publish lock and the write lock.
+     *
+     * @return list<string> ids that were deleted
+     */
+    public function dropAutomatic(): array
+    {
+        $automatic = [];
+        foreach ($this->m->releases() as $r) {
+            if ($r->automatic && $r->status === 'ready') {
+                $automatic[] = $r->id;
+            }
+        }
+        array_pop($automatic);
+        $deleted = array_values(array_diff($automatic, [$this->m->currentId(), $this->live->liveId()]));
+        foreach ($deleted as $id) {
+            Fs::removeTree($this->p->rendered($id));
+            $this->m->deleteRelease($id);
         }
         return $deleted;
     }

@@ -138,4 +138,43 @@ final class RetentionTest extends TestCase
         self::assertNotContains('r_0001', $ids);
         self::assertDirectoryExists($dir);
     }
+
+    /** r_0001 to r_0006 with r_0002, r_0004 and r_0005 automatic. */
+    private function withAutomatic(string $live): void
+    {
+        $this->release('r_0006', 'ready');
+        foreach (['r_0002', 'r_0004', 'r_0005'] as $id) {
+            $m = $this->ms->release($id);
+            $m->automatic = true;
+            $this->ms->saveRelease($m);
+        }
+        $this->ms->setCurrentId($live);
+    }
+
+    public function test_automatic_releases_do_not_count(): void
+    {
+        $this->withAutomatic('r_0006');
+        self::assertSame(['r_0002', 'r_0004'], $this->retention()->prune(3));
+        foreach (['r_0001', 'r_0003', 'r_0005', 'r_0006'] as $id) {
+            self::assertDirectoryExists($this->p->rendered($id));
+        }
+    }
+
+    public function test_drop_automatic_keeps_the_newest(): void
+    {
+        $this->withAutomatic('r_0006');
+        self::assertSame(['r_0002', 'r_0004'], $this->retention()->dropAutomatic());
+        self::assertSame(['r_0001', 'r_0003', 'r_0005', 'r_0006'], array_map(static fn (Manifest $m): string => $m->id, $this->ms->releases()));
+        self::assertDirectoryDoesNotExist($this->p->rendered('r_0002'));
+        self::assertDirectoryDoesNotExist($this->p->rendered('r_0004'));
+        self::assertDirectoryExists($this->p->rendered('r_0005'));
+    }
+
+    public function test_drop_automatic_keeps_the_live_one(): void
+    {
+        $this->withAutomatic('r_0002');
+        self::assertSame(['r_0004'], $this->retention()->dropAutomatic());
+        self::assertNotNull($this->ms->release('r_0002'));
+        self::assertDirectoryExists($this->p->rendered('r_0002'));
+    }
 }
